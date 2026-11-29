@@ -19,6 +19,9 @@ CREATE TABLE IF NOT EXISTS `users` (
     `status_reason` VARCHAR(255) NULL,
     `tafreet_count` INT NOT NULL DEFAULT 0,
     `last_tafreet_check_date` DATE NULL,
+    `clean_streak_days` INT NOT NULL DEFAULT 0,
+    `total_tafreet_redeemed` INT NOT NULL DEFAULT 0,
+    `last_streak_completed_date` DATE NULL,
     `suspended_at` DATETIME NULL,
     `last_login_at` DATETIME NULL,
     `last_seen_at` DATETIME NULL,
@@ -515,6 +518,19 @@ CREATE TABLE IF NOT EXISTS `prayer_recitations` (
     KEY `idx_pr_user_status` (`user_id`, `status`),
     KEY `idx_pr_user_surah` (`user_id`, `surah_number`),
     CONSTRAINT `fk_prayer_recitations_user`
+        FOREIGN KEY (`user_id`) REFERENCES `users` (`id`)
+        ON DELETE CASCADE ON UPDATE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- 15. tafreet_redemptions table (v19: History of redeemed Tafreet strikes via 10-day clean streak)
+CREATE TABLE IF NOT EXISTS `tafreet_redemptions` (
+    `id` INT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    `user_id` INT NOT NULL,
+    `redeemed_missed_date` DATE NOT NULL,
+    `streak_achieved` INT NOT NULL DEFAULT 10,
+    `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    KEY `idx_tr_user` (`user_id`),
+    CONSTRAINT `fk_tafreet_redemptions_user`
         FOREIGN KEY (`user_id`) REFERENCES `users` (`id`)
         ON DELETE CASCADE ON UPDATE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

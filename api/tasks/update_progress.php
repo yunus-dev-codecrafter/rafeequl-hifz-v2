@@ -553,6 +553,25 @@ try {
         }
     }
 
+    // Check if all core tasks for this day are now completed: process Tafreet recovery streak
+    $recoveryInfo = null;
+    $targetDate = isset($row['task_date']) ? (string) $row['task_date'] : $today;
+    require_once __DIR__ . '/_tafreet.php';
+    if (function_exists('rh_process_tafreet_recovery')) {
+        $checkAllDone = $pdo->prepare(
+            "SELECT COUNT(*) AS `total_core`,
+                    SUM(CASE WHEN `is_completed` = 1 THEN 1 ELSE 0 END) AS `completed_core`
+             FROM `daily_task_logs`
+             WHERE `user_id` = :u AND `task_date` = :d
+               AND `task_type` IN ('HIFZ_JADID', 'TIKRAR_AMS', 'RABT', 'MURAJAAH')"
+        );
+        $checkAllDone->execute([':u' => $userId, ':d' => $targetDate]);
+        $doneRow = $checkAllDone->fetch();
+        if ($doneRow && (int) $doneRow['total_core'] > 0 && (int) $doneRow['total_core'] === (int) $doneRow['completed_core']) {
+            $recoveryInfo = rh_process_tafreet_recovery($pdo, $userId, $today);
+        }
+    }
+
     $pdo->commit();
 
     json_out(200, [
@@ -566,6 +585,7 @@ try {
             'last_tikrar_page'  => $lastTikrar,
         ],
         'task'              => $affectedTask !== null ? formatLogRow($affectedTask) : null,
+        'recovery'          => $recoveryInfo,
     ]);
 } catch (PDOException $e) {
     if (isset($pdo) && $pdo->inTransaction()) {

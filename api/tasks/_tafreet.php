@@ -113,6 +113,172 @@ if (!function_exists('rh_remove_user_absence')) {
     }
 }
 
+if (!function_exists('rh_tafreet_ensure_schema')) {
+    function rh_tafreet_ensure_schema(PDO $pdo): void
+    {
+        static $ensured = false;
+        if ($ensured) {
+            return;
+        }
+        $ensured = true;
+
+        try {
+            require_once __DIR__ . '/../../config/migrate_v19.php';
+            if (function_exists('rh_migrate_v19')) {
+                rh_migrate_v19($pdo);
+            }
+        } catch (Throwable $t) {
+            error_log('[Tafreet Schema Ensure Error] ' . $t->getMessage());
+        }
+    }
+}
+
+if (!function_exists('rh_process_tafreet_recovery')) {
+    /**
+     * Record a completed day towards the 10-day clean streak and redeem a Tafreet strike if eligible.
+     *
+     * Rules:
+     *   - Every clean completed task day adds 1 to clean_streak_days.
+     *   - When clean_streak_days reaches 10:
+     *       * If user has any Tafreet strikes (tafreet_count > 0), the oldest strike is erased from tafreet_logs!
+     *       * tafreet_count decreases by 1, and total_tafreet_redeemed increments by 1.
+     *       * clean_streak_days resets to 0 to begin building the next 10-day redemption cycle.
+     *   - Incurring a Tafreet strike immediately breaks the streak (resets to 0).
+     *
+     * @return array{
+     *   clean_streak: int,
+     *   clean_streak_target: int,
+     *   total_redeemed: int,
+     *   just_redeemed: bool,
+     *   redeemed_missed_date: ?string,
+     *   tafreet_count: int
+     * }
+     */
+    function rh_process_tafreet_recovery(PDO $pdo, int $userId, string $completedDate): array
+    {
+        rh_tafreet_ensure_schema($pdo);
+
+        $default = [
+            'clean_streak'         => 0,
+            'clean_streak_target'  => 10,
+            'total_redeemed'       => 0,
+            'just_redeemed'        => false,
+            'redeemed_missed_date' => null,
+            'tafreet_count'        => 0,
+        ];
+
+        try {
+            $stmt = $pdo->prepare(
+                'SELECT `tafreet_count`,
+                        COALESCE(`clean_streak_days`, 0) AS `clean_streak_days`,
+                        COALESCE(`total_tafreet_redeemed`, 0) AS `total_tafreet_redeemed`,
+                        `last_streak_completed_date`
+                 FROM `users` WHERE `id` = :u'
+            );
+            $stmt->execute([':u' => $userId]);
+            $user = $stmt->fetch();
+            if (!$user) {
+                return $default;
+            }
+
+            $currentStreak = (int) $user['clean_streak_days'];
+            $totalRedeemed = (int) $user['total_tafreet_redeemed'];
+            $lastStreakDate = $user['last_streak_completed_date'] ? (string) $user['last_streak_completed_date'] : null;
+
+            // Recalculate true active tafreet count from tafreet_logs
+            $cntStmt = $pdo->prepare('SELECT COUNT(*) FROM `tafreet_logs` WHERE `user_id` = :u');
+            $cntStmt->execute([':u' => $userId]);
+            $currentTafreetCount = (int) $cntStmt->fetchColumn();
+
+            // Prevent double-crediting the same day
+            if ($lastStreakDate === $completedDate) {
+                return [
+                    'clean_streak'         => $currentStreak,
+                    'clean_streak_target'  => 10,
+                    'total_redeemed'       => $totalRedeemed,
+                    'just_redeemed'        => false,
+                    'redeemed_missed_date' => null,
+                    'tafreet_count'        => $currentTafreetCount,
+                ];
+            }
+
+            // Increment clean streak
+            $newStreak = $currentStreak + 1;
+            $justRedeemed = false;
+            $redeemedDate = null;
+
+            if ($newStreak >= 10) {
+                // 10 consecutive clean days achieved!
+                if ($currentTafreetCount > 0) {
+                    // Erase the oldest Tafreet strike
+                    $oldestStmt = $pdo->prepare(
+                        'SELECT `id`, `missed_date` FROM `tafreet_logs`
+                         WHERE `user_id` = :u
+                         ORDER BY `missed_date` ASC, `id` ASC LIMIT 1'
+                    );
+                    $oldestStmt->execute([':u' => $userId]);
+                    $oldest = $oldestStmt->fetch();
+
+                    if ($oldest) {
+                        $strikeId = (int) $oldest['id'];
+                        $redeemedDate = (string) $oldest['missed_date'];
+
+                        // Delete strike from active log
+                        $del = $pdo->prepare('DELETE FROM `tafreet_logs` WHERE `id` = :id AND `user_id` = :u');
+                        $del->execute([':id' => $strikeId, ':u' => $userId]);
+
+                        // Record in redemption history
+                        try {
+                            $insRed = $pdo->prepare(
+                                'INSERT INTO `tafreet_redemptions` (`user_id`, `redeemed_missed_date`, `streak_achieved`)
+                                 VALUES (:u, :d, 10)'
+                            );
+                            $insRed->execute([':u' => $userId, ':d' => $redeemedDate]);
+                        } catch (Throwable $t) {}
+
+                        $currentTafreetCount = max(0, $currentTafreetCount - 1);
+                        $totalRedeemed++;
+                        $justRedeemed = true;
+                        $newStreak = max(0, $newStreak - 10);
+                    }
+                } else {
+                    // User already has 0 strikes; reset for next cycle of excellence
+                    $newStreak = 0;
+                }
+            }
+
+            // Persist updated streak & counts
+            $upd = $pdo->prepare(
+                'UPDATE `users`
+                 SET `clean_streak_days` = :cs,
+                     `total_tafreet_redeemed` = :tr,
+                     `last_streak_completed_date` = :ld,
+                     `tafreet_count` = :tc
+                 WHERE `id` = :u'
+            );
+            $upd->execute([
+                ':cs' => $newStreak,
+                ':tr' => $totalRedeemed,
+                ':ld' => $completedDate,
+                ':tc' => $currentTafreetCount,
+                ':u'  => $userId,
+            ]);
+
+            return [
+                'clean_streak'         => $newStreak,
+                'clean_streak_target'  => 10,
+                'total_redeemed'       => $totalRedeemed,
+                'just_redeemed'        => $justRedeemed,
+                'redeemed_missed_date' => $redeemedDate,
+                'tafreet_count'        => $currentTafreetCount,
+            ];
+        } catch (Throwable $t) {
+            error_log('[Tafreet Recovery Error] ' . $t->getMessage());
+            return $default;
+        }
+    }
+}
+
 if (!function_exists('rh_evaluate_tafreet')) {
     /**
      * Audit past missed calendar days and apply penalties.
@@ -122,22 +288,37 @@ if (!function_exists('rh_evaluate_tafreet')) {
      *   tafreet_count: int,
      *   warning_level: string,
      *   new_penalties: int,
-     *   max: int
+     *   max: int,
+     *   clean_streak: int,
+     *   clean_streak_target: int,
+     *   total_redeemed: int,
+     *   just_redeemed: bool,
+     *   redeemed_missed_date: ?string
      * }
      */
     function rh_evaluate_tafreet(PDO $pdo, int $userId, string $today): array
     {
+        rh_tafreet_ensure_schema($pdo);
+
         $defaultResult = [
-            'deleted'       => false,
-            'tafreet_count' => 0,
-            'warning_level' => 'NONE',
-            'new_penalties' => 0,
-            'max'           => 25,
+            'deleted'              => false,
+            'tafreet_count'        => 0,
+            'warning_level'        => 'NONE',
+            'new_penalties'        => 0,
+            'max'                  => 25,
+            'clean_streak'         => 0,
+            'clean_streak_target'  => 10,
+            'total_redeemed'       => 0,
+            'just_redeemed'        => false,
+            'redeemed_missed_date' => null,
         ];
 
         try {
             $stmt = $pdo->prepare(
-                'SELECT `id`, `tafreet_count`, `last_tafreet_check_date`, `created_at`
+                'SELECT `id`, `tafreet_count`, `last_tafreet_check_date`, `created_at`,
+                        COALESCE(`clean_streak_days`, 0) AS `clean_streak_days`,
+                        COALESCE(`total_tafreet_redeemed`, 0) AS `total_tafreet_redeemed`,
+                        `last_streak_completed_date`
                  FROM `users` WHERE `id` = :u'
             );
             $stmt->execute([':u' => $userId]);
@@ -145,6 +326,11 @@ if (!function_exists('rh_evaluate_tafreet')) {
             if (!$user) {
                 return $defaultResult;
             }
+
+            $currentStreak = (int) $user['clean_streak_days'];
+            $totalRedeemed = (int) $user['total_tafreet_redeemed'];
+            $justRedeemed  = false;
+            $redeemedDate  = null;
 
             $userCreatedAt = $user['created_at'] ? (string) $user['created_at'] : null;
             $userRegDate   = $userCreatedAt ? rh_today(strtotime($userCreatedAt)) : null;
@@ -234,11 +420,16 @@ if (!function_exists('rh_evaluate_tafreet')) {
 
                 // Already checked up to yesterday
                 return [
-                    'deleted'       => false,
-                    'tafreet_count' => $currentCount,
-                    'warning_level' => rh_get_warning_level($currentCount),
-                    'new_penalties' => 0,
-                    'max'           => 25,
+                    'deleted'              => false,
+                    'tafreet_count'        => $currentCount,
+                    'warning_level'        => rh_get_warning_level($currentCount),
+                    'new_penalties'        => 0,
+                    'max'                  => 25,
+                    'clean_streak'         => $currentStreak,
+                    'clean_streak_target'  => 10,
+                    'total_redeemed'       => $totalRedeemed,
+                    'just_redeemed'        => false,
+                    'redeemed_missed_date' => null,
                 ];
             }
 
@@ -326,8 +517,24 @@ if (!function_exists('rh_evaluate_tafreet')) {
                     }
                 }
 
-                // If not completed or user didn't even log in / have tasks completed
-                if (!$dayCompleted) {
+                if ($dayCompleted) {
+                    // This past day was successfully completed without Tafreet: credit towards clean recovery streak!
+                    $recov = rh_process_tafreet_recovery($pdo, $userId, $checkDate);
+                    $currentStreak = $recov['clean_streak'];
+                    $totalRedeemed = $recov['total_redeemed'];
+                    if ($recov['just_redeemed']) {
+                        $justRedeemed = true;
+                        $redeemedDate = $recov['redeemed_missed_date'];
+                        $currentCount = $recov['tafreet_count'];
+                    }
+                } else {
+                    // Day was missed: break clean streak and record penalty
+                    $currentStreak = 0;
+                    try {
+                        $pdo->prepare('UPDATE `users` SET `clean_streak_days` = 0 WHERE `id` = :u')
+                            ->execute([':u' => $userId]);
+                    } catch (Throwable $t) {}
+
                     $pendingLockCheck = $pdo->prepare(
                         "SELECT COUNT(*) FROM `daily_task_logs`
                          WHERE `user_id` = :u AND `task_date` < :cd
@@ -386,11 +593,16 @@ if (!function_exists('rh_evaluate_tafreet')) {
             }
 
             return [
-                'deleted'       => false,
-                'tafreet_count' => $currentCount,
-                'warning_level' => rh_get_warning_level($currentCount),
-                'new_penalties' => $newPenalties,
-                'max'           => 25,
+                'deleted'              => false,
+                'tafreet_count'        => $currentCount,
+                'warning_level'        => rh_get_warning_level($currentCount),
+                'new_penalties'        => $newPenalties,
+                'max'                  => 25,
+                'clean_streak'         => $currentStreak,
+                'clean_streak_target'  => 10,
+                'total_redeemed'       => $totalRedeemed,
+                'just_redeemed'        => $justRedeemed,
+                'redeemed_missed_date' => $redeemedDate,
             ];
         } catch (Throwable $t) {
             error_log('[Tafreet Audit Error] ' . $t->getMessage());

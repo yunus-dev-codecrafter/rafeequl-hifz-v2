@@ -1537,18 +1537,77 @@ function renderDashboardUI() {
     }
   }
 
-  // Render Tafreet count
+  // Render Tafreet count & Clean Recovery Streak
   const tafreetVal = document.getElementById('stat-tafreet');
+  const tafreetSub = document.getElementById('stat-tafreet-sub');
   const tafreetData = sharedState.tafreet || {};
   const tafreetCount = Number(tafreetData.count || (user.tafreet_count || 0));
+  const cleanStreak = Number(tafreetData.clean_streak || (user.clean_streak_days || 0));
+  const totalRedeemed = Number(tafreetData.total_redeemed || (user.total_tafreet_redeemed || 0));
+
   if (tafreetVal) {
     tafreetVal.textContent = `${tafreetCount} / 25`;
+  }
+  if (tafreetSub) {
+    if (tafreetCount > 0) {
+      tafreetSub.textContent = `⚔️ محو التفريط: ${cleanStreak} / 10 أيام`;
+    } else {
+      tafreetSub.textContent = `🛡️ درع الالتزام: ${cleanStreak} / 10 أيام`;
+    }
+  }
+
+  // Update Tafreet Recovery Box in Absence/Tafreet modal
+  const recoveryBadge = document.getElementById('recovery-streak-badge');
+  const recoveryFill = document.getElementById('recovery-progress-fill');
+  const recoveryRem = document.getElementById('recovery-remaining-text');
+  const recoveryRed = document.getElementById('recovery-redeemed-text');
+  if (recoveryBadge) {
+    recoveryBadge.textContent = `${cleanStreak} / 10 أيام`;
+  }
+  if (recoveryFill) {
+    const pct = Math.min(100, Math.max(0, cleanStreak * 10));
+    recoveryFill.style.width = `${pct}%`;
+  }
+  if (recoveryRem) {
+    const rem = Math.max(0, 10 - cleanStreak);
+    recoveryRem.textContent = rem > 0
+      ? `المتبقي لمحو يوم تفريط: ${rem} أيام متتالية`
+      : 'اكتملت السلسلة! يتم محو يوم تفريط الآن.';
+  }
+  if (recoveryRed) {
+    recoveryRed.textContent = `أيام تفريط ممحوة: ${totalRedeemed}`;
+  }
+
+  // Celebration if strike was just redeemed in this session
+  if (tafreetData.just_redeemed && !sessionStorage.getItem('redeemed_toast_shown')) {
+    sessionStorage.setItem('redeemed_toast_shown', '1');
+    if (window.AudioEngine && typeof AudioEngine.playCelebration === 'function') {
+      AudioEngine.playCelebration();
+    }
+    showToast('🎉 مبارك! أتممتَ ١٠ أيام متتالية دون تفريط، وتم محو يوم تفريط قديم من رصيدك بنجاح! استمر في إحسانك 🌟');
   }
 
   // Render Tafreet Warning Banners
   const alertContainer = document.getElementById('tafreet-alert-container');
   if (alertContainer) {
     const warnLevel = tafreetData.warning_level || (tafreetCount >= 24 ? 'FINAL_24' : (tafreetCount >= 20 ? 'URGENT_20' : (tafreetCount >= 10 ? 'WARNING_10' : 'NONE')));
+    
+    // Recovery progress snippet to include inside alert banners
+    const recoverySnippet = tafreetCount > 0 ? `
+      <div style="margin-top:0.6rem; padding:0.5rem 0.75rem; background:rgba(255,255,255,0.7); border-radius:8px; border:1px solid rgba(0,0,0,0.06);">
+        <div style="display:flex; justify-content:space-between; font-size:0.82rem; font-weight:600; margin-bottom:0.25rem;">
+          <span>⚔️ محو التفريط بالالتزام (سلسلة ١٠ أيام):</span>
+          <span style="color:#059669; font-weight:700;">${cleanStreak} / 10 أيام متتالية</span>
+        </div>
+        <div style="background:rgba(0,0,0,0.08); border-radius:4px; height:6px; overflow:hidden;">
+          <div style="background:#10b981; width:${cleanStreak * 10}%; height:100%;"></div>
+        </div>
+        <div style="font-size:0.75rem; color:#6b7280; margin-top:0.25rem;">
+          أنجز ١٠ أيام متتالية دون تفريط لمحو يوم تفريط مسجل وتخفيض رصيدك!
+        </div>
+      </div>
+    ` : '';
+
     if (warnLevel === 'FINAL_24') {
       alertContainer.className = 'alert alert-danger';
       alertContainer.style.display = 'block';
@@ -1557,9 +1616,9 @@ function renderDashboardUI() {
       alertContainer.style.color = '#be123c';
       alertContainer.style.padding = '0.85rem 1rem';
       alertContainer.style.borderRadius = '10px';
-      alertContainer.innerHTML = window.I18N
+      alertContainer.innerHTML = (window.I18N
         ? I18N.t('tafreet_warn_24')
-        : '⛔ <strong>تحذير أخير وحاسم:</strong> لديك <strong>٢٤</strong> يوم تفريط! تبقّى يوم واحد فقط قبل حذف الحساب نهائياً.';
+        : '⛔ <strong>تحذير أخير وحاسم:</strong> لديك <strong>٢٤</strong> يوم تفريط! تبقّى يوم واحد فقط قبل حذف الحساب نهائياً.') + recoverySnippet;
     } else if (warnLevel === 'URGENT_20') {
       alertContainer.className = 'alert alert-danger';
       alertContainer.style.display = 'block';
@@ -1568,9 +1627,9 @@ function renderDashboardUI() {
       alertContainer.style.color = '#be123c';
       alertContainer.style.padding = '0.85rem 1rem';
       alertContainer.style.borderRadius = '10px';
-      alertContainer.innerHTML = window.I18N
+      alertContainer.innerHTML = (window.I18N
         ? I18N.t('tafreet_warn_20', { count: tafreetCount })
-        : `🚨 <strong>تحذير عاجل:</strong> بلغت <strong>${tafreetCount}</strong> أيام تفريط! التزم بإتمام وردك اليومي لتفادي إلغاء وحذف حسابك.`;
+        : `🚨 <strong>تحذير عاجل:</strong> بلغت <strong>${tafreetCount}</strong> أيام تفريط! التزم بإتمام وردك اليومي لتفادي إلغاء وحذف حسابك.`) + recoverySnippet;
     } else if (warnLevel === 'WARNING_10') {
       alertContainer.className = 'alert alert-warning';
       alertContainer.style.display = 'block';
@@ -1579,9 +1638,9 @@ function renderDashboardUI() {
       alertContainer.style.color = '#b45309';
       alertContainer.style.padding = '0.85rem 1rem';
       alertContainer.style.borderRadius = '10px';
-      alertContainer.innerHTML = window.I18N
+      alertContainer.innerHTML = (window.I18N
         ? I18N.t('tafreet_warn_10', { count: tafreetCount })
-        : `⚠️ <strong>تنبيه تفريط:</strong> تم تسجيل <strong>${tafreetCount}</strong> أيام تفريط من أصل ٢٥ يوماً قبل الحذف النهائي للحساب.`;
+        : `⚠️ <strong>تنبيه تفريط:</strong> تم تسجيل <strong>${tafreetCount}</strong> أيام تفريط من أصل ٢٥ يوماً قبل الحذف النهائي للحساب.`) + recoverySnippet;
     } else {
       alertContainer.className = 'hidden';
       alertContainer.style.display = 'none';
@@ -3347,6 +3406,13 @@ function renderActivePageStage(taskType, task, activePage) {
         } else {
           AudioEngine.playSuccess();
           showToast(window.I18N ? I18N.t('page_completed_toast', { page: activePage }) : `تم تسجيل إتمام صفحة ${activePage} بنجاح ✓`);
+        }
+
+        if (res.recovery && res.recovery.just_redeemed) {
+          setTimeout(() => {
+            AudioEngine.playCelebration();
+            showToast('🛡️ إنجاز عظيم! أتممتَ ١٠ أيام متتالية دون تفريط، وتم محو يوم تفريط مسجل من رصيدك بنجاح! 🎉');
+          }, 1500);
         }
 
         await loadSharedData();

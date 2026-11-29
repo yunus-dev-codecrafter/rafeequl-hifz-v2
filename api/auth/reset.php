@@ -76,9 +76,13 @@ try {
         $stmt->execute([':u' => $userId]);
     } catch (Throwable $t) {}
 
-    // 2d. Clear tafreet logs & user absences (v16)
+    // 2d. Clear tafreet logs & user absences (v16) & redemptions (v19)
     try {
         $stmt = $pdo->prepare("DELETE FROM `tafreet_logs` WHERE `user_id` = :u");
+        $stmt->execute([':u' => $userId]);
+    } catch (Throwable $t) {}
+    try {
+        $stmt = $pdo->prepare("DELETE FROM `tafreet_redemptions` WHERE `user_id` = :u");
         $stmt->execute([':u' => $userId]);
     } catch (Throwable $t) {}
     try {
@@ -99,6 +103,9 @@ try {
             `rabt_base_pages` = 10,
             `tafreet_count` = 0,
             `last_tafreet_check_date` = :today,
+            `clean_streak_days` = 0,
+            `total_tafreet_redeemed` = 0,
+            `last_streak_completed_date` = NULL,
             `gate_mistake_id` = NULL,
             `gate_mistake_locked_at` = NULL
         WHERE `id` = :u
