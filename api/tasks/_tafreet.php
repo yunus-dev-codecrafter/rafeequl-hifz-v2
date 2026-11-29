@@ -149,32 +149,51 @@ if (!function_exists('rh_evaluate_tafreet')) {
             $userCreatedAt = $user['created_at'] ? (string) $user['created_at'] : null;
             $userRegDate   = $userCreatedAt ? rh_today(strtotime($userCreatedAt)) : null;
 
-            // Heal any previous false-positive strikes where all core tasks were actually completed
-            // (e.g. caused by auxiliary tasks like PAGE_TAMKIN being marked incomplete)
+            // Heal any previous false-positive strikes:
+            // 1) Days where all core tasks were completed on time (e.g. auxiliary task confusion)
+            // 2) Catch-up days where an earlier locked day was completed
             try {
-                $healStmt = $pdo->prepare(
-                    "DELETE FROM `tafreet_logs`
+                $catchUpStmt = $pdo->prepare(
+                    "SELECT `task_date`,
+                            COUNT(*) AS `total_core`,
+                            SUM(CASE WHEN `is_completed` = 1 THEN 1 ELSE 0 END) AS `completed_core`,
+                            MAX(COALESCE(`last_rollover_date`, `task_date`)) AS `latest_completion_date`
+                     FROM `daily_task_logs`
                      WHERE `user_id` = :u
-                       AND `missed_date` IN (
-                           SELECT `comp`.`task_date`
-                           FROM (
-                               SELECT `task_date`,
-                                      COUNT(*) AS `total_core`,
-                                      SUM(CASE WHEN `is_completed` = 1 THEN 1 ELSE 0 END) AS `completed_core`,
-                                      MAX(COALESCE(`last_rollover_date`, `task_date`)) AS `latest_completion_date`
-                               FROM `daily_task_logs`
-                               WHERE `user_id` = :u2
-                                 AND `task_type` IN ('HIFZ_JADID', 'TIKRAR_AMS', 'RABT', 'MURAJAAH')
-                               GROUP BY `task_date`
-                               HAVING `total_core` > 0
-                                  AND `total_core` = `completed_core`
-                                  AND `latest_completion_date` <= `task_date`
-                           ) AS `comp`
-                       )"
+                       AND `task_type` IN ('HIFZ_JADID', 'TIKRAR_AMS', 'RABT', 'MURAJAAH')
+                     GROUP BY `task_date`
+                     HAVING `total_core` > 0
+                        AND `total_core` = `completed_core`"
                 );
-                $healStmt->execute([':u' => $userId, ':u2' => $userId]);
+                $catchUpStmt->execute([':u' => $userId]);
+                $completedGroups = $catchUpStmt->fetchAll();
+
+                $datesToHeal = [];
+                foreach ($completedGroups as $g) {
+                    $origDate = (string) $g['task_date'];
+                    $doneDate = (string) $g['latest_completion_date'];
+                    if ($doneDate <= $origDate) {
+                        // Completed on time: origDate should have no strike
+                        $datesToHeal[] = $origDate;
+                    } elseif ($doneDate > $origDate) {
+                        // Completed as a catch-up on $doneDate:
+                        // $origDate keeps its strike (was legitimately missed),
+                        // but $doneDate was the active catch-up day and must NOT have a strike!
+                        $datesToHeal[] = $doneDate;
+                    }
+                }
+
+                if (!empty($datesToHeal)) {
+                    $datesToHeal = array_values(array_unique($datesToHeal));
+                    $inPlaceholders = implode(',', array_fill(0, count($datesToHeal), '?'));
+                    $delHeal = $pdo->prepare(
+                        "DELETE FROM `tafreet_logs` WHERE `user_id` = ? AND `missed_date` IN ($inPlaceholders)"
+                    );
+                    $delParams = array_merge([$userId], $datesToHeal);
+                    $delHeal->execute($delParams);
+                }
             } catch (Throwable $t) {
-                // Ignore healing error if subquery unsupported
+                error_log('[Tafreet Catchup Heal Error] ' . $t->getMessage());
             }
 
             // Also heal any false-positive strikes on planned absence days
@@ -283,8 +302,43 @@ if (!function_exists('rh_evaluate_tafreet')) {
                     $dayCompleted = $allCompleted;
                 }
 
+                if (empty($tasksOnDate)) {
+                    // Check if an earlier locked day's tasks were completed on this $checkDate
+                    $catchUpCheck = $pdo->prepare(
+                        "SELECT `task_date`,
+                                COUNT(*) AS `total_core`,
+                                SUM(CASE WHEN `is_completed` = 1 THEN 1 ELSE 0 END) AS `completed_core`,
+                                MAX(COALESCE(`last_rollover_date`, `task_date`)) AS `latest_completion_date`
+                         FROM `daily_task_logs`
+                         WHERE `user_id` = :u
+                           AND `task_date` < :cd
+                           AND `task_type` IN ('HIFZ_JADID', 'TIKRAR_AMS', 'RABT', 'MURAJAAH')
+                         GROUP BY `task_date`
+                         HAVING `total_core` > 0
+                            AND `total_core` = `completed_core`
+                            AND `latest_completion_date` = :cd2
+                         LIMIT 1"
+                    );
+                    $catchUpCheck->execute([':u' => $userId, ':cd' => $checkDate, ':cd2' => $checkDate]);
+                    if ($catchUpCheck->fetch()) {
+                        // $checkDate was a successful catch-up day! The user completed their locked day on this date.
+                        $dayCompleted = true;
+                    }
+                }
+
                 // If not completed or user didn't even log in / have tasks completed
                 if (!$dayCompleted) {
+                    $pendingLockCheck = $pdo->prepare(
+                        "SELECT COUNT(*) FROM `daily_task_logs`
+                         WHERE `user_id` = :u AND `task_date` < :cd
+                           AND `task_type` IN ('HIFZ_JADID', 'TIKRAR_AMS', 'RABT', 'MURAJAAH')
+                           AND `is_completed` = 0"
+                    );
+                    $pendingLockCheck->execute([':u' => $userId, ':cd' => $checkDate]);
+                    $isLockedPending = ((int) $pendingLockCheck->fetchColumn()) > 0;
+
+                    $reason = empty($tasksOnDate) && !$isLockedPending ? 'NO_ACTIVITY' : 'INCOMPLETE_TASKS';
+
                     $ins = $pdo->prepare(
                         'INSERT IGNORE INTO `tafreet_logs` (`user_id`, `missed_date`, `reason`)
                          VALUES (:u, :d, :r)'
@@ -292,7 +346,7 @@ if (!function_exists('rh_evaluate_tafreet')) {
                     $ins->execute([
                         ':u' => $userId,
                         ':d' => $checkDate,
-                        ':r' => empty($tasksOnDate) ? 'NO_ACTIVITY' : 'INCOMPLETE_TASKS',
+                        ':r' => $reason,
                     ]);
 
                     if ($ins->rowCount() > 0) {
