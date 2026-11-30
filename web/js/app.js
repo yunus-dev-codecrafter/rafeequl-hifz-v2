@@ -804,6 +804,7 @@ async function loadSharedData() {
     sharedState.cycle = tasksRes.cycle || null;
     sharedState.tafreet = tasksRes.tafreet || null;
     sharedState.absence = tasksRes.absence || null;
+    sharedState.specialAttentionCount = parseInt(tasksRes.special_attention_count || '0', 10);
 
     // A forced first-login password change takes priority over everything else.
     if (sharedState.user && sharedState.user.must_change_password) {
@@ -1790,6 +1791,18 @@ function renderDashboardUI() {
 
       if (sharedState.absence && sharedState.absence.is_absence_today && (type === 'HIFZ_JADID' || type === 'TIKRAR_AMS')) {
         carriedFlag = `<span class="task-flag" style="background:var(--task-blue-bg); color:var(--task-blue); border-color:var(--task-blue-border);">${window.I18N ? I18N.t('task_flag_absence_paused') : 'متوقف (غياب مخطط)'}</span>`;
+      } else if (type === 'RABT' && (!task || !task.is_completed)) {
+        const rabtLock = AntiProcrastination.getLockState('RABT');
+        if (rabtLock.isLocked) {
+          carriedFlag = `<span class="task-flag" style="background:#fee2e2; color:#b91c1c; border-color:#fecdd3;">🔒 مقفلة (${rabtLock.lockLabel})</span>`;
+        } else if (rabtLock.isGrace) {
+          carriedFlag = `<span class="task-flag" style="background:#fef3c7; color:#92400e; border-color:#fcd34d;">⚠️ سماح: ${rabtLock.minsRemaining}د</span>`;
+        }
+      } else if (type === 'MURAJAAH' && (!task || !task.is_completed)) {
+        const eveningLock = AntiProcrastination.getLockState('maghrib');
+        if (eveningLock.isLocked) {
+          carriedFlag = `<span class="task-flag" style="background:#fee2e2; color:#b91c1c; border-color:#fecdd3;">🔒 مقفلة (${eveningLock.lockLabel})</span>`;
+        }
       }
     } else {
       rangeHtml = type === 'PAGE_TAMKIN'
@@ -1817,6 +1830,36 @@ function renderDashboardUI() {
       </a>
     `;
   }).join('');
+
+  // Append Special Attention Pages Card
+  const attentionCount = sharedState.specialAttentionCount || 0;
+  const isEn = window.I18N && window.I18N.lang === 'en';
+  const attentionTitle = isEn ? 'Special Attention Pages' : 'صفحات العناية الخاصة';
+  const attentionSub = isEn ? 'Pages deferred for re-memorization via the New Memorization flow' : 'صفحات تحتاج إعادة ضبط وإتقان بنظام الحفظ الجديد';
+  const attentionStatus = attentionCount > 0
+    ? (isEn ? `${attentionCount} page${attentionCount > 1 ? 's' : ''} pending` : `${attentionCount} صفحة بحاجة لإتقان`)
+    : (isEn ? 'No pending pages ✓' : 'لا توجد صفحات معلقة ✓');
+  const attentionArrow = isEn ? 'Open Special Attention Pages →' : 'فتح صفحات العناية الخاصة والبدء بالإتقان ←';
+
+  const attentionCardHtml = `
+    <a href="attention.html" class="task-card task-amber ${attentionCount === 0 ? 'is-completed' : ''}" style="border: 1.5px solid rgba(217, 119, 6, 0.4); background: ${attentionCount > 0 ? 'rgba(254, 243, 199, 0.25)' : 'transparent'};">
+      <div class="task-top">
+        <div class="task-title-wrap">
+          <span class="task-dot dot-amber"></span>
+          <h3>${esc(attentionTitle)}</h3>
+        </div>
+        ${attentionCount > 0 ? `<span class="task-flag" style="background:#fef3c7; color:#92400e; border-color:#fcd34d;">⚠️ بحاجة لإتقان</span>` : ''}
+      </div>
+      <p class="task-sub">${esc(attentionSub)}</p>
+      <div class="task-range">
+        <span>${esc(attentionStatus)}</span>
+        <span class="task-status ${attentionCount === 0 ? 'done' : ''}">${esc(attentionStatus)}</span>
+      </div>
+      <span class="task-arrow">${esc(attentionArrow)}</span>
+    </a>
+  `;
+
+  grid.innerHTML += attentionCardHtml;
 }
 
 /* ---------------- 7. Dedicated Task Recitation Controller ---------------- */
@@ -1841,7 +1884,95 @@ async function initDedicatedTaskPage(taskType) {
   }
 }
 
-/* ---------------- 7b. Muraja'ah / Rabt five-prayer plan ---------------- */
+/* ---------------- 7b. Anti-Procrastination Machine & Prayer Plan ---------------- */
+
+const AntiProcrastination = {
+  getMinutesSince6am(now = new Date()) {
+    const h = now.getHours();
+    const m = now.getMinutes();
+    return (h >= 6) ? ((h - 6) * 60 + m) : ((h + 18) * 60 + m);
+  },
+
+  getSlotInfo(slotKey) {
+    const isEn = window.I18N && window.I18N.lang === 'en';
+    switch (slotKey) {
+      case 'fajr':
+        return {
+          targetMins: 60,
+          lockMins: 90,
+          targetLabel: isEn ? '7:00 AM' : '7:00 ص',
+          lockLabel: isEn ? '7:30 AM' : '7:30 ص',
+          name: isEn ? 'Fajr' : 'الفجر',
+        };
+      case 'dhuhr':
+        return {
+          targetMins: 480,
+          lockMins: 510,
+          targetLabel: isEn ? '2:00 PM' : '2:00 م',
+          lockLabel: isEn ? '2:30 PM' : '2:30 م',
+          name: isEn ? 'Dhuhr' : 'الظهر',
+        };
+      case 'asr':
+        return {
+          targetMins: 660,
+          lockMins: 690,
+          targetLabel: isEn ? '5:00 PM' : '5:00 م',
+          lockLabel: isEn ? '5:30 PM' : '5:30 م',
+          name: isEn ? 'Asr' : 'العصر',
+        };
+      case 'maghrib':
+      case 'isha':
+        return {
+          targetMins: 960,
+          lockMins: 990,
+          targetLabel: isEn ? '10:00 PM' : '10:00 م',
+          lockLabel: isEn ? '10:30 PM' : '10:30 م',
+          name: slotKey === 'maghrib' ? (isEn ? 'Maghrib' : 'المغرب') : (isEn ? 'Isha' : 'العشاء'),
+        };
+      case 'RABT':
+        return {
+          targetMins: 600,
+          lockMins: 630,
+          targetLabel: isEn ? '4:00 PM' : '4:00 م',
+          lockLabel: isEn ? '4:30 PM' : '4:30 م',
+          name: isEn ? 'Rabt' : 'الربط',
+        };
+      default:
+        return null;
+    }
+  },
+
+  getLockState(slotKey) {
+    const info = this.getSlotInfo(slotKey);
+    if (!info) return { isLocked: false, isGrace: false, minsRemaining: null };
+    const cur = this.getMinutesSince6am();
+    const isLocked = cur >= info.lockMins;
+    const isGrace = !isLocked && cur >= info.targetMins;
+    const minsRemaining = isLocked ? 0 : (isGrace ? (info.lockMins - cur) : (info.targetMins - cur));
+    return {
+      isLocked,
+      isGrace,
+      minsRemaining,
+      targetLabel: info.targetLabel,
+      lockLabel: info.lockLabel,
+      name: info.name,
+    };
+  },
+
+  checkPageLock(taskType, page, task) {
+    if (taskType === 'RABT') {
+      return this.getLockState('RABT');
+    }
+    if (taskType === 'MURAJAAH' && task) {
+      const sessions = buildPrayerSessions(task, task.completed_pages || []);
+      const activeSession = sessions.find((s) => !s.isEmpty && page >= s.start && page <= s.end);
+      if (activeSession) {
+        return this.getLockState(activeSession.key);
+      }
+    }
+    return { isLocked: false, isGrace: false, minsRemaining: null };
+  }
+};
 
 const PRAYER_SESSIONS = [
   { key: 'fajr', labelKey: 'prayer_fajr', nameAr: 'الفجر', icon: '🌅' },
@@ -1979,19 +2110,40 @@ function renderPrayerPlan(taskType, task, activePage) {
     const isActive = !session.isEmpty && activePage >= session.start && activePage <= session.end;
     const range = prayerSessionRangeLabel(session);
     const name = prayerSessionName(session);
+    const lockState = AntiProcrastination.getLockState(session.key);
+
+    let lockClass = '';
+    let timeBadge = '';
+    if (!session.isEmpty && !session.done) {
+      if (lockState.isLocked) {
+        lockClass = 'is-locked';
+        timeBadge = `<span class="prayer-time-badge locked" style="font-size:0.7rem; font-weight:700; color:#b91c1c; background:#fee2e2; padding:0.1rem 0.4rem; border-radius:999px;">🔒 فات وقتها</span>`;
+      } else if (lockState.isGrace) {
+        lockClass = 'is-grace';
+        timeBadge = `<span class="prayer-time-badge grace" style="font-size:0.7rem; font-weight:700; color:#b45309; background:#fef3c7; padding:0.1rem 0.4rem; border-radius:999px;">⚠️ سماح: ${lockState.minsRemaining}د</span>`;
+      } else {
+        timeBadge = `<span class="prayer-time-badge open" style="font-size:0.7rem; font-weight:600; color:var(--muted); background:rgba(0,0,0,0.04); padding:0.1rem 0.4rem; border-radius:999px;">⏰ ${lockState.targetLabel}</span>`;
+      }
+    }
+
     const status = session.isEmpty
       ? (window.I18N ? I18N.t('prayer_session_empty') : 'لا توجد صفحات')
       : session.done
         ? (window.I18N ? I18N.t('prayer_session_done') : 'مكتملة')
-        : isActive
-          ? (window.I18N ? I18N.t('prayer_session_active') : 'الجلسة الحالية')
-          : (window.I18N ? I18N.t('stage_page_pending') : 'بانتظار التلاوة');
+        : lockState.isLocked
+          ? '🔒 مقفلة لليوم'
+          : lockState.isGrace
+            ? '⚠️ فترة سماح'
+            : isActive
+              ? (window.I18N ? I18N.t('prayer_session_active') : 'الجلسة الحالية')
+              : (window.I18N ? I18N.t('stage_page_pending') : 'بانتظار التلاوة');
     const pageTarget = session.firstUncompleted || session.start;
     const classes = [
       'prayer-card',
       isActive ? 'is-active' : '',
       session.done ? 'is-done' : '',
       session.isEmpty ? 'is-empty' : '',
+      lockClass,
     ].filter(Boolean).join(' ');
     const countLabel = session.isEmpty ? '—' : session.completed + ' / ' + session.total;
 
@@ -2021,10 +2173,13 @@ function renderPrayerPlan(taskType, task, activePage) {
         ${session.isEmpty ? 'disabled' : ''}
         ${isActive ? 'aria-current="step"' : ''}
         aria-label="${esc(name + ' · ' + range + ' · ' + countLabel + ' · ' + status)}">
-        <span class="prayer-card-top">
-          <span class="prayer-icon" aria-hidden="true">${session.icon}</span>
-          <span class="prayer-name">${esc(name)}</span>
-          ${isActive ? `<span class="prayer-now">${esc(window.I18N ? I18N.t('prayer_now') : 'الآن')}</span>` : ''}
+        <span class="prayer-card-top" style="display:flex; justify-content:space-between; align-items:center;">
+          <span style="display:flex; align-items:center; gap:0.35rem;">
+            <span class="prayer-icon" aria-hidden="true">${session.icon}</span>
+            <span class="prayer-name">${esc(name)}</span>
+            ${isActive ? `<span class="prayer-now">${esc(window.I18N ? I18N.t('prayer_now') : 'الآن')}</span>` : ''}
+          </span>
+          ${timeBadge}
         </span>
         ${rangeHtml}
         <span class="prayer-meter" aria-hidden="true"><span style="width:${session.percent}%"></span></span>
@@ -2815,6 +2970,108 @@ const PageAuditor = {
   quranData: null,
   quranLoading: null,
 
+  getAttempts(taskType, page) {
+    try {
+      return parseInt(sessionStorage.getItem(`rh_page_att_${taskType}_${page}`) || '0', 10);
+    } catch (e) {
+      return 0;
+    }
+  },
+
+  setAttempts(taskType, page, count) {
+    try {
+      sessionStorage.setItem(`rh_page_att_${taskType}_${page}`, String(count));
+    } catch (e) {}
+  },
+
+  shouldEscalate(taskType, page) {
+    if (taskType !== 'RABT' && taskType !== 'MURAJAAH') return false;
+    const att = this.getAttempts(taskType, page);
+    const mistakes = sharedState.badges[page] || 0;
+    return att >= 3 && mistakes > 0;
+  },
+
+  promptEscalation(taskType, page) {
+    const isEn = window.I18N && window.I18N.lang === 'en';
+    const title = isEn ? 'Transfer to Special Attention' : 'تحويل الصفحة إلى العناية الخاصة';
+    const message = isEn
+      ? `You have recorded this page (${page}) 3 times and errors still remain. To avoid stalling your progress, page ${page} will be moved to "Special Attention Pages" for you to master later using the New Memorization method. You will now continue with the next page.`
+      : `لقد سجّلتَ تلاوة صفحة ${page} ثلاث مرات وما زالت تحتوي على أخطاء. لتفادي التعطل والاستمرار في إنجاز باقي وردك، سيتم تحويل هذه الصفحة إلى "صفحات العناية الخاصة" لتتقنها لاحقاً بنظام الحفظ الجديد. ستنتقل الآن للصفحة التالية.`;
+    const btnConfirm = isEn ? 'Move to Special Attention & Continue →' : 'نقل إلى العناية الخاصة والمتابعة ‹';
+
+    let overlay = document.getElementById('escalation-modal-overlay');
+    if (!overlay) {
+      overlay = document.createElement('div');
+      overlay.id = 'escalation-modal-overlay';
+      overlay.style.cssText = 'position:fixed; inset:0; z-index:9999; background:rgba(0,0,0,0.65); display:flex; align-items:center; justify-content:center; padding:1rem; backdrop-filter:blur(3px);';
+      document.body.appendChild(overlay);
+    }
+    overlay.innerHTML = `
+      <div style="background:var(--card-bg, #fff); color:var(--text, #111827); border-radius:18px; max-width:480px; width:100%; padding:1.5rem; box-shadow:0 20px 40px rgba(0,0,0,0.25); text-align:center; border:1px solid rgba(0,0,0,0.08);">
+        <div style="font-size:2.4rem; margin-bottom:0.5rem;">📋</div>
+        <h3 style="margin:0 0 0.6rem; font-size:1.25rem; font-weight:800; color:var(--primary, #0f766e);">${esc(title)}</h3>
+        <p style="font-size:0.95rem; line-height:1.7; margin:0 0 1.25rem; color:var(--text-muted, #4b5563);">${esc(message)}</p>
+        <div style="display:flex; justify-content:center; gap:0.6rem;">
+          <button type="button" id="btn-confirm-escalate" class="btn btn-primary" style="padding:0.75rem 1.4rem; font-size:1rem; border-radius:10px; font-weight:700;">
+            ${esc(btnConfirm)}
+          </button>
+        </div>
+      </div>
+    `;
+    overlay.style.display = 'flex';
+
+    const btn = document.getElementById('btn-confirm-escalate');
+    if (btn) {
+      btn.onclick = async () => {
+        btn.disabled = true;
+        btn.textContent = isEn ? 'Transferring...' : 'جاري النقل...';
+        overlay.style.display = 'none';
+        await this.performEscalation(taskType, page);
+      };
+    }
+  },
+
+  async performEscalation(taskType, page) {
+    try {
+      showToast(window.I18N ? I18N.t('escalating_in_progress') : 'جاري تحويل الصفحة إلى العناية الخاصة...', false);
+      const res = await API.call('tasks/escalate_page.php', {
+        method: 'POST',
+        body: { task_type: taskType, page_number: page }
+      });
+
+      this.cleanupRecording(true);
+      if (window.AudioEngine && typeof AudioEngine.playSuccess === 'function') {
+        AudioEngine.playSuccess();
+      }
+      showToast(window.I18N ? I18N.t('escalate_page_success', { page }) : `تم تحويل صفحة ${page} إلى صفحات العناية الخاصة بنجاح 📋`);
+      await loadSharedData();
+
+      // Find next uncompleted page in the task to navigate to
+      const task = (sharedState.tasks || []).find((t) => t.task_type === taskType);
+      let nextCandidate = null;
+      if (task) {
+        const completed = task.completed_pages || [];
+        for (let p = page + 1; p <= task.end_page; p++) {
+          if (!completed.includes(p)) { nextCandidate = p; break; }
+        }
+        if (nextCandidate === null) {
+          for (let p = task.start_page; p < page; p++) {
+            if (!completed.includes(p)) { nextCandidate = p; break; }
+          }
+        }
+        if (nextCandidate === null) {
+          nextCandidate = Math.min(task.end_page, page + 1);
+        }
+      }
+      if (nextCandidate !== null) {
+        sessionStorage.setItem('selected_page_' + taskType, nextCandidate);
+      }
+      renderTaskPage(taskType);
+    } catch (err) {
+      showToast(err.message, true);
+    }
+  },
+
   async loadQuran() {
     if (this.quranData) return this.quranData;
     if (window.__quranUthmaniCache) {
@@ -2943,6 +3200,10 @@ const PageAuditor = {
 
   async startRecording(taskType, page) {
     if (this.recording || this.recordingPending) return;
+    if (this.shouldEscalate(taskType, page)) {
+      this.promptEscalation(taskType, page);
+      return;
+    }
     if (!this.isRecordingSupported()) {
       showToast(window.I18N ? I18N.t('page_mic_unsupported') : 'التسجيل الصوتي غير مدعوم في هذا المتصفح. يمكنك كشف الصفحة مباشرة.', true);
       return;
@@ -3022,6 +3283,10 @@ const PageAuditor = {
       this.mediaRecorder = null;
       this.recording = false;
       this.stage = 'audit';
+
+      const currentAtt = this.getAttempts(taskType, page) || 0;
+      this.setAttempts(taskType, page, currentAtt + 1);
+
       renderTaskPage(taskType);
 
       setTimeout(() => {
@@ -3078,6 +3343,10 @@ const PageAuditor = {
   },
 
   rerecord(taskType) {
+    if (this.shouldEscalate(taskType, this.currentPage)) {
+      this.promptEscalation(taskType, this.currentPage);
+      return;
+    }
     this.cleanupRecording(true);
     this.stage = 'idle';
     renderTaskPage(taskType);
@@ -3089,8 +3358,19 @@ const PageAuditor = {
     renderTaskPage(taskType);
   },
 
-  renderAuditorHtml(taskType, page, isPageDone) {
+  renderAuditorHtml(taskType, page, isPageDone, isLocked = false) {
     const t = (k, fb) => (window.I18N && typeof I18N.t === 'function' ? (I18N.t(k) !== k ? I18N.t(k) : fb) : fb);
+
+    if (isLocked && !isPageDone) {
+      return `
+        <div class="consolidation-recorder-box">
+          <div class="recorder-state recorder-state-idle" style="align-items: center; text-align: center; padding: 0.9rem;">
+            <p style="color:#9f1239; font-weight:700; margin:0; font-size:0.95rem;">
+              🔒 أُغلقت نافذة تلاوة هذه الصفحة لليوم وفق آلة محاربة التسويف.
+            </p>
+          </div>
+        </div>`;
+    }
 
     if (this.stage === 'recording') {
       return `
@@ -3239,11 +3519,13 @@ function renderActivePageStage(taskType, task, activePage) {
   const mistakeCount = sharedState.badges[activePage] || 0;
   const taskTitle = (window.I18N && window.I18N.lang === 'en' && task.title_en) ? task.title_en : (task.title_ar || '');
 
+  const apmLockState = !isPageDone ? AntiProcrastination.checkPageLock(taskType, activePage, task) : { isLocked: false, isGrace: false };
+
   const isRabtOrMurajaah = taskType === 'RABT' || taskType === 'MURAJAAH';
   let auditorHtml = '';
   if (isRabtOrMurajaah) {
     PageAuditor.syncPage(taskType, activePage, isPageDone);
-    auditorHtml = PageAuditor.renderAuditorHtml(taskType, activePage, isPageDone);
+    auditorHtml = PageAuditor.renderAuditorHtml(taskType, activePage, isPageDone, apmLockState.isLocked);
   }
 
   const pageTitle = window.I18N ? I18N.t('stage_page_label', { page: activePage }) : `📖 صفحة ${activePage}`;
@@ -3289,10 +3571,41 @@ function renderActivePageStage(taskType, task, activePage) {
   const mushafLabel = window.I18N ? I18N.t('murajaah_mushaf_label') : 'تصفح المصحف';
   const mistakeLabel = window.I18N ? I18N.t('murajaah_mistake_label') : 'سجل خطأ';
 
-  const completeActionHtml = !isPageDone
-    ? `<button type="button" id="btn-complete-page" class="btn btn-success">${completeBtnText}</button>`
-    : `<button type="button" id="btn-undo-page" class="btn btn-warning-outline" title="${undoBtnTitle}">${undoBtnText}</button>
+  let completeActionHtml = '';
+  if (apmLockState.isLocked) {
+    const isEn = window.I18N && window.I18N.lang === 'en';
+    const lockBtnLabel = isEn ? `Locked (${apmLockState.lockLabel})` : `🔒 الجلسة مقفلة (فات موعد ${apmLockState.lockLabel})`;
+    completeActionHtml = `<button type="button" class="btn btn-ghost" disabled style="opacity:0.6; cursor:not-allowed;">${esc(lockBtnLabel)}</button>`;
+  } else if (!isPageDone) {
+    completeActionHtml = `<button type="button" id="btn-complete-page" class="btn btn-success">${completeBtnText}</button>`;
+  } else {
+    completeActionHtml = `<button type="button" id="btn-undo-page" class="btn btn-warning-outline" title="${undoBtnTitle}">${undoBtnText}</button>
        <button type="button" id="btn-complete-page" class="btn btn-ghost" style="font-size:0.85rem;" title="${completeBtnText}">${completeBtnText}</button>`;
+  }
+
+  let apmBannerHtml = '';
+  if (!isPageDone && apmLockState.isLocked) {
+    const isEn = window.I18N && window.I18N.lang === 'en';
+    apmBannerHtml = `
+      <div class="procrastination-lock-card" style="margin: 0.8rem 0; padding: 1rem 1.25rem; border-radius: 14px; background: #fff1f2; border: 1.5px solid #fecdd3; color: #9f1239; text-align: center;">
+        <div style="font-size: 1.15rem; font-weight: 800; margin-bottom: 0.35rem;">
+          🔒 ${isEn ? `Window Expired for This Session (${esc(apmLockState.lockLabel)})` : `فات موعد هذه الجلسة (${esc(apmLockState.lockLabel)})`}
+        </div>
+        <p style="margin: 0 0 0.4rem; font-size: 0.92rem; line-height: 1.6;">
+          ${isEn ? 'This page is locked for today under the strict Anti-Procrastination rules. It cannot be recited today until tomorrow at 6:00 AM.' : 'أُغلقت نافذة تلاوة هذه الصفحة لليوم وفق آلة محاربة التسويف والانضباط الصارم. لا يمكن إتمامها اليوم حتى موعد الغد الساعة 6:00 ص.'}
+        </p>
+        <span style="font-size: 0.84rem; opacity: 0.9;">
+          ${isEn ? '💡 You can proceed to subsequent open prayer sessions to continue your tasks.' : '💡 يمكنك الانتقال للجلسات المفتوحة التالية لمتابعة وردك اليومي.'}
+        </span>
+      </div>`;
+  } else if (!isPageDone && apmLockState.isGrace) {
+    const isEn = window.I18N && window.I18N.lang === 'en';
+    apmBannerHtml = `
+      <div class="procrastination-grace-card" style="margin: 0.6rem 0; padding: 0.65rem 1rem; border-radius: 10px; background: #fef3c7; border: 1px solid #fde68a; color: #92400e; font-size: 0.88rem; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.5rem;">
+        <span>⚠️ <strong>${isEn ? 'Active Grace Period:' : 'فترة سماح نشطة:'}</strong> ${isEn ? 'The deadline is approaching!' : 'أوشك موعد الجلسة على الانتهاء!'}</span>
+        <span style="font-weight:700; background:#fff; padding:0.15rem 0.5rem; border-radius:6px; border:1px solid #fcd34d;">${isEn ? `${apmLockState.minsRemaining} mins left (locks at ${esc(apmLockState.lockLabel)})` : `متبقي ${apmLockState.minsRemaining} دقيقة (إغلاق ${esc(apmLockState.lockLabel)})`}</span>
+      </div>`;
+  }
 
   const consolidateBtnText = window.I18N ? I18N.t('consolidation_add_btn') : '📌 تثبيت الحفظ';
   const consolidateBtnTitle = window.I18N ? I18N.t('consolidation_add_btn_title') : 'أضف الصفحة الحالية إلى أولويات تثبيت الحفظ';
@@ -3367,6 +3680,8 @@ function renderActivePageStage(taskType, task, activePage) {
       </div>
     </div>
 
+    ${apmBannerHtml}
+
     ${mistakeCount > 0 ? `
       <div class="stage-warning">
         <span>${window.I18N ? I18N.t('stage_warning_mistakes', { count: mistakeCount }) : `⚠ لديك <strong>${mistakeCount}</strong> أخطاء سابقة مسجلة على هذه الصفحة. ركز عليها أثناء التلاوة!`}</span>
@@ -3396,7 +3711,11 @@ function renderActivePageStage(taskType, task, activePage) {
       try {
         const res = await API.call('tasks/update_progress.php', {
           method: 'POST',
-          body: { task_type: taskType, completed_page: activePage },
+          body: {
+            task_type: taskType,
+            completed_page: activePage,
+            client_time: new Date().toISOString(),
+          },
           redirectOn401: true,
         });
 

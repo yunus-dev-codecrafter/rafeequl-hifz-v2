@@ -63,6 +63,7 @@ if (!function_exists('rh_task_log_select')) {
             '`end_page`',
             $has('is_completed') ? '`is_completed`' : '0 AS `is_completed`',
             $has('completed_pages') ? '`completed_pages`' : 'NULL AS `completed_pages`',
+            $has('escalated_pages') ? '`escalated_pages`' : 'NULL AS `escalated_pages`',
             $has('repetition_count') ? 'COALESCE(`repetition_count`, 0) AS `repetition_count`' : '0 AS `repetition_count`',
             $has('rub_id') ? '`rub_id`' : 'NULL AS `rub_id`',
             $has('completed_stations') ? '`completed_stations`' : 'NULL AS `completed_stations`',

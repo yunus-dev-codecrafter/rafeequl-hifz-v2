@@ -65,6 +65,7 @@ CREATE TABLE IF NOT EXISTS `daily_task_logs` (
     `start_page` INT NOT NULL,
     `end_page` INT NOT NULL,
     `completed_pages` TEXT NULL,
+    `escalated_pages` JSON NULL,
     `repetition_count` INT NOT NULL DEFAULT 0,
     `rub_id` INT NULL,
     `completed_stations` TEXT NULL,
@@ -531,6 +532,24 @@ CREATE TABLE IF NOT EXISTS `tafreet_redemptions` (
     `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
     KEY `idx_tr_user` (`user_id`),
     CONSTRAINT `fk_tafreet_redemptions_user`
+        FOREIGN KEY (`user_id`) REFERENCES `users` (`id`)
+        ON DELETE CASCADE ON UPDATE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- 16. special_attention_pages table (v20: Escalated pages needing re-memorization via new memorization flow)
+CREATE TABLE IF NOT EXISTS `special_attention_pages` (
+    `id` INT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    `user_id` INT NOT NULL,
+    `page_number` SMALLINT UNSIGNED NOT NULL,
+    `source_task` ENUM('RABT', 'MURAJAAH') NOT NULL DEFAULT 'MURAJAAH',
+    `status` ENUM('PENDING', 'IN_PROGRESS', 'COMPLETED') NOT NULL DEFAULT 'PENDING',
+    `attempts_count` INT UNSIGNED NOT NULL DEFAULT 3,
+    `hifz_progress` LONGTEXT NULL,
+    `escalated_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    `completed_at` TIMESTAMP NULL DEFAULT NULL,
+    KEY `idx_sap_user_status` (`user_id`, `status`),
+    KEY `idx_sap_user_page` (`user_id`, `page_number`),
+    CONSTRAINT `fk_sap_user`
         FOREIGN KEY (`user_id`) REFERENCES `users` (`id`)
         ON DELETE CASCADE ON UPDATE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

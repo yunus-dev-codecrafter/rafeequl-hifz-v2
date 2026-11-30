@@ -191,8 +191,22 @@
     playingIndex: -1,
     playing: false,
 
-    render(task) {
-      const container = document.getElementById('task-content');
+    isSpecialAttention: false,
+    containerId: 'task-content',
+    onCompleteCallback: null,
+
+    getContainer() {
+      return document.getElementById(this.containerId || 'task-content');
+    },
+
+    render(task, options = {}) {
+      if (options) {
+        if (options.containerId) this.containerId = options.containerId;
+        if (options.isSpecialAttention !== undefined) this.isSpecialAttention = !!options.isSpecialAttention;
+        if (options.onComplete) this.onCompleteCallback = options.onComplete;
+      }
+
+      const container = this.getContainer();
       if (!container || !task) return;
 
       const changed = !this.task
@@ -229,7 +243,7 @@
     },
 
     async mount() {
-      const container = document.getElementById('task-content');
+      const container = this.getContainer();
       if (!container || !this.task) return;
 
       const version = ++this.version;
@@ -360,6 +374,9 @@
     },
 
     localKey() {
+      if (this.isSpecialAttention) {
+        return 'rh_attention_page_' + this.page;
+      }
       const id = this.task && this.task.id ? String(this.task.id) : ('page-' + this.page);
       return HIFZ_LOCAL_PREFIX + id;
     },
@@ -459,6 +476,45 @@
 
     async saveNow(silent = true) {
       if (!this.state || !this.task) return;
+
+      if (this.isSpecialAttention) {
+        if (this.saving) {
+          this.saveQueued = true;
+          return;
+        }
+        this.saving = true;
+        this.saveQueued = false;
+        try {
+          const response = await API.call('tasks/update_attention_progress.php', {
+            method: 'POST',
+            body: {
+              page_number: this.page,
+              hifz_progress: this.state,
+            },
+            redirectOn401: true,
+          });
+          if (response && response.progress) {
+            this.task.hifz_progress = response.progress;
+          }
+          this.dirty = false;
+          this.syncState = 'synced';
+        } catch (error) {
+          this.dirty = true;
+          this.syncState = 'error';
+          if (!silent) {
+            showToast(hifzT('hifz_save_error', {}, 'تعذر حفظ التقدم.'), true);
+          }
+        } finally {
+          this.saving = false;
+          this.updateSyncDom();
+          if (this.saveQueued) {
+            this.saveQueued = false;
+            this.scheduleSave(350);
+          }
+        }
+        return;
+      }
+
       if (!this.task.id || !this.serverReady) {
         this.syncState = 'local';
         this.updateSyncDom();
@@ -977,6 +1033,42 @@
       const button = document.getElementById('btn-complete-page');
       if (button) button.disabled = true;
 
+      if (this.isSpecialAttention) {
+        try {
+          await API.call('tasks/update_attention_progress.php', {
+            method: 'POST',
+            body: {
+              page_number: this.page,
+              hifz_progress: this.state,
+            },
+            redirectOn401: true,
+          });
+
+          this.clearLocal();
+          if (window.AudioEngine && typeof AudioEngine.playCelebration === 'function') {
+            AudioEngine.playCelebration();
+          }
+          showToast(hifzT('attention_page_celebration', { page: this.page }, `مبارك! أتممت حفظ صفحة ${this.page} بنجاح وتم إخراجها من صفحات العناية الخاصة.`), false);
+
+          if (typeof this.onCompleteCallback === 'function') {
+            this.onCompleteCallback();
+          } else if (window.location.pathname.includes('attention.html')) {
+            if (typeof window.loadAttentionPages === 'function') {
+              window.loadAttentionPages();
+            } else {
+              window.location.reload();
+            }
+          } else if (typeof loadSharedData === 'function' && typeof renderTaskPage === 'function') {
+            await loadSharedData();
+            renderTaskPage('MURAJAAH');
+          }
+        } catch (error) {
+          if (button) button.disabled = false;
+          showToast(error && error.message ? error.message : hifzT('hifz_complete_error', {}, 'تعذر إتمام المهمة الآن.'), true);
+        }
+        return;
+      }
+
       try {
         await API.call('tasks/update_progress.php', {
           method: 'POST',
@@ -1030,7 +1122,9 @@
 
     heroHtml() {
       const stats = this.stats();
-      const taskTitle = (hifzIsEnglish() && this.task.title_en) ? this.task.title_en : (this.task.title_ar || 'الحفظ الجديد');
+      const taskTitle = this.isSpecialAttention
+        ? (hifzIsEnglish() ? 'Special Attention Page' : 'صفحة عناية خاصة')
+        : ((hifzIsEnglish() && this.task && this.task.title_en) ? this.task.title_en : ((this.task && this.task.title_ar) || 'الحفظ الجديد'));
       const rangeHint = (typeof formatPageVerseSummary === 'function')
         ? formatPageVerseSummary(this.page, hifzIsEnglish())
         : '';
@@ -1407,28 +1501,38 @@
 
     completeHtml() {
       const total = this.verses.length;
-      const description = hifzT(
-        'hifz_completed_desc',
-        { page: this.page, total },
-        `بارك الله فيك! أتممت حفظ صفحة ${this.page} كاملة (${total} آية) وسجلت تلاوتها بنجاح.`
-      );
+      const description = this.isSpecialAttention
+        ? (hifzIsEnglish()
+          ? `Page ${this.page} mastered and ready to be removed from Special Attention.`
+          : `أتممت إتقان صفحة ${this.page} كاملة (${total} آية) وسجلت تلاوتها، وجاهزة للإزالة من صفحات العناية الخاصة.`)
+        : hifzT(
+            'hifz_completed_desc',
+            { page: this.page, total },
+            `بارك الله فيك! أتممت حفظ صفحة ${this.page} كاملة (${total} آية) وسجلت تلاوتها بنجاح.`
+          );
       return `
         <section class="consolidation-stage">
           <div class="consolidation-success" role="status">
             <div class="consolidation-success-icon" aria-hidden="true">✓</div>
-            <h2>${hifzEsc(hifzT('hifz_completed_title', {}, 'تم إتمام الحفظ الجديد'))}</h2>
+            <h2>${hifzEsc(this.isSpecialAttention ? (hifzIsEnglish() ? 'Page Mastered' : 'تم إتقان الصفحة') : hifzT('hifz_completed_title', {}, 'تم إتمام الحفظ الجديد'))}</h2>
             <p>${hifzEsc(description)}</p>
           </div>
           <div class="consolidation-actions" style="justify-content: center; margin-top: 1.2rem;">
-            <a href="dashboard.html" class="btn btn-primary btn-block">
-              ${hifzEsc(hifzT('back_to_dashboard', {}, 'العودة لدفتر اليوم'))}
-            </a>
+            ${this.isSpecialAttention ? `
+              <a href="attention.html" class="btn btn-primary btn-block">
+                ${hifzEsc(hifzT('back_to_attention', {}, 'العودة لقائمة العناية الخاصة'))}
+              </a>
+            ` : `
+              <a href="dashboard.html" class="btn btn-primary btn-block">
+                ${hifzEsc(hifzT('back_to_dashboard', {}, 'العودة لدفتر اليوم'))}
+              </a>
+            `}
           </div>
         </section>`;
     },
 
     paint() {
-      const container = document.getElementById('task-content');
+      const container = this.getContainer();
       if (!container || !this.state) return;
 
       let bodyHtml = '';
@@ -1455,32 +1559,40 @@
     },
 
     paintCompleted(taskDone) {
-      const container = document.getElementById('task-content');
+      const container = this.getContainer();
       if (!container) return;
       const total = this.verses.length;
-      const description = hifzT(
-        'hifz_completed_desc',
-        { page: this.page, total },
-        `بارك الله فيك! أتممت حفظ صفحة ${this.page} كاملة (${total} آية).`
-      );
+      const description = this.isSpecialAttention
+        ? (hifzIsEnglish() ? `Page ${this.page} mastered.` : `بارك الله فيك! أتممت إتقان صفحة ${this.page} كاملة.`)
+        : hifzT(
+            'hifz_completed_desc',
+            { page: this.page, total },
+            `بارك الله فيك! أتممت حفظ صفحة ${this.page} كاملة (${total} آية).`
+          );
       container.innerHTML = `
         ${this.heroHtml()}
         <section class="consolidation-stage">
           <div class="consolidation-success" role="status">
             <div class="consolidation-success-icon" aria-hidden="true">✓</div>
-            <h2>${hifzEsc(hifzT('hifz_completed_title', {}, 'تم إتمام الحفظ الجديد'))}</h2>
+            <h2>${hifzEsc(this.isSpecialAttention ? (hifzIsEnglish() ? 'Page Mastered' : 'تم إتقان الصفحة') : hifzT('hifz_completed_title', {}, 'تم إتمام الحفظ الجديد'))}</h2>
             <p>${hifzEsc(description)}</p>
           </div>
           <div class="consolidation-actions" style="justify-content: center; margin-top: 1.2rem;">
-            <a href="dashboard.html" class="btn btn-primary btn-block">
-              ${hifzEsc(hifzT('back_to_dashboard', {}, 'العودة لدفتر اليوم'))}
-            </a>
+            ${this.isSpecialAttention ? `
+              <a href="attention.html" class="btn btn-primary btn-block">
+                ${hifzEsc(hifzT('back_to_attention', {}, 'العودة لقائمة العناية الخاصة'))}
+              </a>
+            ` : `
+              <a href="dashboard.html" class="btn btn-primary btn-block">
+                ${hifzEsc(hifzT('back_to_dashboard', {}, 'العودة لدفتر اليوم'))}
+              </a>
+            `}
           </div>
         </section>`;
     },
 
     paintError(error) {
-      const container = document.getElementById('task-content');
+      const container = this.getContainer();
       if (!container) return;
       const message = (error && error.message) ? error.message : hifzT('hifz_load_error', {}, 'تعذر تحميل الآيات.');
       container.innerHTML = `

@@ -12,6 +12,7 @@ declare(strict_types=1);
 require __DIR__ . '/../../config/database.php';
 require_once __DIR__ . '/_rollover.php';
 require_once __DIR__ . '/_hifz.php';
+require_once __DIR__ . '/_anti_procrastination.php';
 
 function json_out(int $code, array $payload): void
 {
@@ -458,9 +459,24 @@ try {
             }
         }
     } else {
+        // RABT / MURAJAAH - Anti-Procrastination lock check
+        $clientTime = isset($input['client_time']) ? (string) $input['client_time'] : null;
+
         // RABT / MURAJAAH - page-by-page completion
         if ($row === null) {
             if ($taskType === 'RABT') {
+                $lock = rh_apm_check_lock('RABT', null, null, null, $clientTime);
+                if ($lock !== null) {
+                    $pdo->rollBack();
+                    json_out(403, [
+                        'success'   => false,
+                        'code'      => $lock['code'],
+                        'lock_time' => $lock['lock_time'],
+                        'error'     => $lock['message_ar'],
+                        'error_en'  => $lock['message_en'],
+                    ]);
+                }
+
                 $frontier   = min($lastTikrar, 604);
                 $rabtWindow = $rabtBase + $rabtExtra;
                 $rabtStart  = max(1, $frontier - max(0, $rabtWindow - 1));
@@ -477,6 +493,18 @@ try {
                 $affectedTask = insertLogRow($pdo, $userId, 'RABT', $rabtStart, $rabtEnd, $today, $isTaskDone, [$completedPage]);
             } else {
                 // Muraja'ah
+                $lock = rh_apm_check_lock('MURAJAAH', $completedPage, $completedPage, $completedPage, $clientTime);
+                if ($lock !== null) {
+                    $pdo->rollBack();
+                    json_out(403, [
+                        'success'   => false,
+                        'code'      => $lock['code'],
+                        'lock_time' => $lock['lock_time'],
+                        'error'     => $lock['message_ar'],
+                        'error_en'  => $lock['message_en'],
+                    ]);
+                }
+
                 $affectedTask = insertLogRow($pdo, $userId, 'MURAJAAH', $completedPage, $completedPage, $today, true, [$completedPage]);
             }
         } else {
@@ -496,6 +524,35 @@ try {
                 $dec = json_decode((string) $row['completed_pages'], true);
                 if (is_array($dec)) {
                     $currentList = array_map('intval', $dec);
+                }
+            }
+
+            // Only enforce lock if the page is not yet completed
+            if (!in_array($completedPage, $currentList, true)) {
+                if ($taskType === 'RABT') {
+                    $lock = rh_apm_check_lock('RABT', null, null, null, $clientTime);
+                    if ($lock !== null) {
+                        $pdo->rollBack();
+                        json_out(403, [
+                            'success'   => false,
+                            'code'      => $lock['code'],
+                            'lock_time' => $lock['lock_time'],
+                            'error'     => $lock['message_ar'],
+                            'error_en'  => $lock['message_en'],
+                        ]);
+                    }
+                } elseif ($taskType === 'MURAJAAH') {
+                    $lock = rh_apm_check_lock('MURAJAAH', $completedPage, $start, $end, $clientTime);
+                    if ($lock !== null) {
+                        $pdo->rollBack();
+                        json_out(403, [
+                            'success'   => false,
+                            'code'      => $lock['code'],
+                            'lock_time' => $lock['lock_time'],
+                            'error'     => $lock['message_ar'],
+                            'error_en'  => $lock['message_en'],
+                        ]);
+                    }
                 }
             }
 

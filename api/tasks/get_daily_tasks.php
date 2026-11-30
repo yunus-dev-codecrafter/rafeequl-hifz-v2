@@ -169,6 +169,14 @@ function formatTask(array $row, string $today, ?PDO $pdo = null, int $userId = 0
         }
     }
 
+    $escalatedPages = [];
+    if (!empty($row['escalated_pages'])) {
+        $decEsc = json_decode((string) $row['escalated_pages'], true);
+        if (is_array($decEsc)) {
+            $escalatedPages = array_values(array_map('intval', $decEsc));
+        }
+    }
+
     $totalPages = ($start !== null && $end !== null && $end >= $start) ? ($end - $start + 1) : 0;
     $completedCount = count($completedPages);
     $rolloverCount = 0;
@@ -244,6 +252,7 @@ function formatTask(array $row, string $today, ?PDO $pdo = null, int $userId = 0
         'task_date'        => (string) $row['task_date'],
         'is_completed'     => $isCompleted,
         'completed_pages'  => $completedPages,
+        'escalated_pages'  => $escalatedPages,
         'completed_count'  => $completedCount,
         'total_pages'      => $totalPages,
         'progress_percent' => min(100, $percent),
@@ -664,9 +673,20 @@ try {
         ];
     }
 
+    // Special Attention Pages count (pending/in-progress)
+    $specialAttentionCount = 0;
+    try {
+        $saStmt = $pdo->prepare("SELECT COUNT(*) FROM `special_attention_pages` WHERE `user_id` = :uid AND `status` != 'COMPLETED'");
+        $saStmt->execute([':uid' => $userId]);
+        $specialAttentionCount = (int) $saStmt->fetchColumn();
+    } catch (Throwable $t) {
+        $specialAttentionCount = 0;
+    }
+
     json_out(200, [
         'success' => true,
         'date'    => $today,
+        'special_attention_count' => $specialAttentionCount,
         'cycle'   => [
             'current_day'        => $currentCycleDay,
             'total_days'         => $murDays,
