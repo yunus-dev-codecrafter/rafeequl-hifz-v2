@@ -105,6 +105,8 @@ try {
     json_out(200, [
         'success'         => true,
         'count'           => count($formattedPending),
+        'pending'         => $formattedPending,
+        'completed'       => $formattedCompleted,
         'pending_pages'   => $formattedPending,
         'completed_pages' => $formattedCompleted,
     ]);

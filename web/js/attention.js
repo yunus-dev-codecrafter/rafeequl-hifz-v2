@@ -41,8 +41,8 @@
 
     try {
       const res = await API.call('tasks/get_attention_pages.php');
-      pendingPages = (res && res.pending) || [];
-      completedPages = (res && res.completed) || [];
+      pendingPages = (res && (res.pending_pages || res.pending)) || [];
+      completedPages = (res && (res.completed_pages || res.completed)) || [];
 
       // Update counters
       const pendingStat = document.getElementById('pending-stat-val');
@@ -101,7 +101,7 @@
       const verseSummary = (typeof formatPageVerseSummary === 'function')
         ? formatPageVerseSummary(pageNum, isEnglish())
         : '';
-      const createdDate = item.created_at ? item.created_at.split(' ')[0] : '';
+      const createdDate = (item.escalated_at || item.created_at) ? (item.escalated_at || item.created_at).split(' ')[0] : '';
       const srcText = sourceLabel(item.source_task);
 
       return `
