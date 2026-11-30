@@ -9,7 +9,17 @@ declare(strict_types=1);
  */
 
 require __DIR__ . '/../../config/database.php';
-require_once __DIR__ . '/_helpers.php';
+
+if (!function_exists('rh_today')) {
+    function rh_today(?int $timestamp = null): string
+    {
+        $ts = $timestamp ?? time();
+        if ((int) date('G', $ts) < 6) {
+            $ts -= 86400;
+        }
+        return date('Y-m-d', $ts);
+    }
+}
 
 $user = rh_current_user($pdo);
 if (!$user) {
@@ -24,7 +34,7 @@ if (!$user) {
 }
 
 $userId = (int) $user['id'];
-$today = rh_logical_today();
+$today = rh_today();
 
 $rawInput = file_get_contents('php://input');
 $input = is_string($rawInput) ? json_decode($rawInput, true) : null;
@@ -183,7 +193,7 @@ if ($isJson) {
     <div class="icon">✓</div>
     <h1>تم إصلاح ورد المراجعة بنجاح!</h1>
     <p>
-      تمت استعادة وتسجيل جميع صفحات المراجعة لليوم (بما فيها ورد الفجر) كمنجزة بالكامل بنجاح.
+      <?= !empty($fixedPages) ? 'تمت استعادة وتسجيل الصفحة (' . implode('، ', $fixedPages) . ') كمنجزة بنجاح.' : 'صفحات الورد مسجلة كمنجزة بالفعل.' ?>
       <br>
       <strong>لن يتم احتساب أي تفريط عليك مطلقاً بفضل الله.</strong>
     </p>
