@@ -1503,9 +1503,308 @@ function initPrayerModal() {
   }
 }
 
+/* ---------------- Anti-Procrastination Machine & Prayer Sessions ---------------- */
+
+const PRAYER_SESSIONS = [
+  { key: 'fajr', labelKey: 'prayer_fajr', nameAr: 'الفجر', icon: '🌅' },
+  { key: 'dhuhr', labelKey: 'prayer_dhuhr', nameAr: 'الظهر', icon: '☀️' },
+  { key: 'asr', labelKey: 'prayer_asr', nameAr: 'العصر', icon: '🌤️' },
+  { key: 'maghrib', labelKey: 'prayer_maghrib', nameAr: 'المغرب', icon: '🌇' },
+  { key: 'isha', labelKey: 'prayer_isha', nameAr: 'العشاء', icon: '🌙' },
+];
+
+function prayerSessionName(session) {
+  if (!session) return '';
+  if (window.I18N) return I18N.t(session.labelKey);
+  return session.nameAr;
+}
+
+function buildPrayerSessions(task, completedList) {
+  const start = parseInt(task && task.start_page, 10);
+  const end = parseInt(task && task.end_page, 10);
+  if (!Number.isFinite(start) || !Number.isFinite(end) || end < start) return [];
+
+  const totalPages = end - start + 1;
+  const base = Math.floor(totalPages / PRAYER_SESSIONS.length);
+  const remainder = totalPages % PRAYER_SESSIONS.length;
+  const doneSet = new Set((Array.isArray(completedList) ? completedList : []).map((p) => parseInt(p, 10)));
+
+  let cursor = start;
+  return PRAYER_SESSIONS.map((prayer, index) => {
+    const size = base + (index < remainder ? 1 : 0);
+    const sessionStart = cursor;
+    const sessionEnd = size > 0 ? cursor + size - 1 : cursor - 1;
+    cursor += size;
+
+    const beforeCount = size > 0 ? Math.ceil(size / 2) : 0;
+    const afterCount = size - beforeCount;
+    const beforeStart = size > 0 ? sessionStart : null;
+    const beforeEnd = beforeCount > 0 ? sessionStart + beforeCount - 1 : null;
+    const afterStart = afterCount > 0 ? beforeEnd + 1 : null;
+    const afterEnd = afterCount > 0 ? sessionEnd : null;
+
+    let completed = 0;
+    let beforeCompleted = 0;
+    let afterCompleted = 0;
+    let firstUncompleted = null;
+
+    for (let p = sessionStart; p <= sessionEnd; p++) {
+      const isDone = doneSet.has(p);
+      if (isDone) {
+        completed++;
+        if (beforeEnd !== null && p <= beforeEnd) {
+          beforeCompleted++;
+        } else {
+          afterCompleted++;
+        }
+      } else if (firstUncompleted === null) {
+        firstUncompleted = p;
+      }
+    }
+
+    const isEmpty = size === 0;
+    return {
+      ...prayer,
+      start: sessionStart,
+      end: sessionEnd,
+      total: size,
+      completed,
+      beforeCount,
+      afterCount,
+      beforeStart,
+      beforeEnd,
+      afterStart,
+      afterEnd,
+      beforeCompleted,
+      afterCompleted,
+      done: !isEmpty && completed >= size,
+      isEmpty,
+      percent: isEmpty ? 0 : Math.round((completed / size) * 100),
+      firstUncompleted: firstUncompleted !== null ? firstUncompleted : (isEmpty ? null : sessionStart),
+    };
+  });
+}
+
+function prayerSessionRangeLabel(session) {
+  if (!session || session.isEmpty) return '—';
+  if (session.total === 1) {
+    return window.I18N
+      ? I18N.t('prayer_session_flexible_one', { page: session.start })
+      : `ص ${session.start} (قبل أو بعد)`;
+  }
+  if (session.afterCount === 0) {
+    return window.I18N
+      ? I18N.t('prayer_session_range', { start: session.start, end: session.end })
+      : `ص ${session.start}–${session.end}`;
+  }
+  const beforeRange = session.beforeStart === session.beforeEnd
+    ? `${session.beforeStart}`
+    : `${session.beforeStart}–${session.beforeEnd}`;
+  const afterRange = session.afterStart === session.afterEnd
+    ? `${session.afterStart}`
+    : `${session.afterStart}–${session.afterEnd}`;
+
+  if (window.I18N && window.I18N.lang === 'en') {
+    return `Before: p.${beforeRange} · After: p.${afterRange}`;
+  }
+  return `قبل: ص ${beforeRange} · بعد: ص ${afterRange}`;
+}
+
+const AntiProcrastination = {
+  getMinutesSince6am(now = new Date()) {
+    const h = now.getHours();
+    const m = now.getMinutes();
+    return (h >= 6) ? ((h - 6) * 60 + m) : ((h + 18) * 60 + m);
+  },
+
+  getSlotInfo(slotKey) {
+    const isEn = window.I18N && window.I18N.lang === 'en';
+    switch (slotKey) {
+      case 'fajr':
+        return {
+          key: 'fajr',
+          targetMins: 60,
+          lockMins: 90,
+          targetLabel: isEn ? '7:00 AM' : '7:00 ص',
+          lockLabel: isEn ? '7:30 AM' : '7:30 ص',
+          name: isEn ? 'Fajr' : 'الفجر',
+          icon: '🌅',
+        };
+      case 'dhuhr':
+        return {
+          key: 'dhuhr',
+          targetMins: 480,
+          lockMins: 510,
+          targetLabel: isEn ? '2:00 PM' : '2:00 م',
+          lockLabel: isEn ? '2:30 PM' : '2:30 م',
+          name: isEn ? 'Dhuhr' : 'الظهر',
+          icon: '☀️',
+        };
+      case 'asr':
+        return {
+          key: 'asr',
+          targetMins: 660,
+          lockMins: 690,
+          targetLabel: isEn ? '5:00 PM' : '5:00 م',
+          lockLabel: isEn ? '5:30 PM' : '5:30 م',
+          name: isEn ? 'Asr' : 'العصر',
+          icon: '🌤️',
+        };
+      case 'maghrib':
+      case 'isha':
+        return {
+          key: 'maghrib',
+          targetMins: 960,
+          lockMins: 990,
+          targetLabel: isEn ? '10:00 PM' : '10:00 م',
+          lockLabel: isEn ? '10:30 PM' : '10:30 م',
+          name: isEn ? 'Maghrib & Isha' : 'المغرب والعشاء',
+          icon: '🌙',
+        };
+      case 'RABT':
+        return {
+          key: 'RABT',
+          targetMins: 600,
+          lockMins: 630,
+          targetLabel: isEn ? '4:00 PM' : '4:00 م',
+          lockLabel: isEn ? '4:30 PM' : '4:30 م',
+          name: isEn ? 'Rabt Task' : 'مهمة الربط',
+          icon: '🔗',
+        };
+      default:
+        return null;
+    }
+  },
+
+  getLockState(slotKey) {
+    const info = this.getSlotInfo(slotKey);
+    if (!info) return { isLocked: false, isGrace: false, minsRemaining: null };
+    const cur = this.getMinutesSince6am();
+    const isLocked = cur >= info.lockMins;
+    const isGrace = !isLocked && cur >= info.targetMins;
+    const minsRemaining = isLocked ? 0 : (isGrace ? (info.lockMins - cur) : (info.targetMins - cur));
+    return {
+      key: info.key,
+      isLocked,
+      isGrace,
+      minsRemaining,
+      targetLabel: info.targetLabel,
+      lockLabel: info.lockLabel,
+      name: info.name,
+      icon: info.icon,
+    };
+  },
+
+  formatCountdown(mins) {
+    if (mins <= 0) return '0 د';
+    const h = Math.floor(mins / 60);
+    const m = mins % 60;
+    const isEn = window.I18N && window.I18N.lang === 'en';
+    if (h > 0) {
+      return isEn ? `${h}h ${m}m` : `${h} س و ${m} د`;
+    }
+    return isEn ? `${m}m` : `${m} دقيقة`;
+  },
+
+  checkPageLock(taskType, page, task) {
+    if (taskType === 'RABT') {
+      return this.getLockState('RABT');
+    }
+    if (taskType === 'MURAJAAH' && task) {
+      const sessions = buildPrayerSessions(task, task.completed_pages || []);
+      const activeSession = sessions.find((s) => !s.isEmpty && page >= s.start && page <= s.end);
+      if (activeSession) {
+        return this.getLockState(activeSession.key);
+      }
+    }
+    return { isLocked: false, isGrace: false, minsRemaining: null };
+  },
+
+  renderApmLiveWidget() {
+    const container = document.getElementById('apm-live-widget');
+    if (!container) return;
+
+    const isEn = window.I18N && window.I18N.lang === 'en';
+    const now = new Date();
+    const timeStr = now.toLocaleTimeString(isEn ? 'en-US' : 'ar-SA', { hour: '2-digit', minute: '2-digit' });
+
+    const slots = [
+      { key: 'fajr', title: isEn ? 'Fajr' : 'الفجر', icon: '🌅', state: this.getLockState('fajr') },
+      { key: 'dhuhr', title: isEn ? 'Dhuhr' : 'الظهر', icon: '☀️', state: this.getLockState('dhuhr') },
+      { key: 'RABT', title: isEn ? 'Rabt' : 'الربط', icon: '🔗', state: this.getLockState('RABT') },
+      { key: 'asr', title: isEn ? 'Asr' : 'العصر', icon: '🌤️', state: this.getLockState('asr') },
+      { key: 'maghrib', title: isEn ? 'Maghrib & Isha' : 'المغرب والعشاء', icon: '🌙', state: this.getLockState('maghrib') },
+    ];
+
+    const slotsHtml = slots.map((s) => {
+      const st = s.state;
+      let statusHtml = '';
+      if (st.isLocked) {
+        statusHtml = `<span class="apm-slot-status apm-status-locked">🔒 ${isEn ? 'Locked' : 'فات وقتها'}</span>`;
+      } else if (st.isGrace) {
+        statusHtml = `<span class="apm-slot-status apm-status-grace">⚠️ ${isEn ? `Grace: ${st.minsRemaining}m` : `سماح: ${st.minsRemaining}د`}</span>`;
+      } else {
+        const cd = this.formatCountdown(st.minsRemaining);
+        statusHtml = `<span class="apm-slot-status apm-status-upcoming">⏰ ${isEn ? `in ${cd}` : `متبقي ${cd}`}</span>`;
+      }
+
+      return `
+        <div class="apm-slot-pill" data-slot="${s.key}">
+          <div class="apm-slot-top">
+            <span>${s.icon} ${esc(s.title)}</span>
+            ${statusHtml}
+          </div>
+          <div class="apm-slot-time">
+            <span>${isEn ? 'Target:' : 'الموعد:'} <strong>${st.targetLabel}</strong></span>
+            <span>•</span>
+            <span style="color:#d97706;">${isEn ? 'Grace:' : 'سماح:'} ${st.lockLabel}</span>
+          </div>
+        </div>`;
+    }).join('');
+
+    container.innerHTML = `
+      <div class="apm-widget-header">
+        <div class="apm-widget-title-group">
+          <span class="apm-pulse-dot" aria-hidden="true"></span>
+          <div>
+            <h3 class="apm-widget-title">
+              <span>⚡</span>
+              <span>${esc(isEn ? 'Anti-Procrastination Live Machine' : 'آلة محاربة التسويف')}</span>
+            </h3>
+            <span class="apm-widget-sub">${esc(isEn ? 'Strict daily task & prayer lockouts (30-min grace period)' : 'مواعيد الإغلاق الصارمة للصلوات والربط (مع ٣٠ دقيقة فترة سماح)')}</span>
+          </div>
+        </div>
+        <div class="apm-live-clock-badge">
+          <span>🕒</span>
+          <span>${esc(timeStr)}</span>
+        </div>
+      </div>
+      <div class="apm-slots-grid">
+        ${slotsHtml}
+      </div>
+    `;
+  },
+
+  startTicker() {
+    if (this._tickerStarted) return;
+    this._tickerStarted = true;
+    setInterval(() => {
+      if (document.getElementById('apm-live-widget')) {
+        this.renderApmLiveWidget();
+      }
+    }, 30000);
+  }
+};
+
 function renderDashboardUI() {
   const user = sharedState.user;
   if (!user) return;
+
+  // Live Anti-Procrastination Machine Widget
+  if (typeof AntiProcrastination !== 'undefined') {
+    AntiProcrastination.renderApmLiveWidget();
+    AntiProcrastination.startTicker();
+  }
 
   // Render Stats Banner
   const currentVal = document.getElementById('stat-current-hifz');
@@ -1789,19 +2088,47 @@ function renderDashboardUI() {
           </div>`;
       }
 
+      const isEnLang = window.I18N && window.I18N.lang === 'en';
       if (sharedState.absence && sharedState.absence.is_absence_today && (type === 'HIFZ_JADID' || type === 'TIKRAR_AMS')) {
         carriedFlag = `<span class="task-flag" style="background:var(--task-blue-bg); color:var(--task-blue); border-color:var(--task-blue-border);">${window.I18N ? I18N.t('task_flag_absence_paused') : 'متوقف (غياب مخطط)'}</span>`;
-      } else if (type === 'RABT' && (!task || !task.is_completed)) {
+      } else if (type === 'RABT') {
         const rabtLock = AntiProcrastination.getLockState('RABT');
-        if (rabtLock.isLocked) {
-          carriedFlag = `<span class="task-flag" style="background:#fee2e2; color:#b91c1c; border-color:#fecdd3;">🔒 مقفلة (${rabtLock.lockLabel})</span>`;
+        if (task && task.is_completed) {
+          carriedFlag = `<span class="task-flag" style="background:#dcfce7; color:#15803d; border-color:#bbf7d0;">✓ ${isEnLang ? 'Completed' : 'مكتمل اليوم'}</span>`;
+        } else if (rabtLock.isLocked) {
+          carriedFlag = `<span class="task-flag" style="background:#fee2e2; color:#b91c1c; border-color:#fecdd3;">🔒 ${isEnLang ? 'Locked (Past 4:30 PM)' : 'مقفلة (فات موعد 4:30 م)'}</span>`;
         } else if (rabtLock.isGrace) {
-          carriedFlag = `<span class="task-flag" style="background:#fef3c7; color:#92400e; border-color:#fcd34d;">⚠️ سماح: ${rabtLock.minsRemaining}د</span>`;
+          carriedFlag = `<span class="task-flag" style="background:#fef3c7; color:#92400e; border-color:#fcd34d;">⚠️ ${isEnLang ? `Grace: ${rabtLock.minsRemaining}m left` : `سماح: متبقي ${rabtLock.minsRemaining}د`}</span>`;
+        } else {
+          const cd = AntiProcrastination.formatCountdown(rabtLock.minsRemaining);
+          carriedFlag = `<span class="task-flag" style="background:rgba(15,118,110,0.1); color:var(--accent); border-color:rgba(15,118,110,0.25);">⏰ ${isEnLang ? `Due 4:00 PM (${cd})` : `الموعد: 4:00 م (متبقي ${cd})`}</span>`;
         }
-      } else if (type === 'MURAJAAH' && (!task || !task.is_completed)) {
-        const eveningLock = AntiProcrastination.getLockState('maghrib');
-        if (eveningLock.isLocked) {
-          carriedFlag = `<span class="task-flag" style="background:#fee2e2; color:#b91c1c; border-color:#fecdd3;">🔒 مقفلة (${eveningLock.lockLabel})</span>`;
+      } else if (type === 'MURAJAAH') {
+        if (task && task.is_completed) {
+          carriedFlag = `<span class="task-flag" style="background:#dcfce7; color:#15803d; border-color:#bbf7d0;">✓ ${isEnLang ? 'Completed' : 'مكتمل اليوم'}</span>`;
+        } else {
+          let activeSlotBadge = '';
+          for (const slotKey of ['fajr', 'dhuhr', 'asr', 'maghrib']) {
+            const lock = AntiProcrastination.getLockState(slotKey);
+            if (!lock.isLocked) {
+              const cd = AntiProcrastination.formatCountdown(lock.minsRemaining);
+              activeSlotBadge = lock.isGrace
+                ? `<span class="task-flag" style="background:#fef3c7; color:#92400e; border-color:#fcd34d;">⚠️ ${lock.name}: سماح ${lock.minsRemaining}د</span>`
+                : `<span class="task-flag" style="background:rgba(147, 51, 234, 0.1); color:#7e22ce; border-color:rgba(147, 51, 234, 0.25);">⏰ ${lock.name}: ${lock.targetLabel} (${cd})</span>`;
+              break;
+            }
+          }
+          if (!activeSlotBadge) {
+            carriedFlag = `<span class="task-flag" style="background:#fee2e2; color:#b91c1c; border-color:#fecdd3;">🔒 ${isEnLang ? 'All prayer slots locked' : 'انتهى موعد صلوات اليوم 🔒'}</span>`;
+          } else {
+            carriedFlag = activeSlotBadge;
+          }
+        }
+      } else if (type === 'HIFZ_JADID' || type === 'TIKRAR_AMS') {
+        if (task && task.is_completed) {
+          carriedFlag = `<span class="task-flag" style="background:#dcfce7; color:#15803d; border-color:#bbf7d0;">✓ ${isEnLang ? 'Completed' : 'مكتمل اليوم'}</span>`;
+        } else {
+          carriedFlag = `<span class="task-flag" style="background:rgba(16, 185, 129, 0.1); color:#059669; border-color:rgba(16, 185, 129, 0.25);">🟢 ${isEnLang ? 'Open until 6:00 AM' : 'متاح حتى 6:00 ص غداً'}</span>`;
         }
       }
     } else {
@@ -1882,207 +2209,6 @@ async function initDedicatedTaskPage(taskType) {
       showToast(err.message, true);
     }
   }
-}
-
-/* ---------------- 7b. Anti-Procrastination Machine & Prayer Plan ---------------- */
-
-const AntiProcrastination = {
-  getMinutesSince6am(now = new Date()) {
-    const h = now.getHours();
-    const m = now.getMinutes();
-    return (h >= 6) ? ((h - 6) * 60 + m) : ((h + 18) * 60 + m);
-  },
-
-  getSlotInfo(slotKey) {
-    const isEn = window.I18N && window.I18N.lang === 'en';
-    switch (slotKey) {
-      case 'fajr':
-        return {
-          targetMins: 60,
-          lockMins: 90,
-          targetLabel: isEn ? '7:00 AM' : '7:00 ص',
-          lockLabel: isEn ? '7:30 AM' : '7:30 ص',
-          name: isEn ? 'Fajr' : 'الفجر',
-        };
-      case 'dhuhr':
-        return {
-          targetMins: 480,
-          lockMins: 510,
-          targetLabel: isEn ? '2:00 PM' : '2:00 م',
-          lockLabel: isEn ? '2:30 PM' : '2:30 م',
-          name: isEn ? 'Dhuhr' : 'الظهر',
-        };
-      case 'asr':
-        return {
-          targetMins: 660,
-          lockMins: 690,
-          targetLabel: isEn ? '5:00 PM' : '5:00 م',
-          lockLabel: isEn ? '5:30 PM' : '5:30 م',
-          name: isEn ? 'Asr' : 'العصر',
-        };
-      case 'maghrib':
-      case 'isha':
-        return {
-          targetMins: 960,
-          lockMins: 990,
-          targetLabel: isEn ? '10:00 PM' : '10:00 م',
-          lockLabel: isEn ? '10:30 PM' : '10:30 م',
-          name: slotKey === 'maghrib' ? (isEn ? 'Maghrib' : 'المغرب') : (isEn ? 'Isha' : 'العشاء'),
-        };
-      case 'RABT':
-        return {
-          targetMins: 600,
-          lockMins: 630,
-          targetLabel: isEn ? '4:00 PM' : '4:00 م',
-          lockLabel: isEn ? '4:30 PM' : '4:30 م',
-          name: isEn ? 'Rabt' : 'الربط',
-        };
-      default:
-        return null;
-    }
-  },
-
-  getLockState(slotKey) {
-    const info = this.getSlotInfo(slotKey);
-    if (!info) return { isLocked: false, isGrace: false, minsRemaining: null };
-    const cur = this.getMinutesSince6am();
-    const isLocked = cur >= info.lockMins;
-    const isGrace = !isLocked && cur >= info.targetMins;
-    const minsRemaining = isLocked ? 0 : (isGrace ? (info.lockMins - cur) : (info.targetMins - cur));
-    return {
-      isLocked,
-      isGrace,
-      minsRemaining,
-      targetLabel: info.targetLabel,
-      lockLabel: info.lockLabel,
-      name: info.name,
-    };
-  },
-
-  checkPageLock(taskType, page, task) {
-    if (taskType === 'RABT') {
-      return this.getLockState('RABT');
-    }
-    if (taskType === 'MURAJAAH' && task) {
-      const sessions = buildPrayerSessions(task, task.completed_pages || []);
-      const activeSession = sessions.find((s) => !s.isEmpty && page >= s.start && page <= s.end);
-      if (activeSession) {
-        return this.getLockState(activeSession.key);
-      }
-    }
-    return { isLocked: false, isGrace: false, minsRemaining: null };
-  }
-};
-
-const PRAYER_SESSIONS = [
-  { key: 'fajr', labelKey: 'prayer_fajr', nameAr: 'الفجر', icon: '🌅' },
-  { key: 'dhuhr', labelKey: 'prayer_dhuhr', nameAr: 'الظهر', icon: '☀️' },
-  { key: 'asr', labelKey: 'prayer_asr', nameAr: 'العصر', icon: '🌤️' },
-  { key: 'maghrib', labelKey: 'prayer_maghrib', nameAr: 'المغرب', icon: '🌇' },
-  { key: 'isha', labelKey: 'prayer_isha', nameAr: 'العشاء', icon: '🌙' },
-];
-
-function prayerSessionName(session) {
-  if (!session) return '';
-  if (window.I18N) return I18N.t(session.labelKey);
-  return session.nameAr;
-}
-
-/**
- * Split a muraja'ah page range into five contiguous sessions, one per prayer.
- * Each prayer session is further divided into two parts: before prayer and after prayer.
- * The remainder pages are distributed over the first sessions, so 42 pages become 9 + 9 + 8 + 8 + 8.
- */
-function buildPrayerSessions(task, completedList) {
-  const start = parseInt(task && task.start_page, 10);
-  const end = parseInt(task && task.end_page, 10);
-  if (!Number.isFinite(start) || !Number.isFinite(end) || end < start) return [];
-
-  const totalPages = end - start + 1;
-  const base = Math.floor(totalPages / PRAYER_SESSIONS.length);
-  const remainder = totalPages % PRAYER_SESSIONS.length;
-  const doneSet = new Set((Array.isArray(completedList) ? completedList : []).map((p) => parseInt(p, 10)));
-
-  let cursor = start;
-  return PRAYER_SESSIONS.map((prayer, index) => {
-    const size = base + (index < remainder ? 1 : 0);
-    const sessionStart = cursor;
-    const sessionEnd = size > 0 ? cursor + size - 1 : cursor - 1;
-    cursor += size;
-
-    // Divide session into before prayer and after prayer portions
-    const beforeCount = size > 0 ? Math.ceil(size / 2) : 0;
-    const afterCount = size - beforeCount;
-    const beforeStart = size > 0 ? sessionStart : null;
-    const beforeEnd = beforeCount > 0 ? sessionStart + beforeCount - 1 : null;
-    const afterStart = afterCount > 0 ? beforeEnd + 1 : null;
-    const afterEnd = afterCount > 0 ? sessionEnd : null;
-
-    let completed = 0;
-    let beforeCompleted = 0;
-    let afterCompleted = 0;
-    let firstUncompleted = null;
-
-    for (let p = sessionStart; p <= sessionEnd; p++) {
-      const isDone = doneSet.has(p);
-      if (isDone) {
-        completed++;
-        if (beforeEnd !== null && p <= beforeEnd) {
-          beforeCompleted++;
-        } else {
-          afterCompleted++;
-        }
-      } else if (firstUncompleted === null) {
-        firstUncompleted = p;
-      }
-    }
-
-    const isEmpty = size === 0;
-    return {
-      ...prayer,
-      start: sessionStart,
-      end: sessionEnd,
-      total: size,
-      completed,
-      beforeCount,
-      afterCount,
-      beforeStart,
-      beforeEnd,
-      afterStart,
-      afterEnd,
-      beforeCompleted,
-      afterCompleted,
-      done: !isEmpty && completed >= size,
-      isEmpty,
-      percent: isEmpty ? 0 : Math.round((completed / size) * 100),
-      firstUncompleted: firstUncompleted !== null ? firstUncompleted : (isEmpty ? null : sessionStart),
-    };
-  });
-}
-
-function prayerSessionRangeLabel(session) {
-  if (!session || session.isEmpty) return '—';
-  if (session.total === 1) {
-    return window.I18N
-      ? I18N.t('prayer_session_flexible_one', { page: session.start })
-      : `ص ${session.start} (قبل أو بعد)`;
-  }
-  if (session.afterCount === 0) {
-    return window.I18N
-      ? I18N.t('prayer_session_range', { start: session.start, end: session.end })
-      : `ص ${session.start}–${session.end}`;
-  }
-  const beforeRange = session.beforeStart === session.beforeEnd
-    ? `${session.beforeStart}`
-    : `${session.beforeStart}–${session.beforeEnd}`;
-  const afterRange = session.afterStart === session.afterEnd
-    ? `${session.afterStart}`
-    : `${session.afterStart}–${session.afterEnd}`;
-
-  if (window.I18N && window.I18N.lang === 'en') {
-    return `Before: p.${beforeRange} · After: p.${afterRange}`;
-  }
-  return `قبل: ص ${beforeRange} · بعد: ص ${afterRange}`;
 }
 
 function renderPrayerPlan(taskType, task, activePage) {

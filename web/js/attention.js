@@ -45,15 +45,13 @@
       completedPages = (res && res.completed) || [];
 
       // Update counters
-      const pendingBadge = document.getElementById('pending-count-badge');
+      const pendingStat = document.getElementById('pending-stat-val');
+      const compStat = document.getElementById('completed-stat-val');
       const tabPendingCount = document.getElementById('tab-pending-count');
       const tabCompCount = document.getElementById('tab-completed-count');
 
-      if (pendingBadge) {
-        pendingBadge.textContent = isEnglish()
-          ? `${pendingPages.length} to master`
-          : `${pendingPages.length} بحاجة لإتقان`;
-      }
+      if (pendingStat) pendingStat.textContent = String(pendingPages.length);
+      if (compStat) compStat.textContent = String(completedPages.length);
       if (tabPendingCount) tabPendingCount.textContent = String(pendingPages.length);
       if (tabCompCount) tabCompCount.textContent = String(completedPages.length);
 
@@ -69,9 +67,9 @@
     } catch (err) {
       console.error('Failed to load attention pages:', err);
       pendingCont.innerHTML = `
-        <div class="attention-empty-state" style="grid-column: 1 / -1;">
-          <div class="attention-empty-icon">⚠️</div>
-          <p>${esc(t('attention_load_error', {}, 'تعذر تحميل صفحات العناية الخاصة.'))}</p>
+        <div class="attention-empty-card">
+          <div class="attention-empty-circle" style="background:#fee2e2; color:#b91c1c;">⚠️</div>
+          <h3 class="attention-empty-title">${esc(t('attention_load_error', {}, 'تعذر تحميل صفحات العناية الخاصة.'))}</h3>
           <button type="button" class="btn btn-primary" onclick="window.loadAttentionPages()">${esc(t('retry', {}, 'إعادة المحاولة'))}</button>
         </div>`;
     }
@@ -83,14 +81,17 @@
 
     if (!pages || !pages.length) {
       container.innerHTML = `
-        <div class="attention-empty-state" style="grid-column: 1 / -1;">
-          <div class="attention-empty-icon">✨</div>
-          <h3 style="font-size:1.15rem; color:var(--text-main); font-weight:700;">
+        <div class="attention-empty-card">
+          <div class="attention-empty-circle">✨</div>
+          <h3 class="attention-empty-title">
             ${esc(t('attention_empty_title', {}, 'لا توجد صفحات في العناية الخاصة حالياً'))}
           </h3>
-          <p style="color:var(--text-soft); max-width:440px; font-size:0.92rem; line-height:1.6;">
-            ${esc(t('attention_empty_desc', {}, 'ممتاز! جميع صفحاتك تسير بإتقان. إذا تعثرت في صفحة مستقبلاً بعد عدة محاولات تسجيل فستجدها هنا لإتقانها بنظام الحفظ الجديد.'))}
+          <p class="attention-empty-desc">
+            ${esc(t('attention_empty_desc', {}, 'ممتاز! جميع صفحاتك تسير بإتقان. إذا تعثرت في صفحة مستقبلاً بعد ٣ محاولات تسجيل فستجدها هنا لإتقانها بنظام الحفظ الجديد دون ضغط الوقت ودون احتساب تفريط.'))}
           </p>
+          <a href="dashboard.html" class="btn btn-primary" style="margin-top:0.4rem; padding:0.6rem 1.4rem; font-weight:700;">
+            ${esc(t('back_to_dashboard', {}, 'العودة لدفتر اليوم ←'))}
+          </a>
         </div>`;
       return;
     }
@@ -105,7 +106,7 @@
 
       return `
         <div class="attention-card" data-page="${pageNum}">
-          <div class="attention-card-header">
+          <div class="attention-card-top">
             <span class="attention-page-badge">
               📖 ${isEnglish() ? `Page ${pageNum}` : `صفحة ${pageNum}`}
             </span>
@@ -116,11 +117,11 @@
             <div class="attention-surah-title">${esc(verseSummary || (isEnglish() ? `Page ${pageNum}` : `صفحة ${pageNum}`))}</div>
             <div class="attention-meta-row">
               <span>${esc(t('attention_escalated_date', {}, 'تاريخ التحويل:'))} ${esc(createdDate)}</span>
-              <span style="color:#d97706; font-weight:600;">⏳ ${esc(t('status_in_progress', {}, 'قيد الممارسة'))}</span>
+              <span style="color:#d97706; font-weight:700;">⏳ ${esc(t('status_in_progress', {}, 'قيد الممارسة'))}</span>
             </div>
           </div>
 
-          <button type="button" class="btn btn-primary btn-block btn-start-attention" data-page="${pageNum}">
+          <button type="button" class="btn btn-primary btn-block btn-start-attention" data-page="${pageNum}" style="padding:0.65rem 1rem; font-weight:700;">
             🎯 ${esc(t('attention_btn_start', {}, 'بدء الإتقان بالحفظ الجديد'))}
           </button>
         </div>`;
@@ -140,10 +141,13 @@
 
     if (!pages || !pages.length) {
       container.innerHTML = `
-        <div class="attention-empty-state" style="grid-column: 1 / -1;">
-          <div class="attention-empty-icon">📁</div>
-          <p style="color:var(--text-soft); font-size:0.92rem;">
+        <div class="attention-empty-card">
+          <div class="attention-empty-circle" style="background:rgba(16, 185, 129, 0.1); color:#059669;">✓</div>
+          <h3 class="attention-empty-title" style="font-size:1.15rem;">
             ${esc(t('attention_no_completed', {}, 'لم تُتقن أي صفحة هنا بعد.'))}
+          </h3>
+          <p class="attention-empty-desc">
+            ${esc(isEnglish() ? 'Mastered attention pages will be recorded here.' : 'عند إتمامك لأي صفحة تم نقلها إلى العناية الخاصة ستجد سجل إتقانها موثقاً هنا.')}
           </p>
         </div>`;
       return;
@@ -157,12 +161,12 @@
       const compDate = item.completed_at ? item.completed_at.split(' ')[0] : '';
 
       return `
-        <div class="attention-card" style="opacity:0.9;">
-          <div class="attention-card-header">
-            <span class="attention-page-badge" style="color:var(--text-soft);">
+        <div class="attention-card" style="opacity:0.92;">
+          <div class="attention-card-top">
+            <span class="attention-page-badge" style="color:var(--muted);">
               📖 ${isEnglish() ? `Page ${pageNum}` : `صفحة ${pageNum}`}
             </span>
-            <span class="badge" style="background:#10b981; color:#fff; font-size:0.75rem;">
+            <span class="badge" style="background:#10b981; color:#fff; font-size:0.75rem; font-weight:700;">
               ✓ ${esc(t('status_completed', {}, 'متقنة'))}
             </span>
           </div>
@@ -174,7 +178,7 @@
             </div>
           </div>
 
-          <button type="button" class="btn btn-ghost btn-block btn-start-attention" data-page="${pageNum}">
+          <button type="button" class="btn btn-ghost btn-block btn-start-attention" data-page="${pageNum}" style="padding:0.6rem 1rem; font-weight:600;">
             🔄 ${esc(t('attention_review_again', {}, 'مراجعة الصفحة ثانية'))}
           </button>
         </div>`;
