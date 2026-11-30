@@ -36,7 +36,7 @@ function mh_h($value): string
     return htmlspecialchars((string) $value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
 }
 
-/** Current v14 readiness, without assuming the columns already exist. */
+/** Current v19 readiness, without assuming the columns already exist. */
 function mh_schema(PDO $pdo): array
 {
     $out = [
@@ -66,6 +66,10 @@ function mh_schema(PDO $pdo): array
         'tafreet_logs_table' => false,
         'user_absences_table' => false,
         'tafreet_column' => false,
+        'prayer_recitations_table' => false,
+        'prayer_cycle_column' => false,
+        'tafreet_redemptions_table' => false,
+        'clean_streak_columns' => false,
         'ready'           => false,
     ];
 
@@ -83,8 +87,19 @@ function mh_schema(PDO $pdo): array
         $out['consolidation_selections_table'] = (bool) $pdo->query("SHOW TABLES LIKE 'consolidation_selections'")->fetchColumn();
         $out['tafreet_logs_table'] = (bool) $pdo->query("SHOW TABLES LIKE 'tafreet_logs'")->fetchColumn();
         $out['user_absences_table'] = (bool) $pdo->query("SHOW TABLES LIKE 'user_absences'")->fetchColumn();
+        $out['prayer_recitations_table'] = (bool) $pdo->query("SHOW TABLES LIKE 'prayer_recitations'")->fetchColumn();
+        $out['tafreet_redemptions_table'] = (bool) $pdo->query("SHOW TABLES LIKE 'tafreet_redemptions'")->fetchColumn();
     } catch (Throwable $t) {
         $out['users'] = false;
+    }
+
+    try {
+        if ($out['prayer_recitations_table']) {
+            $prCycle = $pdo->query("SHOW COLUMNS FROM `prayer_recitations` LIKE 'cycle_number'")->fetch();
+            $out['prayer_cycle_column'] = is_array($prCycle);
+        }
+    } catch (Throwable $t) {
+        $out['prayer_cycle_column'] = false;
     }
 
     try {
@@ -116,6 +131,7 @@ function mh_schema(PDO $pdo): array
         $out['gate_column'] = isset($userCols['gate_mistake_id'], $userCols['gate_mistake_locked_at']);
         $out['waqf_gate_column'] = isset($userCols['gate_waqf_id'], $userCols['gate_waqf_locked_at']);
         $out['tafreet_column'] = isset($userCols['tafreet_count'], $userCols['rabt_base_pages']);
+        $out['clean_streak_columns'] = isset($userCols['clean_streak_days'], $userCols['total_tafreet_redeemed'], $userCols['last_streak_completed_date']);
     } catch (Throwable $t) {
         $out['gate_column'] = false;
     }
@@ -177,7 +193,11 @@ function mh_schema(PDO $pdo): array
         && $out['page_task_enum']
         && $out['tafreet_logs_table']
         && $out['user_absences_table']
-        && $out['tafreet_column'];
+        && $out['tafreet_column']
+        && $out['prayer_recitations_table']
+        && $out['prayer_cycle_column']
+        && $out['tafreet_redemptions_table']
+        && $out['clean_streak_columns'];
 
     try {
         foreach ($pdo->query('SHOW INDEX FROM `mistakes`') as $row) {
@@ -377,6 +397,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 throw new RuntimeException('تعذر تحميل ملف الترقية config/migrate_v18.php.');
             }
             $stats18 = rh_migrate_v18($pdo, $log);
+            require_once __DIR__ . '/config/migrate_v19.php';
+            if (!function_exists('rh_migrate_v19')) {
+                throw new RuntimeException('تعذر تحميل ملف الترقية config/migrate_v19.php.');
+            }
+            $stats19 = rh_migrate_v19($pdo, $log);
             foreach (['columns_added', 'indexes_added', 'tables_created', 'enum_updates'] as $statKey) {
                 $stats[$statKey] = (int) ($stats[$statKey] ?? 0) + (int) ($stats10[$statKey] ?? 0);
             }
@@ -386,18 +411,21 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 + (int) ($stats13['tables_created'] ?? 0)
                 + (int) ($stats14['tables_created'] ?? 0)
                 + (int) ($stats15['tables_created'] ?? 0)
-                + (int) ($stats16['tables_created'] ?? 0);
+                + (int) ($stats16['tables_created'] ?? 0)
+                + (int) ($stats18['tables_created'] ?? 0)
+                + (int) ($stats19['tables_created'] ?? 0);
             $stats['columns_added'] = (int) $stats['columns_added']
                 + (int) ($stats11['columns_added'] ?? 0)
                 + (int) ($stats13['columns_added'] ?? 0)
                 + (int) ($stats15['columns_added'] ?? 0)
-                + (int) ($stats16['columns_added'] ?? 0);
+                + (int) ($stats16['columns_added'] ?? 0)
+                + (int) ($stats19['columns_added'] ?? 0);
             $stats['columns_modified'] = (int) ($stats17['columns_modified'] ?? 0);
             $stats['rows_updated'] = (int) ($stats['rows_updated'] ?? 0) + (int) ($stats17['rows_updated'] ?? 0);
             $stats['enum_updates'] = (int) ($stats['enum_updates'] ?? 0) + (int) ($stats13['enum_updates'] ?? 0) + (int) ($stats14['enum_updates'] ?? 0);
             $stats['mistakes_purged'] = (int) ($stats11['mistakes_purged'] ?? 0);
         } catch (Throwable $t) {
-            error_log('[Migrate v10] ' . $t->getMessage());
+            error_log('[Migrate v19] ' . $t->getMessage());
             $error = $t->getMessage();
         }
         $schema = mh_schema($pdo);
@@ -409,10 +437,10 @@ $enumDisplay = $schema['enum'] !== '' ? $schema['enum'] : '—';
 mh_page_start('رفيق الحفظ — ترقية قاعدة البيانات');
 ?>
 <span class="badge">ترقية قاعدة البيانات</span>
-<h1>ترقية قاعدة البيانات إلى v17</h1>
+<h1>ترقية قاعدة البيانات إلى v19</h1>
 <p class="muted">
-  مرحباً <?= mh_h($user['name'] ?? $user['email'] ?? '') ?>. هذه الصفحة تطبّق ترقية v17
-  (وتشمل v7 حتى v16) على قاعدة البيانات الحالية. لا تحذف
+  مرحباً <?= mh_h($user['name'] ?? $user['email'] ?? '') ?>. هذه الصفحة تطبّق ترقية v19
+  (وتشمل v7 حتى v18) على قاعدة البيانات الحالية. لا تحذف
   <code>config/installed.lock</code> ولا تعيد تفعيل المثبّت.
 </p>
 <p class="warn" style="margin-top:0">
@@ -451,6 +479,10 @@ mh_page_start('رفيق الحفظ — ترقية قاعدة البيانات');
     <li><span>جدول أيام التفريط <code>tafreet_logs</code></span><span class="<?= $schema['tafreet_logs_table'] ? 'pass' : 'fail' ?>"><?= $schema['tafreet_logs_table'] ? '✓' : '✗' ?></span></li>
     <li><span>جدول الغياب المخطط <code>user_absences</code></span><span class="<?= $schema['user_absences_table'] ? 'pass' : 'fail' ?>"><?= $schema['user_absences_table'] ? '✓' : '✗' ?></span></li>
     <li><span>أعمدة التفريط والربط في <code>users</code></span><span class="<?= $schema['tafreet_column'] ? 'pass' : 'fail' ?>"><?= $schema['tafreet_column'] ? '✓' : '✗' ?></span></li>
+    <li><span>جدول تلاوة الصلاة <code>prayer_recitations</code></span><span class="<?= $schema['prayer_recitations_table'] ? 'pass' : 'fail' ?>"><?= $schema['prayer_recitations_table'] ? '✓' : '✗' ?></span></li>
+    <li><span>عمود دورة التلاوة <code>prayer_recitations.cycle_number</code></span><span class="<?= $schema['prayer_cycle_column'] ? 'pass' : 'fail' ?>"><?= $schema['prayer_cycle_column'] ? '✓' : '✗' ?></span></li>
+    <li><span>جدول محو التفريط <code>tafreet_redemptions</code></span><span class="<?= $schema['tafreet_redemptions_table'] ? 'pass' : 'fail' ?>"><?= $schema['tafreet_redemptions_table'] ? '✓' : '✗' ?></span></li>
+    <li><span>أعمدة سلسلة الالتزام في <code>users</code></span><span class="<?= $schema['clean_streak_columns'] ? 'pass' : 'fail' ?>"><?= $schema['clean_streak_columns'] ? '✓' : '✗' ?></span></li>
   </ul>
   <p class="muted" style="margin-bottom:0">نوع الخطأ الحالي: <code><?= mh_h($enumDisplay) ?></code></p>
 </div>
@@ -462,8 +494,8 @@ mh_page_start('رفيق الحفظ — ترقية قاعدة البيانات');
   </div>
 <?php elseif ($schema['ready']): ?>
   <div class="ok">
-    <strong>قاعدة البيانات جاهزة لـ v17.</strong>
-    جداول تثبيت الصفحة، ونظام أيام التفريط، والإجازات والغياب المخطط، وضبط قاعدة الربط إلى ١٠ صفحات بحد أقصى ١٦-٢٠ صفحة جاهزة. يمكنك إعادة تشغيل الترقية بأمان إذا أردت إصلاح أي شيء.
+    <strong>قاعدة البيانات جاهزة لـ v19.</strong>
+    جداول تثبيت الصفحة، ونظام أيام التفريط، والإجازات والغياب المخطط، وضبط قاعدة الربط إلى ١٠ صفحات بحد أقصى ١٦-٢٠ صفحة، ونظام رفيق تلاوة الصلاة (v18)، وسلسلة الالتزام لمحو أيام التفريط (v19) جاهزة تماماً. يمكنك إعادة تشغيل الترقية بأمان إذا أردت إصلاح أي شيء.
   </div>
   <?php if (!$schema['index']): ?>
     <div class="warn">
@@ -471,10 +503,10 @@ mh_page_start('رفيق الحفظ — ترقية قاعدة البيانات');
     </div>
   <?php endif; ?>
   <div class="card">
-    <form method="post" action="migrate.php" onsubmit="return confirm('إعادة تشغيل ترقية v17 آمنة ومتكررة. هل تريد المتابعة؟');">
+    <form method="post" action="migrate.php" onsubmit="return confirm('إعادة تشغيل ترقية v19 آمنة ومتكررة. هل تريد المتابعة؟');">
       <input type="hidden" name="csrf" value="<?= mh_h($csrf) ?>">
       <input type="hidden" name="action" value="migrate">
-      <button type="submit" class="secondary">إعادة تشغيل ترقية v17</button>
+      <button type="submit" class="secondary">إعادة تشغيل ترقية v19</button>
     </form>
   </div>
 <?php else: ?>
@@ -482,14 +514,15 @@ mh_page_start('رفيق الحفظ — ترقية قاعدة البيانات');
     <strong>الترقية مطلوبة.</strong>
     ستُضاف أعمدة عدّاد التكرار وجدول المواقف المعلّمة، ويُحوَّل نوع الخطأ إلى التصنيفات الثلاثة،
     وتُحذف البطاقات المكتملة نهائيًا عند 15/15، ويُضاف جدول تقدّم معاني الكلمات ودورات اختبارها،
-    وجداول تثبيت الصفحة، ونظام أيام التفريط والغياب المخطط، وتحديث قاعدة الربط الأساسي إلى ١٠ صفحات (v17).
+    وجداول تثبيت الصفحة، ونظام أيام التفريط والغياب المخطط، وتحديث قاعدة الربط الأساسي إلى ١٠ صفحات،
+    وجدول تلاوة الصلاة (v18)، ونظام سلسلة الالتزام ومحو أيام التفريط (v19).
     الترقية آمنة ومتكررة.
   </div>
   <div class="card">
     <form method="post" action="migrate.php">
       <input type="hidden" name="csrf" value="<?= mh_h($csrf) ?>">
       <input type="hidden" name="action" value="migrate">
-      <button type="submit">تشغيل ترقية v17 الآن</button>
+      <button type="submit">تشغيل ترقية v19 الآن</button>
     </form>
     <p class="muted" style="margin-bottom:0">قد تستغرق الترقية بعض الثواني على قاعدة بيانات كبيرة. لا تغلق الصفحة.</p>
   </div>
