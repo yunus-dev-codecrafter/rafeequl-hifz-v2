@@ -3091,6 +3091,9 @@ function renderTikrarStage(task) {
           showToast(window.I18N ? I18N.t('tikrar_page_recited_toast', { count: currentRep, page: activePage }) : `أحسنت! سُجل التكرار رقم ${currentRep} لصفحة ${activePage} 👏`);
         }
 
+        if (typeof PageAuditor !== 'undefined' && PageAuditor.clearAttempts) {
+          PageAuditor.clearAttempts(taskType, activePage);
+        }
         await loadSharedData();
         renderTaskPage('TIKRAR_AMS');
       } catch (err) {
@@ -3116,6 +3119,9 @@ function renderTikrarStage(task) {
         }
         showToast(window.I18N ? I18N.t('tikrar_celebration_toast') : 'ما شاء الله! أتممت تثبيت صفحة الأمس بنجاح، وانضمت الآن إلى نطاق الربط مباركاً 🎉');
 
+        if (typeof PageAuditor !== 'undefined' && PageAuditor.clearAttempts) {
+          PageAuditor.clearAttempts(taskType, activePage);
+        }
         await loadSharedData();
         renderTaskPage('TIKRAR_AMS');
       } catch (err) {
@@ -3141,6 +3147,9 @@ function renderTikrarStage(task) {
         }
         showToast(window.I18N ? I18N.t('tikrar_page_undone_toast', { page: activePage }) : `تم التراجع عن التكرار لصفحة ${activePage}`);
 
+        if (typeof PageAuditor !== 'undefined' && PageAuditor.clearAttempts) {
+          PageAuditor.clearAttempts(taskType, activePage);
+        }
         await loadSharedData();
         renderTaskPage('TIKRAR_AMS');
       } catch (err) {
@@ -3205,7 +3214,10 @@ const PageAuditor = {
 
   getAttempts(taskType, page) {
     try {
-      return parseInt(sessionStorage.getItem(`rh_page_att_${taskType}_${page}`) || '0', 10);
+      const today = (typeof rh_today === 'function') ? rh_today() : new Date().toISOString().slice(0, 10);
+      const key = `rh_rec_att_${taskType}_${page}_${today}`;
+      const val = sessionStorage.getItem(key) || localStorage.getItem(key) || '0';
+      return parseInt(val, 10) || 0;
     } catch (e) {
       return 0;
     }
@@ -3213,70 +3225,45 @@ const PageAuditor = {
 
   setAttempts(taskType, page, count) {
     try {
-      sessionStorage.setItem(`rh_page_att_${taskType}_${page}`, String(count));
+      const today = (typeof rh_today === 'function') ? rh_today() : new Date().toISOString().slice(0, 10);
+      const key = `rh_rec_att_${taskType}_${page}_${today}`;
+      sessionStorage.setItem(key, String(count));
+      localStorage.setItem(key, String(count));
+    } catch (e) {}
+  },
+
+  clearAttempts(taskType, page) {
+    try {
+      const today = (typeof rh_today === 'function') ? rh_today() : new Date().toISOString().slice(0, 10);
+      const key = `rh_rec_att_${taskType}_${page}_${today}`;
+      sessionStorage.removeItem(key);
+      localStorage.removeItem(key);
     } catch (e) {}
   },
 
   shouldEscalate(taskType, page) {
     if (taskType !== 'RABT' && taskType !== 'MURAJAAH') return false;
-    const att = this.getAttempts(taskType, page);
-    const mistakes = sharedState.badges[page] || 0;
-    return att >= 3 && mistakes > 0;
-  },
-
-  promptEscalation(taskType, page) {
-    const isEn = window.I18N && window.I18N.lang === 'en';
-    const title = isEn ? 'Transfer to Special Attention' : 'تحويل الصفحة إلى العناية الخاصة';
-    const message = isEn
-      ? `You have recorded this page (${page}) 3 times and errors still remain. To avoid stalling your progress, page ${page} will be moved to "Special Attention Pages" for you to master later using the New Memorization method. You will now continue with the next page.`
-      : `لقد سجّلتَ تلاوة صفحة ${page} ثلاث مرات وما زالت تحتوي على أخطاء. لتفادي التعطل والاستمرار في إنجاز باقي وردك، سيتم تحويل هذه الصفحة إلى "صفحات العناية الخاصة" لتتقنها لاحقاً بنظام الحفظ الجديد. ستنتقل الآن للصفحة التالية.`;
-    const btnConfirm = isEn ? 'Move to Special Attention & Continue →' : 'نقل إلى العناية الخاصة والمتابعة ‹';
-
-    let overlay = document.getElementById('escalation-modal-overlay');
-    if (!overlay) {
-      overlay = document.createElement('div');
-      overlay.id = 'escalation-modal-overlay';
-      overlay.style.cssText = 'position:fixed; inset:0; z-index:9999; background:rgba(0,0,0,0.65); display:flex; align-items:center; justify-content:center; padding:1rem; backdrop-filter:blur(3px);';
-      document.body.appendChild(overlay);
-    }
-    overlay.innerHTML = `
-      <div style="background:var(--card-bg, #fff); color:var(--text, #111827); border-radius:18px; max-width:480px; width:100%; padding:1.5rem; box-shadow:0 20px 40px rgba(0,0,0,0.25); text-align:center; border:1px solid rgba(0,0,0,0.08);">
-        <div style="font-size:2.4rem; margin-bottom:0.5rem;">📋</div>
-        <h3 style="margin:0 0 0.6rem; font-size:1.25rem; font-weight:800; color:var(--primary, #0f766e);">${esc(title)}</h3>
-        <p style="font-size:0.95rem; line-height:1.7; margin:0 0 1.25rem; color:var(--text-muted, #4b5563);">${esc(message)}</p>
-        <div style="display:flex; justify-content:center; gap:0.6rem;">
-          <button type="button" id="btn-confirm-escalate" class="btn btn-primary" style="padding:0.75rem 1.4rem; font-size:1rem; border-radius:10px; font-weight:700;">
-            ${esc(btnConfirm)}
-          </button>
-        </div>
-      </div>
-    `;
-    overlay.style.display = 'flex';
-
-    const btn = document.getElementById('btn-confirm-escalate');
-    if (btn) {
-      btn.onclick = async () => {
-        btn.disabled = true;
-        btn.textContent = isEn ? 'Transferring...' : 'جاري النقل...';
-        overlay.style.display = 'none';
-        await this.performEscalation(taskType, page);
-      };
-    }
+    return this.getAttempts(taskType, page) >= 3;
   },
 
   async performEscalation(taskType, page) {
     try {
-      showToast(window.I18N ? I18N.t('escalating_in_progress') : 'جاري تحويل الصفحة إلى العناية الخاصة...', false);
+      const isEn = window.I18N && window.I18N.lang === 'en';
+      showToast(isEn
+        ? `3 recordings used. Transferring page ${page} to Special Care Center...`
+        : `استنفدتَ 3 محاولات تسجيل. جاري نقل صفحة ${page} إلى مركز العناية الخاصة...`, false);
+
       const res = await API.call('tasks/escalate_page.php', {
         method: 'POST',
         body: { task_type: taskType, page_number: page }
       });
 
+      this.clearAttempts(taskType, page);
       this.cleanupRecording(true);
       if (window.AudioEngine && typeof AudioEngine.playSuccess === 'function') {
         AudioEngine.playSuccess();
       }
-      showToast(window.I18N ? I18N.t('escalate_page_success', { page }) : `تم تحويل صفحة ${page} إلى صفحات العناية الخاصة بنجاح 📋`);
+      showToast(res.message_ar || (isEn ? `Page ${page} transferred to Special Care Center 📋` : `تم تحويل صفحة ${page} إلى مركز العناية الخاصة بنجاح 📋`), false);
       await loadSharedData();
 
       // Find next uncompleted page in the task to navigate to
@@ -3301,7 +3288,7 @@ const PageAuditor = {
       }
       renderTaskPage(taskType);
     } catch (err) {
-      showToast(err.message, true);
+      showToast(err.message || 'تعذر النقل لمركز العناية الخاصة', true);
     }
   },
 
@@ -3434,7 +3421,7 @@ const PageAuditor = {
   async startRecording(taskType, page) {
     if (this.recording || this.recordingPending) return;
     if (this.shouldEscalate(taskType, page)) {
-      this.promptEscalation(taskType, page);
+      await this.performEscalation(taskType, page);
       return;
     }
     if (!this.isRecordingSupported()) {
@@ -3575,14 +3562,14 @@ const PageAuditor = {
     }
   },
 
-  rerecord(taskType) {
-    if (this.shouldEscalate(taskType, this.currentPage)) {
-      this.promptEscalation(taskType, this.currentPage);
+  async rerecord(taskType) {
+    const page = this.currentPage;
+    if (this.shouldEscalate(taskType, page)) {
+      await this.performEscalation(taskType, page);
       return;
     }
     this.cleanupRecording(true);
-    this.stage = 'idle';
-    renderTaskPage(taskType);
+    await this.startRecording(taskType, page);
   },
 
   revealDirectly(taskType) {
@@ -3626,16 +3613,35 @@ const PageAuditor = {
     }
 
     if (this.stage === 'idle') {
+      const att = this.getAttempts(taskType, page);
+      let attBadge = '';
+      if (att === 0) {
+        attBadge = `<div style="display:inline-flex; align-items:center; gap:0.35rem; padding:0.25rem 0.8rem; border-radius:999px; font-size:0.84rem; font-weight:700; background:#f1f5f9; color:#475569; margin-bottom:0.75rem;">🎙️ المحاولة: 1 من 3 مسموحة</div>`;
+      } else if (att === 1) {
+        attBadge = `<div style="display:inline-flex; align-items:center; gap:0.35rem; padding:0.25rem 0.8rem; border-radius:999px; font-size:0.84rem; font-weight:700; background:#fef3c7; color:#b45309; margin-bottom:0.75rem;">⚠️ المحاولة: 2 من 3</div>`;
+      } else if (att === 2) {
+        attBadge = `<div style="display:inline-flex; align-items:center; gap:0.35rem; padding:0.25rem 0.8rem; border-radius:999px; font-size:0.84rem; font-weight:700; background:#fee2e2; color:#b91c1c; margin-bottom:0.75rem;">🔴 المحاولة: 3 من 3 (الأخيرة)</div>`;
+      } else {
+        attBadge = `<div style="display:inline-flex; align-items:center; gap:0.35rem; padding:0.25rem 0.8rem; border-radius:999px; font-size:0.84rem; font-weight:700; background:#fee2e2; color:#9f1239; margin-bottom:0.75rem;">⚠️ استنفدت 3 محاولات (النقرة التالية تنقل الصفحة للعناية الخاصة)</div>`;
+      }
+
+      const recordBtnHtml = att >= 3
+        ? `<button type="button" class="btn btn-warning btn-record-main" id="btn-start-record" style="background:#b45309; border-color:#b45309; color:#fff; font-weight:800; padding:0.8rem 1.6rem;">
+             📋 نقل لمركز العناية الخاصة والمتابعة (المحاولة 4) ‹
+           </button>`
+        : `<button type="button" class="btn btn-primary btn-record-main" id="btn-start-record"${this.recordingPending ? ' disabled' : ''}>
+             🎙️ ${esc(t('page_start_recording', 'ابدأ تسجيل التلاوة الآن'))} (${att + 1}/3)
+           </button>`;
+
       return `
         <div class="consolidation-recorder-box">
           <div class="recorder-state recorder-state-idle" style="align-items: center; text-align: center;">
+            ${attBadge}
             <p class="hint" style="margin-bottom:0.75rem; font-size:0.95rem;">
               ${esc(t('rabt_recorder_idle_hint', 'سمّع الصفحة غيباً أثناء التسجيل، ثم أوقف التسجيل لتستمع لتلاوتك وأنت تنظر في المصحف لكشف وتدقيق أي خطأ:'))}
             </p>
             <div class="consolidation-actions" style="justify-content: center; gap: 0.65rem; flex-wrap:wrap;">
-              <button type="button" class="btn btn-primary btn-record-main" id="btn-start-record"${this.recordingPending ? ' disabled' : ''}>
-                🎙️ ${esc(t('page_start_recording', 'ابدأ تسجيل التلاوة الآن'))}
-              </button>
+              ${recordBtnHtml}
               <button type="button" class="btn btn-ghost" id="btn-reveal-direct">
                 ${esc(t('page_reveal_without_record', 'كشف نص الصفحة مباشرة بدون تسجيل'))}
               </button>
@@ -3645,6 +3651,24 @@ const PageAuditor = {
     }
 
     // stage === 'audit'
+    const att = this.getAttempts(taskType, page);
+    const attBadgeAudit = `
+      <div style="display:inline-flex; align-items:center; gap:0.35rem; padding:0.2rem 0.7rem; border-radius:999px; font-size:0.8rem; font-weight:700; ${att >= 3 ? 'background:#fee2e2; color:#b91c1c;' : (att === 2 ? 'background:#fef3c7; color:#b45309;' : 'background:#ecfdf5; color:#047857;')}">
+        <span>المحاولات المستخدمة: ${att} من 3</span>
+      </div>`;
+
+    const rerecordBtnHtml = att >= 3
+      ? `<div class="escalation-alert-box" style="margin:0.75rem 0 0.5rem; padding:0.75rem 0.9rem; border-radius:12px; background:#fff1f2; border:1.5px solid #fecdd3; color:#9f1239; font-size:0.88rem; line-height:1.6; text-align:center; width:100%;">
+           <strong>⚠️ استنفدتَ 3 محاولات تسجيل لهذه الصفحة.</strong><br>
+           إذا كانت التلاوة ما زالت بها أخطاء، فانقر الزر لنقل الصفحة تلقائياً إلى <strong>مركز العناية الخاصة</strong> والانتقال للصفحة التالية مباشرة لتجنب تضييع الوقت.
+         </div>
+         <button type="button" class="btn btn-warning" id="btn-rerecord" style="font-weight:800; background:#b45309; border-color:#b45309; color:#fff; padding:0.65rem 1.4rem; border-radius:10px;">
+           📋 نقل إلى مركز العناية الخاصة والمتابعة (المحاولة 4) ‹
+         </button>`
+      : `<button type="button" class="btn btn-ghost btn-sm" id="btn-rerecord" style="font-weight:700;">
+           🔄 ${esc(t('page_rerecord', 'إعادة تسجيل التلاوة'))} (${att + 1}/3)
+         </button>`;
+
     const verses = this.buildVerses(page);
     let versesContent = '';
     if (!verses.length) {
@@ -3683,17 +3707,18 @@ const PageAuditor = {
       <div class="consolidation-recorder-box">
         <div class="recorder-state recorder-state-playback">
           <div class="playback-card" style="margin: 0.5rem 0; padding: 0.85rem; border-radius: 14px; background: rgba(15, 118, 110, 0.05); border: 1px solid rgba(15, 118, 110, 0.16);">
-            ${this.recordedAudioUrl ? `
-              <div style="font-size: 0.92rem; font-weight: 700; color: var(--primary, #0f766e); margin-bottom: 0.5rem; display: flex; align-items: center; gap: 0.4rem;">
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:0.5rem; flex-wrap:wrap; gap:0.5rem;">
+              <div style="font-size: 0.92rem; font-weight: 700; color: var(--primary, #0f766e); display: flex; align-items: center; gap: 0.4rem;">
                 <span>🎙️</span>
                 <span>${esc(t('page_my_recording_label', 'تسجيل تلاوتك:'))}</span>
               </div>
+              ${attBadgeAudit}
+            </div>
+            ${this.recordedAudioUrl ? `
               <audio controls class="recorded-audio-player" id="stage-recorded-audio" src="${this.recordedAudioUrl}" style="width: 100%; height: 42px;"></audio>
             ` : ''}
             <div class="playback-sub-actions" style="margin-top: 0.5rem; display: flex; gap: 0.5rem; flex-wrap: wrap;">
-              <button type="button" class="btn btn-ghost btn-sm" id="btn-rerecord">
-                🔄 ${esc(t('page_rerecord', 'إعادة التسجيل'))}
-              </button>
+              ${rerecordBtnHtml}
             </div>
           </div>
           <p class="consolidation-review-notice">
@@ -3964,6 +3989,9 @@ function renderActivePageStage(taskType, task, activePage) {
         if (window.AudioEngine && typeof AudioEngine.playCelebration === 'function') {
           AudioEngine.playCelebration();
         }
+        if (typeof PageAuditor !== 'undefined' && PageAuditor.clearAttempts) {
+          PageAuditor.clearAttempts(taskType, activePage);
+        }
         await loadSharedData();
         renderTaskPage(taskType);
       } catch (e) {
@@ -4003,6 +4031,9 @@ function renderActivePageStage(taskType, task, activePage) {
           }, 1500);
         }
 
+        if (typeof PageAuditor !== 'undefined' && PageAuditor.clearAttempts) {
+          PageAuditor.clearAttempts(taskType, activePage);
+        }
         await loadSharedData();
 
         // Calculate next uncompleted page to display automatically
@@ -4069,6 +4100,9 @@ function renderActivePageStage(taskType, task, activePage) {
         }
         sessionStorage.setItem('selected_page_' + taskType, activePage);
         sessionStorage.removeItem('view_completed_' + taskType);
+        if (typeof PageAuditor !== 'undefined' && PageAuditor.clearAttempts) {
+          PageAuditor.clearAttempts(taskType, activePage);
+        }
         await loadSharedData();
         renderTaskPage(taskType);
       } catch (err) {
