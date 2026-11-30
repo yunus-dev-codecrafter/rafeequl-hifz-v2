@@ -3856,7 +3856,10 @@ function renderActivePageStage(taskType, task, activePage) {
       restoreBtn.disabled = true;
       restoreBtn.textContent = 'جاري الاستعادة والإصلاح…';
       try {
-        const res = await API.call('tasks/restore_today.php', { method: 'POST' });
+        const res = await API.call('tasks/restore_today.php', {
+          method: 'POST',
+          body: { page: activePage },
+        });
         showToast(res.message_ar || 'تم إصلاح واستعادة ورد اليوم بنجاح ✓', false);
         if (window.AudioEngine && typeof AudioEngine.playCelebration === 'function') {
           AudioEngine.playCelebration();

@@ -26,6 +26,11 @@ if (!$user) {
 $userId = (int) $user['id'];
 $today = rh_logical_today();
 
+$rawInput = file_get_contents('php://input');
+$input = is_string($rawInput) ? json_decode($rawInput, true) : null;
+$targetPage = isset($_GET['page']) ? (int) $_GET['page'] : (isset($input['page']) ? (int) $input['page'] : 0);
+$restoreAll = (isset($_GET['all']) && $_GET['all'] === '1') || (isset($input['all']) && $input['all'] === true);
+
 // Find today's Muraja'ah log
 $stmt = $pdo->prepare('SELECT * FROM `daily_task_logs` WHERE `user_id` = :uid AND `task_type` = "MURAJAAH" AND `task_date` = :td ORDER BY `id` DESC LIMIT 1');
 $stmt->execute([':uid' => $userId, ':td' => $today]);
@@ -33,20 +38,56 @@ $row = $stmt->fetch();
 
 $fixedPages = [];
 $alreadyDone = false;
+$isTaskDone = false;
 
 if ($row) {
     $start = (int) $row['start_page'];
     $end = (int) $row['end_page'];
-    
-    // Complete all pages in range
-    $allPages = range($start, $end);
-    $allPagesJson = json_encode($allPages);
-    
-    $updateStmt = $pdo->prepare('UPDATE `daily_task_logs` SET `completed_pages` = :cp, `is_completed` = 1, `updated_at` = CURRENT_TIMESTAMP WHERE `id` = :id');
-    $updateStmt->execute([':cp' => $allPagesJson, ':id' => $row['id']]);
-    $fixedPages = $allPages;
+
+    $currentList = [];
+    if (!empty($row['completed_pages'])) {
+        $dec = json_decode((string) $row['completed_pages'], true);
+        if (is_array($dec)) {
+            $currentList = array_map('intval', $dec);
+        }
+    }
+
+    if ($targetPage >= $start && $targetPage <= $end) {
+        // Restore ONLY the specific page the user unmarked
+        if (!in_array($targetPage, $currentList, true)) {
+            $currentList[] = $targetPage;
+            sort($currentList);
+        }
+        $fixedPages = [$targetPage];
+    } elseif ($restoreAll) {
+        // Restore all pages if explicitly requested
+        $currentList = range($start, $end);
+        $fixedPages = $currentList;
+    } else {
+        // Default: only restore the locked Fajr slot pages, keeping future prayer pages untouched
+        $totalPages = $end - $start + 1;
+        $fajrCount = (int) ceil($totalPages / 5);
+        $fajrEnd = min($end, $start + $fajrCount - 1);
+        for ($p = $start; $p <= $fajrEnd; $p++) {
+            if (!in_array($p, $currentList, true)) {
+                $currentList[] = $p;
+                $fixedPages[] = $p;
+            }
+        }
+        sort($currentList);
+    }
+
+    $allPagesInRange = range($start, $end);
+    $isTaskDone = (count(array_intersect($allPagesInRange, $currentList)) === count($allPagesInRange));
+    $compJson = json_encode(array_values($currentList));
+
+    $updateStmt = $pdo->prepare('UPDATE `daily_task_logs` SET `completed_pages` = :cp, `is_completed` = :done, `updated_at` = CURRENT_TIMESTAMP WHERE `id` = :id');
+    $updateStmt->execute([
+        ':cp'   => $compJson,
+        ':done' => $isTaskDone ? 1 : 0,
+        ':id'   => $row['id']
+    ]);
 } else {
-    // If no row exists for today, find user's Muraja'ah range from get_daily_tasks logic
     $alreadyDone = true;
 }
 
