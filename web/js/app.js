@@ -2240,7 +2240,7 @@ function renderPrayerPlan(taskType, task, activePage) {
 
     let lockClass = '';
     let timeBadge = '';
-    if (!session.isEmpty && !session.done) {
+    if (!session.isEmpty) {
       if (lockState.isLocked) {
         lockClass = 'is-locked';
         timeBadge = `<span class="prayer-time-badge locked" style="font-size:0.7rem; font-weight:700; color:#b91c1c; background:#fee2e2; padding:0.1rem 0.4rem; border-radius:999px;">🔒 فات وقتها</span>`;
@@ -2254,10 +2254,10 @@ function renderPrayerPlan(taskType, task, activePage) {
 
     const status = session.isEmpty
       ? (window.I18N ? I18N.t('prayer_session_empty') : 'لا توجد صفحات')
-      : session.done
-        ? (window.I18N ? I18N.t('prayer_session_done') : 'مكتملة')
-        : lockState.isLocked
-          ? '🔒 مقفلة لليوم'
+      : lockState.isLocked
+        ? '🔒 مقفلة'
+        : session.done
+          ? (window.I18N ? I18N.t('prayer_session_done') : 'مكتملة')
           : lockState.isGrace
             ? '⚠️ فترة سماح'
             : isActive
@@ -2296,6 +2296,7 @@ function renderPrayerPlan(taskType, task, activePage) {
       <button type="button" class="${classes}"
         data-page="${pageTarget}"
         data-session-done="${session.done ? '1' : '0'}"
+        data-locked="${lockState.isLocked ? '1' : '0'}"
         ${session.isEmpty ? 'disabled' : ''}
         ${isActive ? 'aria-current="step"' : ''}
         aria-label="${esc(name + ' · ' + range + ' · ' + countLabel + ' · ' + status)}">
@@ -2370,29 +2371,38 @@ function renderSessionRail(activePage, sessions) {
     const name = prayerSessionName(session);
     const range = prayerSessionRangeLabel(session);
     const count = session.isEmpty ? '—' : `${session.completed}/${session.total}`;
+    const lockState = typeof AntiProcrastination !== 'undefined'
+      ? AntiProcrastination.getLockState(session.key)
+      : { isLocked: false };
+    const isLocked = lockState.isLocked;
+
     const status = session.isEmpty
       ? (window.I18N ? I18N.t('prayer_session_empty') : 'لا توجد صفحات')
-      : session.done
-        ? (window.I18N ? I18N.t('prayer_session_done') : 'مكتملة')
-        : isActive
-          ? (window.I18N ? I18N.t('prayer_session_active') : 'الجلسة الحالية')
-          : (window.I18N ? I18N.t('stage_page_pending') : 'بانتظار التلاوة');
+      : isLocked
+        ? '🔒 مقفلة'
+        : session.done
+          ? (window.I18N ? I18N.t('prayer_session_done') : 'مكتملة')
+          : isActive
+            ? (window.I18N ? I18N.t('prayer_session_active') : 'الجلسة الحالية')
+            : (window.I18N ? I18N.t('stage_page_pending') : 'بانتظار التلاوة');
     const pageTarget = session.firstUncompleted || session.start;
     const classes = [
       'session-pill',
       isActive ? 'is-active' : '',
       session.done ? 'is-done' : '',
       session.isEmpty ? 'is-empty' : '',
+      isLocked ? 'is-locked' : '',
     ].filter(Boolean).join(' ');
 
     return `
       <button type="button" class="${classes}"
         data-page="${pageTarget}"
         data-session-done="${session.done ? '1' : '0'}"
+        data-locked="${isLocked ? '1' : '0'}"
         ${session.isEmpty ? 'disabled' : ''}
         ${isActive ? 'aria-current="step"' : ''}
         aria-label="${esc(name + ' · ' + range + ' · ' + count + ' · ' + status)}">
-        <span class="session-pill-icon" aria-hidden="true">${session.icon}</span>
+        <span class="session-pill-icon" aria-hidden="true">${isLocked ? '🔒' : session.icon}</span>
         <span class="session-pill-name">${esc(name)}</span>
         <span class="session-pill-count">${esc(count)}</span>
       </button>`;
@@ -2484,10 +2494,10 @@ function selectTaskPage(taskType, page, isDone, shouldScroll = true) {
   if (typeof AntiProcrastination !== 'undefined') {
     const task = sharedState.tasks.find((t) => t.task_type === taskType);
     const lock = AntiProcrastination.checkPageLock(taskType, page, task);
-    if (lock.isLocked && !isDone) {
+    if (lock.isLocked) {
       showToast(window.I18N && window.I18N.lang === 'en'
-        ? `🔒 This slot (${lock.name}) is locked for today.`
-        : `🔒 هذا الورد (${lock.name}) فات وقته ومقفل لليوم.`, true);
+        ? `🔒 This slot (${lock.name}) has closed for today and is locked.`
+        : `🔒 هذا الورد (${lock.name}) فات وقته ومقفل لليوم ولا يمكن دخوله.`, true);
       return;
     }
   }
@@ -2608,6 +2618,65 @@ function renderTaskPage(taskType) {
     activePage = firstUncompleted !== null ? firstUncompleted : (isValidStored ? storedSelection : start);
   }
 
+  // Anti-Procrastination safeguard: Never default to or open a page from an expired/locked slot
+  if (typeof AntiProcrastination !== 'undefined') {
+    const isLockedP = (p) => AntiProcrastination.checkPageLock(taskType, p, task).isLocked;
+
+    // Check if ALL pages in this task are locked
+    let allLocked = true;
+    for (let p = start; p <= end; p++) {
+      if (!isLockedP(p)) {
+        allLocked = false;
+        break;
+      }
+    }
+
+    if (allLocked && (taskType === 'MURAJAAH' || taskType === 'RABT')) {
+      const isEn = window.I18N && window.I18N.lang === 'en';
+      container.innerHTML = `
+        <div class="task-page-head" style="text-align:center; padding: 2.8rem 1.5rem; background:white; border-radius:18px; margin:1.5rem 0; border:1px solid #fee2e2; box-shadow:0 6px 18px rgba(0,0,0,0.04);">
+          <div style="font-size:3.5rem; margin-bottom:1rem;">🔒</div>
+          <h2 style="color:#9f1239; margin-bottom:0.75rem; font-weight:800; font-size:1.4rem;">
+            ${isEn ? 'All Sessions For This Task Have Closed Today' : 'أُغلقت جميع جلسات هذه المهمة لليوم'}
+          </h2>
+          <p class="hint" style="max-width:540px; margin:0 auto 1.5rem; font-size:1.02rem; line-height:1.8; color:#475569;">
+            ${isEn 
+              ? 'According to the Anti-Procrastination Machine, all scheduled time slots for today have ended and are sealed to eliminate procrastination. The new day starts tomorrow at 6:00 AM insha\'Allah.' 
+              : 'وفق آلة محاربة التسويف، انتهت أوقات جميع الجلسات المحددة لهذا اليوم وأُغلقت تماماً لحسم التسويف. سيبدأ اليوم الجديد غداً الساعة 6:00 صباحاً بإذن الله.'}
+          </p>
+          <div style="display:flex; justify-content:center; gap:0.75rem;">
+            <a href="dashboard.html" class="btn btn-primary" style="padding:0.65rem 1.8rem; font-weight:700;">
+              ${isEn ? 'Back to Dashboard' : 'العودة لدفتر اليوم'}
+            </a>
+          </div>
+        </div>`;
+      return;
+    }
+
+    // If activePage belongs to a locked slot, pick the first page in an available (unlocked) slot
+    if (isLockedP(activePage)) {
+      let candidate = null;
+      for (let p = start; p <= end; p++) {
+        if (!isLockedP(p) && !completedList.includes(p)) {
+          candidate = p;
+          break;
+        }
+      }
+      if (candidate === null) {
+        for (let p = start; p <= end; p++) {
+          if (!isLockedP(p)) {
+            candidate = p;
+            break;
+          }
+        }
+      }
+      if (candidate !== null) {
+        activePage = candidate;
+        sessionStorage.setItem('selected_page_' + taskType, activePage);
+      }
+    }
+  }
+
   // Header and Progress Bar
   const isAllDone = task.is_completed || completedCount >= totalPages;
   const taskTitle = (window.I18N && window.I18N.lang === 'en' && task.title_en) ? task.title_en : (task.title_ar || '');
@@ -2693,6 +2762,12 @@ function renderTaskPage(taskType) {
     card.addEventListener('click', () => {
       const page = parseInt(card.dataset.page, 10);
       if (!Number.isFinite(page)) return;
+      if (card.dataset.locked === '1') {
+        showToast(window.I18N && window.I18N.lang === 'en'
+          ? '🔒 This session has closed for today and is locked.'
+          : '🔒 هذا الورد فات موعده ومقفل لليوم ولا يمكن دخوله.', true);
+        return;
+      }
       selectTaskPage(taskType, page, card.dataset.sessionDone === '1', true);
     });
   });
@@ -2701,6 +2776,12 @@ function renderTaskPage(taskType) {
     pill.addEventListener('click', () => {
       const page = parseInt(pill.dataset.page, 10);
       if (!Number.isFinite(page)) return;
+      if (pill.dataset.locked === '1') {
+        showToast(window.I18N && window.I18N.lang === 'en'
+          ? '🔒 This session has closed for today and is locked.'
+          : '🔒 هذا الورد فات موعده ومقفل لليوم ولا يمكن دخوله.', true);
+        return;
+      }
       selectTaskPage(taskType, page, pill.dataset.sessionDone === '1', true);
     });
   });
@@ -2741,10 +2822,17 @@ function renderChipsList(taskType, task, activePage, activeSession) {
     const isDone = completedList.includes(p);
     const isActive = p === activePage;
     const mistakeCount = sharedState.badges[p] || 0;
+    const lock = (typeof AntiProcrastination !== 'undefined')
+      ? AntiProcrastination.checkPageLock(taskType, p, task)
+      : { isLocked: false };
+
+    const lockClass = lock.isLocked ? 'is-locked' : '';
+    const lockTitle = lock.isLocked ? ` title="🔒 فات موعد هذا الورد (${lock.name}) لليوم"` : '';
+    const lockBadge = lock.isLocked ? '<span style="font-size:0.65rem; margin-left:2px;">🔒</span>' : '';
 
     return `
-      <button type="button" class="page-chip ${isActive ? 'active' : ''} ${isDone ? 'is-done' : ''}" data-page="${p}">
-        ${p}
+      <button type="button" class="page-chip ${isActive ? 'active' : ''} ${isDone ? 'is-done' : ''} ${lockClass}" data-page="${p}" data-locked="${lock.isLocked ? '1' : '0'}"${lockTitle}>
+        ${lockBadge}${p}
         ${mistakeCount > 0 ? `<span class="mistake-badge">${mistakeCount}</span>` : ''}
       </button>`;
   };
@@ -2755,6 +2843,15 @@ function renderChipsList(taskType, task, activePage, activeSession) {
       btn.addEventListener('click', () => {
         const pageNum = parseInt(btn.dataset.page, 10);
         if (!Number.isFinite(pageNum)) return;
+        if (btn.dataset.locked === '1') {
+          const lock = (typeof AntiProcrastination !== 'undefined')
+            ? AntiProcrastination.checkPageLock(taskType, pageNum, task)
+            : { name: '' };
+          showToast(window.I18N && window.I18N.lang === 'en'
+            ? `🔒 This slot (${lock.name}) has closed for today.`
+            : `🔒 هذا الورد (${lock.name}) فات موعده ومقفل لليوم ولا يمكن دخوله.`, true);
+          return;
+        }
         selectTaskPage(taskType, pageNum, btn.classList.contains('is-done'),
           taskType === 'MURAJAAH');
       });
@@ -3497,13 +3594,15 @@ const PageAuditor = {
   renderAuditorHtml(taskType, page, isPageDone, isLocked = false) {
     const t = (k, fb) => (window.I18N && typeof I18N.t === 'function' ? (I18N.t(k) !== k ? I18N.t(k) : fb) : fb);
 
-    if (isLocked && !isPageDone) {
+    if (isLocked) {
       return `
-        <div class="consolidation-recorder-box">
-          <div class="recorder-state recorder-state-idle" style="align-items: center; text-align: center; padding: 0.9rem;">
-            <p style="color:#9f1239; font-weight:700; margin:0; font-size:0.95rem;">
-              🔒 أُغلقت نافذة تلاوة هذه الصفحة لليوم وفق آلة محاربة التسويف.
+        <div class="consolidation-recorder-box" style="border: 1px dashed #cbd5e1; background: #f8fafc;">
+          <div class="recorder-state recorder-state-idle" style="align-items: center; text-align: center; padding: 1.1rem 1rem;">
+            <div style="font-size:1.8rem; margin-bottom:0.35rem;">🔒</div>
+            <p style="color:#475569; font-weight:700; margin:0 0 0.25rem; font-size:0.95rem;">
+              ${isPageDone ? 'تم إنجاز هذه الصفحة وأُغلقت جلستها لليوم.' : 'أُغلقت نافذة تلاوة هذه الصفحة لليوم وفق آلة محاربة التسويف.'}
             </p>
+            <span class="hint" style="font-size:0.85rem;">لا يمكن تسجيل الصوت أو التعديل بعد انتهاء وقت الجلسة.</span>
           </div>
         </div>`;
     }
@@ -3655,7 +3754,9 @@ function renderActivePageStage(taskType, task, activePage) {
   const mistakeCount = sharedState.badges[activePage] || 0;
   const taskTitle = (window.I18N && window.I18N.lang === 'en' && task.title_en) ? task.title_en : (task.title_ar || '');
 
-  const apmLockState = !isPageDone ? AntiProcrastination.checkPageLock(taskType, activePage, task) : { isLocked: false, isGrace: false };
+  const apmLockState = typeof AntiProcrastination !== 'undefined'
+    ? AntiProcrastination.checkPageLock(taskType, activePage, task)
+    : { isLocked: false, isGrace: false };
 
   const isRabtOrMurajaah = taskType === 'RABT' || taskType === 'MURAJAAH';
   let auditorHtml = '';
@@ -3710,18 +3811,17 @@ function renderActivePageStage(taskType, task, activePage) {
   let completeActionHtml = '';
   if (apmLockState.isLocked) {
     const isEn = window.I18N && window.I18N.lang === 'en';
-    const lockBtnLabel = isEn ? `Locked (${apmLockState.lockLabel})` : `🔒 الجلسة مقفلة (فات موعد ${apmLockState.lockLabel})`;
-    completeActionHtml = `<button type="button" class="btn btn-ghost" disabled style="opacity:0.6; cursor:not-allowed;">${esc(lockBtnLabel)}</button>`;
+    if (isPageDone) {
+      completeActionHtml = `<span class="badge" style="background:#10b981; color:#fff; padding:0.6rem 1.25rem; font-weight:700; border-radius:10px; font-size:0.95rem;">🔒 ✓ منجزة (مقفلة لانتهاء وقت الورد)</span>`;
+    } else {
+      const lockBtnLabel = isEn ? `Locked (${apmLockState.lockLabel})` : `🔒 الجلسة مقفلة (فات موعد ${apmLockState.lockLabel})`;
+      completeActionHtml = `<button type="button" class="btn btn-ghost" disabled style="opacity:0.6; cursor:not-allowed;">${esc(lockBtnLabel)}</button>`;
+    }
   } else if (!isPageDone) {
-    completeActionHtml = apmLockState.isLocked
-      ? `<button type="button" id="btn-complete-page" class="btn btn-ghost" disabled>🔒 مقفلة</button>`
-      : `<button type="button" id="btn-complete-page" class="btn btn-success">${completeBtnText}</button>`;
+    completeActionHtml = `<button type="button" id="btn-complete-page" class="btn btn-success">${completeBtnText}</button>`;
   } else {
-    completeActionHtml = apmLockState.isLocked
-      ? `<span class="badge" style="background:#10b981; color:#fff; padding:0.5rem 1rem; font-weight:700;">✓ منجزة (مقفلة ضد التراجع)</span>
-         <button type="button" id="btn-complete-page" class="btn btn-ghost" style="font-size:0.85rem;" title="${completeBtnText}">${completeBtnText}</button>`
-      : `<button type="button" id="btn-undo-page" class="btn btn-warning-outline" title="${undoBtnTitle}">${undoBtnText}</button>
-         <button type="button" id="btn-complete-page" class="btn btn-ghost" style="font-size:0.85rem;" title="${completeBtnText}">${completeBtnText}</button>`;
+    completeActionHtml = `<button type="button" id="btn-undo-page" class="btn btn-warning-outline" title="${undoBtnTitle}">${undoBtnText}</button>
+       <button type="button" id="btn-complete-page" class="btn btn-ghost" style="font-size:0.85rem;" title="${completeBtnText}">${completeBtnText}</button>`;
   }
 
   let apmBannerHtml = '';
@@ -3994,17 +4094,27 @@ function renderActivePageStage(taskType, task, activePage) {
   }
 
   const mistakeBtn = document.getElementById('btn-open-mistake');
-  mistakeBtn.addEventListener('click', () => {
-    openMistakeModal(activePage);
-  });
+  if (mistakeBtn) {
+    mistakeBtn.addEventListener('click', () => {
+      openMistakeModal(activePage);
+    });
+  }
 
   const prevBtn = document.getElementById('btn-prev-page');
   if (prevBtn) {
     prevBtn.addEventListener('click', () => {
+      const targetP = activePage - 1;
+      if (typeof AntiProcrastination !== 'undefined') {
+        const lock = AntiProcrastination.checkPageLock(taskType, targetP, task);
+        if (lock.isLocked) {
+          showToast(`🔒 هذا الورد (${lock.name}) فات وقته ومقفل لليوم ولا يمكن الانتقال إليه.`, true);
+          return;
+        }
+      }
       if (isRabtOrMurajaah) {
         PageAuditor.cleanupRecording(true);
       }
-      sessionStorage.setItem('selected_page_' + taskType, activePage - 1);
+      sessionStorage.setItem('selected_page_' + taskType, targetP);
       sessionStorage.setItem('view_completed_' + taskType, '1');
       renderTaskPage(taskType);
     });
@@ -4013,10 +4123,18 @@ function renderActivePageStage(taskType, task, activePage) {
   const nextBtn = document.getElementById('btn-next-page');
   if (nextBtn) {
     nextBtn.addEventListener('click', () => {
+      const targetP = activePage + 1;
+      if (typeof AntiProcrastination !== 'undefined') {
+        const lock = AntiProcrastination.checkPageLock(taskType, targetP, task);
+        if (lock.isLocked) {
+          showToast(`🔒 هذا الورد (${lock.name}) فات وقته ومقفل لليوم ولا يمكن الانتقال إليه.`, true);
+          return;
+        }
+      }
       if (isRabtOrMurajaah) {
         PageAuditor.cleanupRecording(true);
       }
-      sessionStorage.setItem('selected_page_' + taskType, activePage + 1);
+      sessionStorage.setItem('selected_page_' + taskType, targetP);
       sessionStorage.setItem('view_completed_' + taskType, '1');
       renderTaskPage(taskType);
     });
