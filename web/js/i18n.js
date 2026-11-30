@@ -1583,6 +1583,7 @@ const I18N_DICTIONARY = {
     // Anti-Procrastination & Special Attention
     attention_page_title: 'صفحات العناية الخاصة — رفيق الحفظ',
     attention_badge: '🎯 صفحات العناية الخاصة',
+    attention_eyebrow_text: 'نظام الإتقان المركز • بدون وقت وبدون تفريط',
     attention_card_title: 'صفحات العناية الخاصة',
     attention_card_desc: 'صفحات تعثرت في تسميعها وتتطلب إتقاناً هادئاً بنظام الحفظ الجديد دون ضغط الوقت.',
     attention_hero_title: 'صفحات العناية الخاصة',
@@ -3073,6 +3074,7 @@ const I18N_DICTIONARY = {
     // Anti-Procrastination & Special Attention
     attention_page_title: 'Special Attention Pages — Rafeequl Hifz',
     attention_badge: '🎯 Special Attention Pages',
+    attention_eyebrow_text: 'Focused Mastery System • No Time Limit & No Tafreet',
     attention_card_title: 'Special Attention Pages',
     attention_card_desc: 'Pages requiring focused mastery via the new memorization method without time pressure.',
     attention_hero_title: 'Special Attention Pages',
