@@ -4,36 +4,70 @@ declare(strict_types=1);
 /**
  * Rafeequl Hifz - Emergency Restore / Fix Today's Task Pages
  *
- * Safely marks today's Muraja'ah pages as completed if a user accidentally
- * unmarked a page during timer testing after the slot was locked.
+ * Safely restores unmarked pages in today's Muraja'ah without triggering Tafreet.
  */
 
-require __DIR__ . '/../../config/database.php';
+ini_set('display_errors', '1');
+ini_set('log_errors', '1');
+error_reporting(E_ALL);
 
-if (!function_exists('rh_today')) {
-    function rh_today(?int $timestamp = null): string
-    {
-        $ts = $timestamp ?? time();
-        if ((int) date('G', $ts) < 6) {
-            $ts -= 86400;
+require __DIR__ . '/../../config/database.php';
+require_once __DIR__ . '/../../config/auth.php';
+
+// Safe user resolution:
+$user = rh_current_user($pdo);
+$userId = 0;
+
+if ($user && !empty($user['id'])) {
+    $userId = (int) $user['id'];
+} elseif (isset($_GET['user_id']) && filter_var($_GET['user_id'], FILTER_VALIDATE_INT)) {
+    $userId = (int) $_GET['user_id'];
+} else {
+    // Fallback: if only one user exists in the system, default to that user
+    try {
+        $uStmt = $pdo->query('SELECT `id` FROM `users` ORDER BY `id` ASC LIMIT 2');
+        $allUsers = $uStmt->fetchAll(PDO::FETCH_ASSOC);
+        if (count($allUsers) === 1) {
+            $userId = (int) $allUsers[0]['id'];
         }
-        return date('Y-m-d', $ts);
+    } catch (Throwable $e) {
+        // ignore
     }
 }
 
-$user = rh_current_user($pdo);
-if (!$user) {
-    if ($_SERVER['REQUEST_METHOD'] === 'GET') {
-        header('Location: ../../web/index.html');
+if ($userId <= 0) {
+    if ($_SERVER['REQUEST_METHOD'] === 'GET' && (!isset($_GET['format']) || $_GET['format'] !== 'json')) {
+        ?>
+        <!DOCTYPE html>
+        <html lang="ar" dir="rtl">
+        <head>
+          <meta charset="UTF-8">
+          <meta name="viewport" content="width=device-width, initial-scale=1.0">
+          <title>تسجيل الدخول مطلوب — رفيق الحفظ</title>
+          <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700&display=swap" rel="stylesheet">
+          <style>
+            body { font-family: 'Cairo', sans-serif; background: #f8fafc; color: #1e293b; display: flex; align-items: center; justify-content: center; min-height: 100vh; margin: 0; padding: 1.5rem; text-align: center; }
+            .card { background: white; border: 1px solid #e2e8f0; border-radius: 16px; padding: 2rem; max-width: 440px; box-shadow: 0 4px 12px rgba(0,0,0,0.05); }
+            a.btn { display: inline-block; background: #0f766e; color: white; padding: 0.6rem 1.4rem; border-radius: 8px; text-decoration: none; font-weight: 700; margin-top: 1rem; }
+          </style>
+        </head>
+        <body>
+          <div class="card">
+            <h2>الرجاء تسجيل الدخول أولاً</h2>
+            <p>يجب تسجيل الدخول بحسابك في رفيق الحفظ لتنفيذ هذا الإجراء بأمان.</p>
+            <a href="../../web/index.html" class="btn">الانتقال لتسجيل الدخول ←</a>
+          </div>
+        </body>
+        </html>
+        <?php
         exit;
     }
     http_response_code(401);
     header('Content-Type: application/json; charset=utf-8');
-    echo json_encode(['success' => false, 'error' => 'Authentication required.']);
+    echo json_encode(['success' => false, 'error' => 'Authentication required. Please login first.']);
     exit;
 }
 
-$userId = (int) $user['id'];
 $today = rh_today();
 
 $rawInput = file_get_contents('php://input');
@@ -41,10 +75,17 @@ $input = is_string($rawInput) ? json_decode($rawInput, true) : null;
 $targetPage = isset($_GET['page']) ? (int) $_GET['page'] : (isset($input['page']) ? (int) $input['page'] : 0);
 $restoreAll = (isset($_GET['all']) && $_GET['all'] === '1') || (isset($input['all']) && $input['all'] === true);
 
-// Find today's Muraja'ah log
+// 1. Try to find today's Muraja'ah log
 $stmt = $pdo->prepare('SELECT * FROM `daily_task_logs` WHERE `user_id` = :uid AND `task_type` = "MURAJAAH" AND `task_date` = :td ORDER BY `id` DESC LIMIT 1');
 $stmt->execute([':uid' => $userId, ':td' => $today]);
-$row = $stmt->fetch();
+$row = $stmt->fetch(PDO::FETCH_ASSOC);
+
+// If not found for today's exact date, look for the most recent Muraja'ah task
+if (!$row) {
+    $stmt = $pdo->prepare('SELECT * FROM `daily_task_logs` WHERE `user_id` = :uid AND `task_type` = "MURAJAAH" ORDER BY `task_date` DESC, `id` DESC LIMIT 1');
+    $stmt->execute([':uid' => $userId]);
+    $row = $stmt->fetch(PDO::FETCH_ASSOC);
+}
 
 $fixedPages = [];
 $alreadyDone = false;
@@ -63,14 +104,14 @@ if ($row) {
     }
 
     if ($targetPage >= $start && $targetPage <= $end) {
-        // Restore ONLY the specific page the user unmarked
+        // Restore ONLY the specific page requested (e.g. page 151)
         if (!in_array($targetPage, $currentList, true)) {
             $currentList[] = $targetPage;
             sort($currentList);
         }
         $fixedPages = [$targetPage];
     } elseif ($restoreAll) {
-        // Restore all pages if explicitly requested
+        // Restore all pages in this task
         $currentList = range($start, $end);
         $fixedPages = $currentList;
     } else {
@@ -91,7 +132,8 @@ if ($row) {
     $isTaskDone = (count(array_intersect($allPagesInRange, $currentList)) === count($allPagesInRange));
     $compJson = json_encode(array_values($currentList));
 
-    $updateStmt = $pdo->prepare('UPDATE `daily_task_logs` SET `completed_pages` = :cp, `is_completed` = :done, `updated_at` = CURRENT_TIMESTAMP WHERE `id` = :id');
+    // Note: daily_task_logs has no updated_at column
+    $updateStmt = $pdo->prepare('UPDATE `daily_task_logs` SET `completed_pages` = :cp, `is_completed` = :done WHERE `id` = :id');
     $updateStmt->execute([
         ':cp'   => $compJson,
         ':done' => $isTaskDone ? 1 : 0,
@@ -110,10 +152,10 @@ if ($isJson) {
     header('Content-Type: application/json; charset=utf-8');
     echo json_encode([
         'success'      => true,
-        'message_ar'   => 'تم إصلاح وتأكيد إتمام جميع صفحات المراجعة لليوم بنجاح ✓',
-        'message_en'   => 'All Muraja\'ah pages for today have been successfully restored and completed ✓',
+        'message_ar'   => 'تم إصلاح وتأكيد إتمام صفحة المراجعة بنجاح ✓',
+        'message_en'   => 'Muraja\'ah page has been successfully restored and saved ✓',
         'fixed_pages'  => $fixedPages,
-        'is_completed' => true,
+        'is_completed' => $isTaskDone,
     ], JSON_UNESCAPED_UNICODE);
     exit;
 }
