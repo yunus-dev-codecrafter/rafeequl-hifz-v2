@@ -255,6 +255,33 @@ try {
             $start = (int) $row['start_page'];
             $end   = (int) $row['end_page'];
 
+            // Anti-Procrastination Machine: Never allow unmarking/undoing if the slot is locked
+            require_once __DIR__ . '/_anti_procrastination.php';
+            $clientTime = isset($input['client_time']) ? (string) $input['client_time'] : null;
+            if ($taskType === 'RABT') {
+                $lock = rh_apm_check_lock('RABT', null, null, null, $clientTime);
+                if ($lock !== null) {
+                    $pdo->rollBack();
+                    json_out(403, [
+                        'success' => false,
+                        'code'    => 'TASK_LOCKED',
+                        'error'   => 'لا يمكن التراجع عن إتمام صفحة في مهمة الربط بعد فوات الموعد وفترة السماح.',
+                        'error_en'=> 'Cannot undo a page in Rabt after the task has locked.',
+                    ]);
+                }
+            } elseif ($taskType === 'MURAJAAH') {
+                $lock = rh_apm_check_lock('MURAJAAH', $page, $start, $end, $clientTime);
+                if ($lock !== null) {
+                    $pdo->rollBack();
+                    json_out(403, [
+                        'success' => false,
+                        'code'    => 'TASK_LOCKED',
+                        'error'   => 'لا يمكن التراجع عن إتمام صفحة في صلاة فات وقتها (مقفلة).',
+                        'error_en'=> 'Cannot undo a page in a prayer slot that has already locked.',
+                    ]);
+                }
+            }
+
             $compList = [];
             if (!empty($row['completed_pages'])) {
                 $dec = json_decode((string) $row['completed_pages'], true);

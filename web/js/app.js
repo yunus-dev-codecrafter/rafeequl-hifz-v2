@@ -2481,6 +2481,16 @@ function scrollToStage() {
 }
 
 function selectTaskPage(taskType, page, isDone, shouldScroll = true) {
+  if (typeof AntiProcrastination !== 'undefined') {
+    const task = sharedState.tasks.find((t) => t.task_type === taskType);
+    const lock = AntiProcrastination.checkPageLock(taskType, page, task);
+    if (lock.isLocked && !isDone) {
+      showToast(window.I18N && window.I18N.lang === 'en'
+        ? `🔒 This slot (${lock.name}) is locked for today.`
+        : `🔒 هذا الورد (${lock.name}) فات وقته ومقفل لليوم.`, true);
+      return;
+    }
+  }
   if (typeof PageAuditor !== 'undefined' && PageAuditor.cleanupRecording) {
     PageAuditor.cleanupRecording(true);
   }
@@ -3703,10 +3713,15 @@ function renderActivePageStage(taskType, task, activePage) {
     const lockBtnLabel = isEn ? `Locked (${apmLockState.lockLabel})` : `🔒 الجلسة مقفلة (فات موعد ${apmLockState.lockLabel})`;
     completeActionHtml = `<button type="button" class="btn btn-ghost" disabled style="opacity:0.6; cursor:not-allowed;">${esc(lockBtnLabel)}</button>`;
   } else if (!isPageDone) {
-    completeActionHtml = `<button type="button" id="btn-complete-page" class="btn btn-success">${completeBtnText}</button>`;
+    completeActionHtml = apmLockState.isLocked
+      ? `<button type="button" id="btn-complete-page" class="btn btn-ghost" disabled>🔒 مقفلة</button>`
+      : `<button type="button" id="btn-complete-page" class="btn btn-success">${completeBtnText}</button>`;
   } else {
-    completeActionHtml = `<button type="button" id="btn-undo-page" class="btn btn-warning-outline" title="${undoBtnTitle}">${undoBtnText}</button>
-       <button type="button" id="btn-complete-page" class="btn btn-ghost" style="font-size:0.85rem;" title="${completeBtnText}">${completeBtnText}</button>`;
+    completeActionHtml = apmLockState.isLocked
+      ? `<span class="badge" style="background:#10b981; color:#fff; padding:0.5rem 1rem; font-weight:700;">✓ منجزة (مقفلة ضد التراجع)</span>
+         <button type="button" id="btn-complete-page" class="btn btn-ghost" style="font-size:0.85rem;" title="${completeBtnText}">${completeBtnText}</button>`
+      : `<button type="button" id="btn-undo-page" class="btn btn-warning-outline" title="${undoBtnTitle}">${undoBtnText}</button>
+         <button type="button" id="btn-complete-page" class="btn btn-ghost" style="font-size:0.85rem;" title="${completeBtnText}">${completeBtnText}</button>`;
   }
 
   let apmBannerHtml = '';
@@ -3723,6 +3738,11 @@ function renderActivePageStage(taskType, task, activePage) {
         <span style="font-size: 0.84rem; opacity: 0.9;">
           ${isEn ? '💡 You can proceed to subsequent open prayer sessions to continue your tasks.' : '💡 يمكنك الانتقال للجلسات المفتوحة التالية لمتابعة وردك اليومي.'}
         </span>
+        <div style="margin-top:0.75rem;">
+          <button type="button" class="btn btn-primary" id="btn-emergency-restore" style="padding:0.45rem 1.1rem; font-size:0.85rem; font-weight:700; background:#0f766e;">
+            🛠️ ${isEn ? 'Accidentally unmarked? Restore today\'s Muraja\'ah' : 'هل ألغيت التحديد بالخطأ؟ استعادة وإصلاح ورد اليوم'}
+          </button>
+        </div>
       </div>`;
   } else if (!isPageDone && apmLockState.isGrace) {
     const isEn = window.I18N && window.I18N.lang === 'en';
@@ -3830,6 +3850,26 @@ function renderActivePageStage(taskType, task, activePage) {
   }
 
   // Action listeners
+  const restoreBtn = document.getElementById('btn-emergency-restore');
+  if (restoreBtn) {
+    restoreBtn.addEventListener('click', async () => {
+      restoreBtn.disabled = true;
+      restoreBtn.textContent = 'جاري الاستعادة والإصلاح…';
+      try {
+        const res = await API.call('tasks/restore_today.php', { method: 'POST' });
+        showToast(res.message_ar || 'تم إصلاح واستعادة ورد اليوم بنجاح ✓', false);
+        if (window.AudioEngine && typeof AudioEngine.playCelebration === 'function') {
+          AudioEngine.playCelebration();
+        }
+        await loadSharedData();
+        renderTaskPage(taskType);
+      } catch (e) {
+        showToast('تعذر الإصلاح: ' + e.message, true);
+        restoreBtn.disabled = false;
+      }
+    });
+  }
+
   const completeBtn = document.getElementById('btn-complete-page');
   if (completeBtn) {
     completeBtn.addEventListener('click', async () => {
