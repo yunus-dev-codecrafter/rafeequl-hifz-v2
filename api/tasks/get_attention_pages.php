@@ -12,6 +12,7 @@ error_reporting(E_ALL);
 
 require __DIR__ . '/../../config/database.php';
 require_once __DIR__ . '/../../config/auth.php';
+require_once __DIR__ . '/_hifz.php';
 
 function json_out(int $code, array $payload): void
 {
@@ -67,7 +68,34 @@ try {
          ORDER BY `id` ASC'
     );
     $stmt->execute([':uid' => $userId]);
-    $pendingPages = $stmt->fetchAll(PDO::FETCH_ASSOC);
+    $rawPending = $stmt->fetchAll(PDO::FETCH_ASSOC);
+
+    // Reconcile any pages whose saved hifz_progress is already completed
+    // (fixes pages completed prior to the status-flag check update)
+    $pendingPages = [];
+    $reconcileStmt = null;
+    foreach ($rawPending as $row) {
+        $prog = !empty($row['hifz_progress']) ? json_decode((string) $row['hifz_progress'], true) : null;
+        $isDone = is_array($prog) && (
+            !empty($prog['whole_page_completed'])
+            || !empty($prog['page_completed'])
+            || !empty($prog['complete'])
+            || (isset($prog['substage']) && $prog['substage'] === 'complete')
+            || rh_hifz_is_complete($prog)
+        );
+        if ($isDone) {
+            if ($reconcileStmt === null) {
+                $reconcileStmt = $pdo->prepare(
+                    'UPDATE `special_attention_pages`
+                     SET `status` = "COMPLETED", `completed_at` = COALESCE(`completed_at`, CURRENT_TIMESTAMP)
+                     WHERE `id` = :id'
+                );
+            }
+            $reconcileStmt->execute([':id' => $row['id']]);
+        } else {
+            $pendingPages[] = $row;
+        }
+    }
 
     // Fetch recently completed pages (last 10)
     $stmt = $pdo->prepare(

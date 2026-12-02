@@ -64,7 +64,11 @@ if (!is_array($hifzProgress)) {
     json_out(400, ['success' => false, 'error' => 'hifz_progress must be an object.']);
 }
 
-$isWholePageCompleted = !empty($hifzProgress['whole_page_completed']) || !empty($hifzProgress['page_completed']);
+$isWholePageCompleted = !empty($hifzProgress['whole_page_completed'])
+    || !empty($hifzProgress['page_completed'])
+    || !empty($hifzProgress['complete'])
+    || (isset($hifzProgress['substage']) && $hifzProgress['substage'] === 'complete')
+    || rh_hifz_is_complete($hifzProgress);
 
 try {
     // Ensure table exists
@@ -94,22 +98,43 @@ try {
     $jsonProg = json_encode($hifzProgress, JSON_UNESCAPED_UNICODE);
 
     if (!$row) {
-        if ($isWholePageCompleted) {
-            $stmt = $pdo->prepare(
-                'INSERT INTO `special_attention_pages`
-                    (`user_id`, `page_number`, `source_task`, `status`, `hifz_progress`, `completed_at`)
-                 VALUES
-                    (:uid, :p, "MURAJAAH", "COMPLETED", :prog, CURRENT_TIMESTAMP)'
-            );
+        // Check if this page is already completed (e.g. user clicked "Review Page Again")
+        $compStmt = $pdo->prepare(
+            'SELECT `id`, `status` FROM `special_attention_pages`
+             WHERE `user_id` = :uid AND `page_number` = :p AND `status` = "COMPLETED"
+             ORDER BY `id` DESC LIMIT 1'
+        );
+        $compStmt->execute([':uid' => $userId, ':p' => $pageNumber]);
+        $completedRow = $compStmt->fetch(PDO::FETCH_ASSOC);
+
+        if ($completedRow) {
+            if ($isWholePageCompleted) {
+                $stmt = $pdo->prepare(
+                    'UPDATE `special_attention_pages`
+                     SET `hifz_progress` = :prog, `completed_at` = COALESCE(`completed_at`, CURRENT_TIMESTAMP)
+                     WHERE `id` = :id'
+                );
+                $stmt->execute([':prog' => $jsonProg, ':id' => $completedRow['id']]);
+            }
+            $isWholePageCompleted = true;
         } else {
-            $stmt = $pdo->prepare(
-                'INSERT INTO `special_attention_pages`
-                    (`user_id`, `page_number`, `source_task`, `status`, `hifz_progress`)
-                 VALUES
-                    (:uid, :p, "MURAJAAH", "IN_PROGRESS", :prog)'
-            );
+            if ($isWholePageCompleted) {
+                $stmt = $pdo->prepare(
+                    'INSERT INTO `special_attention_pages`
+                        (`user_id`, `page_number`, `source_task`, `status`, `hifz_progress`, `completed_at`)
+                     VALUES
+                        (:uid, :p, "MURAJAAH", "COMPLETED", :prog, CURRENT_TIMESTAMP)'
+                );
+            } else {
+                $stmt = $pdo->prepare(
+                    'INSERT INTO `special_attention_pages`
+                        (`user_id`, `page_number`, `source_task`, `status`, `hifz_progress`)
+                     VALUES
+                        (:uid, :p, "MURAJAAH", "IN_PROGRESS", :prog)'
+                );
+            }
+            $stmt->execute([':uid' => $userId, ':p' => $pageNumber, ':prog' => $jsonProg]);
         }
-        $stmt->execute([':uid' => $userId, ':p' => $pageNumber, ':prog' => $jsonProg]);
     } else {
         if ($isWholePageCompleted) {
             $stmt = $pdo->prepare(
@@ -132,6 +157,7 @@ try {
         'page_number'  => $pageNumber,
         'is_completed' => $isWholePageCompleted,
         'status'       => $isWholePageCompleted ? 'COMPLETED' : 'IN_PROGRESS',
+        'progress'     => $hifzProgress,
         'message_ar'   => $isWholePageCompleted ? "مبارك! تم إتقان صفحة {$pageNumber} وإزالتها من العناية الخاصة بنجاح 🎉" : "تم حفظ تقدم الحفظ لصفحة {$pageNumber}.",
     ]);
 } catch (Throwable $t) {

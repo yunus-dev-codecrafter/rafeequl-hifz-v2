@@ -498,6 +498,9 @@
           }
           this.dirty = false;
           this.syncState = 'synced';
+          if (response && response.is_completed) {
+            this.clearLocal();
+          }
         } catch (error) {
           this.dirty = true;
           this.syncState = 'error';
@@ -568,7 +571,42 @@
     },
 
     flushOnHide() {
-      if (!this.dirty || !this.state || !this.task || !this.task.id || !this.serverReady) return;
+      if (!this.dirty || !this.state || !this.task) return;
+      if (this.isSpecialAttention) {
+        clearTimeout(this.saveTimer);
+        const saBody = JSON.stringify({
+          page_number: this.page,
+          hifz_progress: this.state,
+        });
+        let saSent = false;
+        try {
+          if (navigator.sendBeacon) {
+            saSent = navigator.sendBeacon(
+              '../api/tasks/update_attention_progress.php',
+              new Blob([saBody], { type: 'application/json' })
+            );
+          }
+        } catch (error) {
+          saSent = false;
+        }
+        if (!saSent) {
+          try {
+            fetch('../api/tasks/update_attention_progress.php', {
+              method: 'POST',
+              credentials: 'same-origin',
+              keepalive: true,
+              headers: {
+                'Accept': 'application/json',
+                'Content-Type': 'application/json',
+              },
+              body: saBody,
+            }).catch(() => {});
+          } catch (error) {}
+        }
+        this.dirty = false;
+        return;
+      }
+      if (!this.task.id || !this.serverReady) return;
       clearTimeout(this.saveTimer);
       const body = JSON.stringify({
         task_id: this.task.id,
@@ -1519,9 +1557,9 @@
           </div>
           <div class="consolidation-actions" style="justify-content: center; margin-top: 1.2rem;">
             ${this.isSpecialAttention ? `
-              <a href="attention.html" class="btn btn-primary btn-block">
+              <button type="button" id="btn-attention-done-back" class="btn btn-primary btn-block">
                 ${hifzEsc(hifzT('back_to_attention', {}, 'العودة لقائمة العناية الخاصة'))}
-              </a>
+              </button>
             ` : `
               <a href="dashboard.html" class="btn btn-primary btn-block">
                 ${hifzEsc(hifzT('back_to_dashboard', {}, 'العودة لدفتر اليوم'))}
@@ -1579,9 +1617,9 @@
           </div>
           <div class="consolidation-actions" style="justify-content: center; margin-top: 1.2rem;">
             ${this.isSpecialAttention ? `
-              <a href="attention.html" class="btn btn-primary btn-block">
+              <button type="button" id="btn-attention-done-back" class="btn btn-primary btn-block">
                 ${hifzEsc(hifzT('back_to_attention', {}, 'العودة لقائمة العناية الخاصة'))}
-              </a>
+              </button>
             ` : `
               <a href="dashboard.html" class="btn btn-primary btn-block">
                 ${hifzEsc(hifzT('back_to_dashboard', {}, 'العودة لدفتر اليوم'))}
@@ -1589,6 +1627,16 @@
             `}
           </div>
         </section>`;
+      const doneBackBtn = document.getElementById('btn-attention-done-back');
+      if (doneBackBtn) {
+        doneBackBtn.addEventListener('click', () => {
+          if (typeof this.onCompleteCallback === 'function') {
+            this.onCompleteCallback();
+          } else {
+            window.location.href = 'attention.html';
+          }
+        });
+      }
     },
 
     paintError(error) {
@@ -1668,6 +1716,14 @@
       // Complete task button
       const completeBtn = document.getElementById('btn-complete-page');
       if (completeBtn) completeBtn.addEventListener('click', () => this.completeTask());
+
+      const attentionDoneBackBtn = document.getElementById('btn-attention-done-back');
+      if (attentionDoneBackBtn) {
+        attentionDoneBackBtn.addEventListener('click', () => {
+          attentionDoneBackBtn.disabled = true;
+          this.completeTask();
+        });
+      }
 
       // Mark page done direct button
       const markDoneBtn = document.getElementById('btn-mark-page-done');

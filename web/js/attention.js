@@ -273,7 +273,10 @@
 
     const backBtn = document.getElementById('btn-back-to-list');
     if (backBtn) {
-      backBtn.addEventListener('click', () => {
+      backBtn.addEventListener('click', async () => {
+        if (window.HifzPage && HifzPage.dirty && typeof HifzPage.saveNow === 'function') {
+          await HifzPage.saveNow(true);
+        }
         showListView();
         loadAttentionPages();
       });
