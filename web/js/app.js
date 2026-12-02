@@ -1749,32 +1749,41 @@ const AntiProcrastination = {
       { key: 'dhuhr', title: isEn ? 'Dhuhr' : 'الظهر', icon: '☀️', state: this.getLockState('dhuhr') },
       { key: 'RABT', title: isEn ? 'Rabt' : 'الربط', icon: '🔗', state: this.getLockState('RABT') },
       { key: 'asr', title: isEn ? 'Asr' : 'العصر', icon: '🌤️', state: this.getLockState('asr') },
-      { key: 'maghrib', title: isEn ? 'Maghrib & Isha' : 'المغرب والعشاء', icon: '🌙', state: this.getLockState('maghrib') },
+      { key: 'maghrib', title: isEn ? 'Isha' : 'العشاء', icon: '🌙', state: this.getLockState('maghrib') },
     ];
 
+    let activeAssigned = false;
     const slotsHtml = slots.map((s) => {
       const st = s.state;
-      let statusHtml = '';
+      let statusText = '';
+      let stateClass = '';
       if (st.isLocked) {
-        statusHtml = `<span class="apm-slot-status apm-status-locked">🔒 ${isEn ? 'Locked' : 'فات وقتها'}</span>`;
+        stateClass = 'is-locked';
+        statusText = isEn ? '🔒 Closed' : '🔒 انتهى';
       } else if (st.isGrace) {
-        statusHtml = `<span class="apm-slot-status apm-status-grace">⚠️ ${isEn ? `Grace: ${st.minsRemaining}m` : `سماح: ${st.minsRemaining}د`}</span>`;
+        stateClass = 'is-grace is-current';
+        activeAssigned = true;
+        statusText = isEn ? `⚠️ ${st.minsRemaining}m left` : `⚠️ سماح ${st.minsRemaining}د`;
       } else {
+        const isFirstOpen = !activeAssigned;
+        if (isFirstOpen) {
+          activeAssigned = true;
+          stateClass = 'is-upcoming is-current';
+        } else {
+          stateClass = 'is-upcoming';
+        }
         const cd = this.formatCountdown(st.minsRemaining);
-        statusHtml = `<span class="apm-slot-status apm-status-upcoming">⏰ ${isEn ? `in ${cd}` : `متبقي ${cd}`}</span>`;
+        statusText = isFirstOpen
+          ? (isEn ? `⏰ ${cd}` : `⏰ متبقي ${cd}`)
+          : `⏰ ${st.targetLabel}`;
       }
 
       return `
-        <div class="apm-slot-pill" data-slot="${s.key}">
+        <div class="apm-slot-pill ${stateClass}" data-slot="${s.key}" title="${esc(s.title + ' • ' + st.targetLabel + ' (' + st.lockLabel + ')')}">
           <div class="apm-slot-top">
-            <span>${s.icon} ${esc(s.title)}</span>
-            ${statusHtml}
+            <span class="apm-slot-name">${s.icon} ${esc(s.title)}</span>
           </div>
-          <div class="apm-slot-time">
-            <span>${isEn ? 'Target:' : 'الموعد:'} <strong>${st.targetLabel}</strong></span>
-            <span>•</span>
-            <span style="color:#d97706;">${isEn ? 'Grace:' : 'سماح:'} ${st.lockLabel}</span>
-          </div>
+          <span class="apm-slot-status ${st.isLocked ? 'apm-status-locked' : (st.isGrace ? 'apm-status-grace' : 'apm-status-upcoming')}">${esc(statusText)}</span>
         </div>`;
     }).join('');
 
@@ -1782,23 +1791,28 @@ const AntiProcrastination = {
       <div class="apm-widget-header">
         <div class="apm-widget-title-group">
           <span class="apm-pulse-dot" aria-hidden="true"></span>
-          <div>
-            <h3 class="apm-widget-title">
-              <span>⚡</span>
-              <span>${esc(isEn ? 'Anti-Procrastination Live Machine' : 'آلة محاربة التسويف')}</span>
-            </h3>
-            <span class="apm-widget-sub">${esc(isEn ? 'Strict daily task & prayer lockouts (30-min grace period)' : 'مواعيد الإغلاق الصارمة للصلوات والربط (مع ٣٠ دقيقة فترة سماح)')}</span>
-          </div>
+          <h3 class="apm-widget-title">
+            <span>⚡</span>
+            <span>${esc(isEn ? 'Anti-Procrastination Deadlines' : 'آلة محاربة التسويف')}</span>
+          </h3>
         </div>
         <div class="apm-live-clock-badge">
           <span>🕒</span>
           <span>${esc(timeStr)}</span>
         </div>
       </div>
-      <div class="apm-slots-grid">
+      <div class="apm-slots-strip" id="apm-slots-strip">
         ${slotsHtml}
       </div>
     `;
+
+    // Scroll active/grace slot gently into view on mobile strip
+    const activePill = container.querySelector('.apm-slot-pill.is-current');
+    if (activePill && typeof activePill.scrollIntoView === 'function') {
+      try {
+        activePill.scrollIntoView({ block: 'nearest', inline: 'center' });
+      } catch (e) {}
+    }
   },
 
   startTicker() {
@@ -1828,12 +1842,11 @@ function renderDashboardUI() {
 
   const targetVal = document.getElementById('stat-target');
   if (targetVal) {
-    const hizb = user.daily_murajaah_target_pages / 10;
-    const hizbText = Number.isInteger(hizb) ? hizb : hizb.toFixed(1);
     const days = user.murajaah_days || 6;
-    targetVal.textContent = window.I18N
-      ? I18N.t('khatm_every_days', { days, pages: user.daily_murajaah_target_pages, hizb: hizbText })
-      : `ختم كل ${days} أيام (${user.daily_murajaah_target_pages} ص / اليوم ≈ ${hizbText} أحزاب)`;
+    const isEn = window.I18N && window.I18N.lang === 'en';
+    targetVal.textContent = isEn
+      ? `${days}d • ${user.daily_murajaah_target_pages}p/d`
+      : `كل ${days} أيام • ${user.daily_murajaah_target_pages} ص`;
   }
 
   // Render Cycle progression
@@ -1995,9 +2008,44 @@ function renderDashboardUI() {
   const reviewStreak = dashAnalytics.streak || 0;
   const mistakesVal = document.getElementById('stat-active-mistakes');
   if (mistakesVal) {
-    mistakesVal.textContent = window.I18N
-      ? I18N.t('stat_due_mistakes') + ': ' + dueCount
-      : (dueCount + ' تكرار متبقٍ لبطاقات الأخطاء');
+    const isEn = window.I18N && window.I18N.lang === 'en';
+    if (activeMistakesCount === 0) {
+      mistakesVal.textContent = isEn ? '0 Active ✓' : '0 نشطة ✓';
+    } else {
+      mistakesVal.textContent = isEn
+        ? `${dueCount} due (${activeMistakesCount})`
+        : `${dueCount} تكرار (${activeMistakesCount})`;
+    }
+  }
+
+  // Update Unified Hero Command Progress Ring
+  const heroRing = document.getElementById('dash-hero-ring');
+  const heroPct = document.getElementById('dash-hero-pct');
+  const heroFrac = document.getElementById('dash-hero-frac');
+  if (heroRing && heroPct) {
+    const activeTasksList = (sharedState.tasks || []).filter((t) =>
+      ['HIFZ_JADID', 'TIKRAR_AMS', 'RABT', 'PAGE_TAMKIN', 'MURAJAAH'].includes(t.task_type)
+    );
+    let totalPct = 0;
+    let doneCount = 0;
+    if (activeTasksList.length > 0) {
+      activeTasksList.forEach((t) => {
+        const p = t.is_completed ? 100 : Math.min(100, Math.max(0, Number(t.progress_percent) || 0));
+        totalPct += p;
+        if (t.is_completed) doneCount += 1;
+      });
+    }
+    const overallPct = activeTasksList.length > 0 ? Math.round(totalPct / activeTasksList.length) : 100;
+    const circumference = 219.91;
+    const offset = circumference - (circumference * Math.min(100, Math.max(0, overallPct)) / 100);
+    heroRing.style.strokeDashoffset = String(offset.toFixed(2));
+    heroPct.textContent = `${overallPct}%`;
+    if (heroFrac && activeTasksList.length > 0) {
+      const isEn = window.I18N && window.I18N.lang === 'en';
+      heroFrac.textContent = isEn
+        ? `${doneCount}/${activeTasksList.length} tasks`
+        : `${doneCount} / ${activeTasksList.length} مهام`;
+    }
   }
 
   const dateEl = document.getElementById('tasks-date');
@@ -2007,11 +2055,13 @@ function renderDashboardUI() {
   const grid = document.getElementById('tasks-grid');
   if (!grid) return;
 
+  const isEn = window.I18N && window.I18N.lang === 'en';
   const order = ['HIFZ_JADID', 'TIKRAR_AMS', 'RABT', 'PAGE_TAMKIN', 'MURAJAAH', 'MISTAKES'];
-  grid.innerHTML = order.map((type) => {
+  const cardsHtml = order.map((type) => {
     const meta = TASK_DESTINATIONS[type];
     const task = sharedState.tasks.find((t) => t.task_type === type);
     const isDisabled = !task && type !== 'MISTAKES';
+    const category = type === 'MISTAKES' ? 'care' : 'daily';
 
     const cardTitle = window.I18N ? I18N.t(meta.keyTitle) : meta.title;
     const cardSub = window.I18N ? I18N.t(meta.keySub) : meta.sub;
@@ -2026,17 +2076,17 @@ function renderDashboardUI() {
       const count = activeMistakesCount;
       rangeHtml = count > 0
         ? (dueCount > 0
-            ? (window.I18N ? I18N.t('task_mistakes_due', { count: dueCount }) : (dueCount + ' تكرار متبقٍ لبطاقات الأخطاء'))
-            : (window.I18N ? I18N.t('task_mistakes_need_practice', { count }) : (count + ' خطأ بحاجة للإتقان')))
-        : (window.I18N ? I18N.t('task_no_mistakes') : 'لا توجد أخطاء نشطة ✓');
+            ? (isEn ? `${dueCount} due reps` : `${dueCount} تكرار متبقٍ`)
+            : (isEn ? `${count} active` : `${count} نشطة`))
+        : (isEn ? 'All clear ✓' : 'لا توجد أخطاء ✓');
 
       if (reviewStreak > 0) {
-        carriedFlag = `<span class="task-flag">🔥 ${reviewStreak} ${window.I18N ? I18N.t('streak_unit') : 'يوم'}</span>`;
+        carriedFlag = `<span class="task-flag">🔥 ${reviewStreak}${isEn ? 'd' : 'ي'}</span>`;
       }
 
       statusPill = count > 0
-        ? `<span class="task-status" style="color:var(--danger); background:var(--danger-soft)">${window.I18N ? I18N.t('task_status_ready_train') : 'متاح للتدريب'}</span>`
-        : `<span class="task-status done">${window.I18N ? I18N.t('task_status_deck_done') : 'رائـع! مكتمل'}</span>`;
+        ? `<span class="task-status" style="color:var(--danger); background:var(--danger-soft)">${isEn ? 'Practice' : 'للتدريب'}</span>`
+        : `<span class="task-status done">${isEn ? 'Done' : 'مكتمل'}</span>`;
 
       const totalReps = Math.max(1, count * 15);
       const donePct = count > 0
@@ -2044,14 +2094,14 @@ function renderDashboardUI() {
         : 100;
       progressHtml = `
         <div class="progress-wrap">
-          <div class="progress-header"><span>${window.I18N ? I18N.t('task_progress_deck_title') : 'بطاقات التدريب'}</span><span>${window.I18N ? I18N.t('task_progress_deck_active', { count }) : (count + ' نشطة')}</span></div>
+          <div class="progress-header"><span>${isEn ? 'Decks' : 'البطاقات'}</span><span>${count} ${isEn ? 'active' : 'نشطة'}</span></div>
           <div class="progress-bar"><div class="progress-fill fill-blue" style="width:${donePct}%"></div></div>
         </div>`;
     } else if (task) {
       if (task.start_page === task.end_page) {
         rangeHtml = window.I18N ? I18N.t('single_page_format', { page: task.start_page }) : ('صفحة ' + task.start_page);
       } else {
-        rangeHtml = window.I18N ? I18N.t('multi_page_format', { start: task.start_page, end: task.end_page }) : ('صفحات ' + task.start_page + ' – ' + task.end_page);
+        rangeHtml = isEn ? `p. ${task.start_page}–${task.end_page}` : `ص ${task.start_page}–${task.end_page}`;
       }
 
       const total = task.total_pages || 1;
@@ -2060,68 +2110,67 @@ function renderDashboardUI() {
 
       if (type === 'TIKRAR_AMS') {
         const isDone = Boolean(task.is_completed);
-        const percent = isDone ? 100 : (task.progress_percent || 0);
+        const pct = isDone ? 100 : (task.progress_percent || 0);
         statusPill = isDone
-          ? `<span class="task-status done">${window.I18N ? I18N.t('task_status_done_today') : '✓ مكتمل اليوم'}</span>`
-          : `<span class="task-status">${window.I18N ? I18N.t('task_status_ready_tikrar', 'متاح للتثبيت') : 'متاح للتثبيت'}</span>`;
+          ? `<span class="task-status done">✓ ${isEn ? 'Done' : 'مكتمل'}</span>`
+          : `<span class="task-status">${isEn ? `${pct}%` : `${pct}%`}</span>`;
 
         progressHtml = `
           <div class="progress-wrap">
             <div class="progress-header">
-              <span>${window.I18N ? I18N.t('task_progress_title') : 'التقدم الفردي للعملية'}</span>
-              <span>${isDone ? (window.I18N ? I18N.t('task_status_deck_done', 'رائـع! مكتمل') : 'مكتمل (100%)') : (window.I18N ? I18N.t('tikrar_stages_label', 'مراحل التثبيت التفاعلية') : 'مراحل التثبيت التفاعلية')}</span>
+              <span>${isEn ? 'Drills' : 'التثبيت'}</span>
+              <span>${isDone ? '100%' : `${pct}%`}</span>
             </div>
-            <div class="progress-bar"><div class="progress-fill fill-amber" style="width:${percent}%"></div></div>
+            <div class="progress-bar"><div class="progress-fill fill-amber" style="width:${pct}%"></div></div>
           </div>`;
       } else if (type === 'PAGE_TAMKIN') {
         const wordsDone = Number(task.words_done) || 0;
         const wordCount = Number(task.word_count) || 0;
         statusPill = task.is_completed
-          ? `<span class="task-status done">${window.I18N ? I18N.t('task_status_done_today') : '✓ مكتمل اليوم'}</span>`
-          : `<span class="task-status">${task.is_continuous ? (window.I18N ? I18N.t('task_status_continuous', 'تثبيت مستمر') : 'تثبيت مستمر') + ' • ' : ''}${window.I18N ? I18N.t('page_word_pill', { count: wordsDone, total: wordCount }) : `${wordsDone} / ${wordCount} كلمة`}</span>`;
+          ? `<span class="task-status done">✓ ${isEn ? 'Done' : 'مكتمل'}</span>`
+          : `<span class="task-status">${wordsDone}/${wordCount}</span>`;
 
         progressHtml = `
           <div class="progress-wrap">
             <div class="progress-header">
-              <span>${window.I18N ? I18N.t('page_progress_title') : 'كلمات الصفحة المثبتة'}</span>
-              <span><strong>${wordsDone}</strong> / ${wordCount} (${percent}%)</span>
+              <span>${isEn ? 'Words' : 'الكلمات'}</span>
+              <span><strong>${wordsDone}</strong>/${wordCount}</span>
             </div>
             <div class="progress-bar"><div class="progress-fill fill-teal" style="width:${percent}%"></div></div>
           </div>`;
       } else {
         statusPill = task.is_completed
-          ? `<span class="task-status done">${window.I18N ? I18N.t('task_status_done_today') : '✓ مكتمل اليوم'}</span>`
-          : `<span class="task-status">${window.I18N ? I18N.t('page_count_pill', { count, total }) : `${count} / ${total} صفحة`}</span>`;
+          ? `<span class="task-status done">✓ ${isEn ? 'Done' : 'مكتمل'}</span>`
+          : `<span class="task-status">${count}/${total}</span>`;
 
         const fillClass = type === 'HIFZ_JADID' ? 'fill-green' : (type === 'RABT' ? 'fill-blue' : 'fill-purple');
         progressHtml = `
           <div class="progress-wrap">
             <div class="progress-header">
-              <span>${window.I18N ? I18N.t('task_progress_title') : 'التقدم الفردي للعملية'}</span>
-              <span><strong>${count}</strong> ${window.I18N ? I18N.t('page_count_progress', { count, total, percent }).replace(/^[0-9]+\s*/, '') : `من ${total} صفحة (${percent}%)`}</span>
+              <span>${isEn ? 'Progress' : 'الإنجاز'}</span>
+              <span><strong>${count}</strong>/${total} (${percent}%)</span>
             </div>
             <div class="progress-bar"><div class="progress-fill ${fillClass}" style="width:${percent}%"></div></div>
           </div>`;
       }
 
-      const isEnLang = window.I18N && window.I18N.lang === 'en';
       if (sharedState.absence && sharedState.absence.is_absence_today && (type === 'HIFZ_JADID' || type === 'TIKRAR_AMS')) {
-        carriedFlag = `<span class="task-flag" style="background:var(--task-blue-bg); color:var(--task-blue); border-color:var(--task-blue-border);">${window.I18N ? I18N.t('task_flag_absence_paused') : 'متوقف (غياب مخطط)'}</span>`;
+        carriedFlag = `<span class="task-flag" style="background:var(--task-blue-bg); color:var(--task-blue); border-color:var(--task-blue-border);">${isEn ? 'Paused' : 'غياب'}</span>`;
       } else if (type === 'RABT') {
         const rabtLock = AntiProcrastination.getLockState('RABT');
         if (task && task.is_completed) {
-          carriedFlag = `<span class="task-flag" style="background:#dcfce7; color:#15803d; border-color:#bbf7d0;">✓ ${isEnLang ? 'Completed' : 'مكتمل اليوم'}</span>`;
+          carriedFlag = `<span class="task-flag" style="background:#dcfce7; color:#15803d; border-color:#bbf7d0;">✓</span>`;
         } else if (rabtLock.isLocked) {
-          carriedFlag = `<span class="task-flag" style="background:#fee2e2; color:#b91c1c; border-color:#fecdd3;">🔒 ${isEnLang ? 'Locked (Past 4:30 PM)' : 'مقفلة (فات موعد 4:30 م)'}</span>`;
+          carriedFlag = `<span class="task-flag" style="background:#fee2e2; color:#b91c1c; border-color:#fecdd3;">🔒 4:30</span>`;
         } else if (rabtLock.isGrace) {
-          carriedFlag = `<span class="task-flag" style="background:#fef3c7; color:#92400e; border-color:#fcd34d;">⚠️ ${isEnLang ? `Grace: ${rabtLock.minsRemaining}m left` : `سماح: متبقي ${rabtLock.minsRemaining}د`}</span>`;
+          carriedFlag = `<span class="task-flag" style="background:#fef3c7; color:#92400e; border-color:#fcd34d;">⚠️ ${rabtLock.minsRemaining}${isEn ? 'm' : 'د'}</span>`;
         } else {
           const cd = AntiProcrastination.formatCountdown(rabtLock.minsRemaining);
-          carriedFlag = `<span class="task-flag" style="background:rgba(15,118,110,0.1); color:var(--accent); border-color:rgba(15,118,110,0.25);">⏰ ${isEnLang ? `Due 4:00 PM (${cd})` : `الموعد: 4:00 م (متبقي ${cd})`}</span>`;
+          carriedFlag = `<span class="task-flag" style="background:rgba(15,118,110,0.1); color:var(--accent); border-color:rgba(15,118,110,0.25);">⏰ ${cd}</span>`;
         }
       } else if (type === 'MURAJAAH') {
         if (task && task.is_completed) {
-          carriedFlag = `<span class="task-flag" style="background:#dcfce7; color:#15803d; border-color:#bbf7d0;">✓ ${isEnLang ? 'Completed' : 'مكتمل اليوم'}</span>`;
+          carriedFlag = `<span class="task-flag" style="background:#dcfce7; color:#15803d; border-color:#bbf7d0;">✓</span>`;
         } else {
           let activeSlotBadge = '';
           for (const slotKey of ['fajr', 'dhuhr', 'asr', 'maghrib']) {
@@ -2129,33 +2178,33 @@ function renderDashboardUI() {
             if (!lock.isLocked) {
               const cd = AntiProcrastination.formatCountdown(lock.minsRemaining);
               activeSlotBadge = lock.isGrace
-                ? `<span class="task-flag" style="background:#fef3c7; color:#92400e; border-color:#fcd34d;">⚠️ ${lock.name}: سماح ${lock.minsRemaining}د</span>`
-                : `<span class="task-flag" style="background:rgba(147, 51, 234, 0.1); color:#7e22ce; border-color:rgba(147, 51, 234, 0.25);">⏰ ${lock.name}: ${lock.targetLabel} (${cd})</span>`;
+                ? `<span class="task-flag" style="background:#fef3c7; color:#92400e; border-color:#fcd34d;">⚠️ ${lock.name}: ${lock.minsRemaining}${isEn ? 'm' : 'د'}</span>`
+                : `<span class="task-flag" style="background:rgba(147, 51, 234, 0.1); color:#7e22ce; border-color:rgba(147, 51, 234, 0.25);">⏰ ${lock.name}</span>`;
               break;
             }
           }
           if (!activeSlotBadge) {
-            carriedFlag = `<span class="task-flag" style="background:#fee2e2; color:#b91c1c; border-color:#fecdd3;">🔒 ${isEnLang ? 'All prayer slots locked' : 'انتهى موعد صلوات اليوم 🔒'}</span>`;
+            carriedFlag = `<span class="task-flag" style="background:#fee2e2; color:#b91c1c; border-color:#fecdd3;">🔒 ${isEn ? 'Closed' : 'مقفلة'}</span>`;
           } else {
             carriedFlag = activeSlotBadge;
           }
         }
       } else if (type === 'HIFZ_JADID' || type === 'TIKRAR_AMS') {
         if (task && task.is_completed) {
-          carriedFlag = `<span class="task-flag" style="background:#dcfce7; color:#15803d; border-color:#bbf7d0;">✓ ${isEnLang ? 'Completed' : 'مكتمل اليوم'}</span>`;
+          carriedFlag = `<span class="task-flag" style="background:#dcfce7; color:#15803d; border-color:#bbf7d0;">✓</span>`;
         } else {
-          carriedFlag = `<span class="task-flag" style="background:rgba(16, 185, 129, 0.1); color:#059669; border-color:rgba(16, 185, 129, 0.25);">🟢 ${isEnLang ? 'Open until 6:00 AM' : 'متاح حتى 6:00 ص غداً'}</span>`;
+          carriedFlag = `<span class="task-flag" style="background:rgba(16, 185, 129, 0.1); color:#059669; border-color:rgba(16, 185, 129, 0.25);">🟢 ${isEn ? '6 AM' : 'حتى ٦ص'}</span>`;
         }
       }
     } else {
       rangeHtml = type === 'PAGE_TAMKIN'
-        ? (window.I18N ? I18N.t('review_page_inactive') : 'يثبت الصفحة بعد تراكم صفحات محفوظة')
-        : (window.I18N ? I18N.t('task_status_inactive_today') : 'غير مفعّل اليوم');
-      statusPill = `<span class="task-status">${window.I18N ? I18N.t('task_status_inactive') : 'غير مفعّل'}</span>`;
+        ? (isEn ? 'Accumulates with pages' : 'غير مفعّل بعد')
+        : (isEn ? 'Inactive' : 'غير مفعّل');
+      statusPill = `<span class="task-status">${isEn ? 'Off' : 'متوقف'}</span>`;
     }
 
     return `
-      <a href="${meta.url}" class="task-card ${meta.cls} ${task && task.is_completed && !task.is_continuous ? 'is-completed' : ''} ${isDisabled ? 'is-disabled' : ''}">
+      <a href="${meta.url}" data-category="${category}" class="task-card is-bento ${meta.cls} ${task && task.is_completed && !task.is_continuous ? 'is-completed' : ''} ${isDisabled ? 'is-disabled' : ''}">
         <div class="task-top">
           <div class="task-title-wrap">
             <span class="task-dot"></span>
@@ -2176,33 +2225,84 @@ function renderDashboardUI() {
 
   // Append Special Attention Pages Card
   const attentionCount = sharedState.specialAttentionCount || 0;
-  const isEn = window.I18N && window.I18N.lang === 'en';
-  const attentionTitle = isEn ? 'Special Attention Pages' : 'صفحات العناية الخاصة';
-  const attentionSub = isEn ? 'Pages deferred for re-memorization via the New Memorization flow' : 'صفحات تحتاج إعادة ضبط وإتقان بنظام الحفظ الجديد';
+  const attentionTitle = isEn ? 'Special Care' : 'العناية الخاصة';
+  const attentionSub = isEn ? 'Pages deferred for focused re-memorization via New Memorization flow' : 'صفحات متعثرة لإتقانها بالحفظ الجديد';
   const attentionStatus = attentionCount > 0
-    ? (isEn ? `${attentionCount} page${attentionCount > 1 ? 's' : ''} pending` : `${attentionCount} صفحة بحاجة لإتقان`)
-    : (isEn ? 'No pending pages ✓' : 'لا توجد صفحات معلقة ✓');
-  const attentionArrow = isEn ? 'Open Special Attention Pages →' : 'فتح صفحات العناية الخاصة والبدء بالإتقان ←';
+    ? (isEn ? `${attentionCount} page${attentionCount > 1 ? 's' : ''}` : `${attentionCount} صفحة`)
+    : (isEn ? 'All clear ✓' : 'لا توجد ✓');
+  const attentionArrow = isEn ? 'Open Special Care →' : 'فتح العناية الخاصة ←';
 
   const attentionCardHtml = `
-    <a href="attention.html" class="task-card task-amber ${attentionCount === 0 ? 'is-completed' : ''}" style="border: 1.5px solid rgba(217, 119, 6, 0.4); background: ${attentionCount > 0 ? 'rgba(254, 243, 199, 0.25)' : 'transparent'};">
+    <a href="attention.html" data-category="care" class="task-card is-bento task-amber ${attentionCount === 0 ? 'is-completed' : ''} ${attentionCount > 0 ? 'is-attention-urgent' : ''}">
       <div class="task-top">
         <div class="task-title-wrap">
           <span class="task-dot dot-amber"></span>
           <h3>${esc(attentionTitle)}</h3>
         </div>
-        ${attentionCount > 0 ? `<span class="task-flag" style="background:#fef3c7; color:#92400e; border-color:#fcd34d;">⚠️ بحاجة لإتقان</span>` : ''}
+        ${attentionCount > 0 ? `<span class="task-flag" style="background:#fef3c7; color:#92400e; border-color:#fcd34d;">⚠️ ${attentionCount}</span>` : '<span class="task-flag" style="background:#dcfce7; color:#15803d; border-color:#bbf7d0;">✓</span>'}
       </div>
       <p class="task-sub">${esc(attentionSub)}</p>
       <div class="task-range">
         <span>${esc(attentionStatus)}</span>
-        <span class="task-status ${attentionCount === 0 ? 'done' : ''}">${esc(attentionStatus)}</span>
+        <span class="task-status ${attentionCount === 0 ? 'done' : ''}">${attentionCount > 0 ? (isEn ? 'Master now' : 'للإتقان') : '✓'}</span>
+      </div>
+      <div class="progress-wrap">
+        <div class="progress-header"><span>${isEn ? 'Care Queue' : 'قائمة العناية'}</span><span>${attentionCount} ${isEn ? 'pending' : 'معلقة'}</span></div>
+        <div class="progress-bar"><div class="progress-fill fill-amber" style="width:${attentionCount > 0 ? 35 : 100}%"></div></div>
       </div>
       <span class="task-arrow">${esc(attentionArrow)}</span>
     </a>
   `;
 
-  grid.innerHTML += attentionCardHtml;
+  grid.innerHTML = cardsHtml + attentionCardHtml;
+
+  // Update Segmented Filter Counts & Apply Active Filter
+  const allCards = Array.from(grid.querySelectorAll('.task-card[data-category]'));
+  const dailyCardsCount = allCards.filter((c) => c.dataset.category === 'daily').length;
+  const careCardsCount = allCards.filter((c) => c.dataset.category === 'care').length;
+  const cntAll = document.getElementById('filter-count-all');
+  const cntDaily = document.getElementById('filter-count-daily');
+  const cntCare = document.getElementById('filter-count-care');
+  if (cntAll) cntAll.textContent = String(allCards.length);
+  if (cntDaily) cntDaily.textContent = String(dailyCardsCount);
+  if (cntCare) cntCare.textContent = String(careCardsCount);
+
+  const applyFilter = (filterKey) => {
+    const validFilter = ['all', 'daily', 'care'].includes(filterKey) ? filterKey : 'all';
+    try { sessionStorage.setItem('rh_dash_filter', validFilter); } catch (e) {}
+    const bar = document.getElementById('dash-filter-bar');
+    if (bar) {
+      bar.querySelectorAll('.dash-filter-tab').forEach((btn) => {
+        const active = btn.dataset.filter === validFilter;
+        btn.classList.toggle('active', active);
+        btn.setAttribute('aria-selected', active ? 'true' : 'false');
+      });
+    }
+    const visibleCards = [];
+    allCards.forEach((card) => {
+      const show = validFilter === 'all' || card.dataset.category === validFilter;
+      card.classList.toggle('is-filtered-out', !show);
+      card.classList.remove('is-span-full');
+      if (show) visibleCards.push(card);
+    });
+    if (visibleCards.length % 2 === 1) {
+      visibleCards[visibleCards.length - 1].classList.add('is-span-full');
+    }
+  };
+
+  const filterBar = document.getElementById('dash-filter-bar');
+  if (filterBar && !filterBar.dataset.bound) {
+    filterBar.dataset.bound = '1';
+    filterBar.querySelectorAll('.dash-filter-tab').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        applyFilter(btn.dataset.filter);
+      });
+    });
+  }
+
+  let savedFilter = 'all';
+  try { savedFilter = sessionStorage.getItem('rh_dash_filter') || 'all'; } catch (e) {}
+  applyFilter(savedFilter);
 }
 
 /* ---------------- 7. Dedicated Task Recitation Controller ---------------- */

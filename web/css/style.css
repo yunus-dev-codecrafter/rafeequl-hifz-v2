@@ -7345,3 +7345,686 @@ html[dir="ltr"] .rub-mic-note {
   color: var(--accent);
 }
 
+/* ==========================================================================
+   Zero-Scroll Bento Dashboard Redesign (Mobile & Desktop)
+   ========================================================================== */
+
+/* 1. Unified Hero Command Card */
+.hero-command-card {
+  position: relative;
+  overflow: hidden;
+  background:
+    radial-gradient(circle at 0% 0%, rgba(15, 118, 110, 0.09), transparent 45%),
+    var(--card);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg, 18px);
+  padding: 1.1rem 1.25rem;
+  margin-bottom: 0.85rem;
+  box-shadow: var(--shadow-sm);
+  display: flex;
+  flex-direction: column;
+  gap: 0.85rem;
+}
+
+.hero-command-card::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  right: 0;
+  left: 0;
+  height: 3px;
+  background: linear-gradient(90deg, var(--accent) 0%, #10b981 55%, #d97706 100%);
+}
+
+.hero-cmd-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.85rem;
+}
+
+.hero-cmd-info {
+  min-width: 0;
+  flex: 1;
+}
+
+.hero-cmd-badges {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  margin-bottom: 0.35rem;
+}
+
+.hero-cmd-badges .streak-badge,
+.hero-date-chip {
+  font-size: 0.72rem;
+  padding: 0.2rem 0.55rem;
+  background: rgba(15, 118, 110, 0.08);
+  color: var(--accent);
+  border: 1px solid rgba(15, 118, 110, 0.2);
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  font-weight: 700;
+}
+
+.hero-cmd-title {
+  margin: 0;
+  font-size: 1.22rem;
+  font-weight: 800;
+  color: var(--ink);
+  line-height: 1.3;
+}
+
+.hero-cmd-hint {
+  margin: 0.2rem 0 0;
+  font-size: 0.8rem;
+  color: var(--muted);
+  line-height: 1.45;
+}
+
+/* Circular Daily Ring */
+.hero-ring-wrap {
+  position: relative;
+  width: 78px;
+  height: 78px;
+  flex-shrink: 0;
+}
+
+.hero-ring-svg {
+  width: 100%;
+  height: 100%;
+  transform: rotate(-90deg);
+}
+
+.hero-ring-track {
+  fill: none;
+  stroke: var(--line);
+  stroke-width: 7;
+}
+
+.hero-ring-fill {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 7;
+  stroke-linecap: round;
+  transition: stroke-dashoffset 0.55s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.hero-ring-center {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  pointer-events: none;
+}
+
+.hero-ring-pct {
+  font-size: 0.98rem;
+  font-weight: 800;
+  color: var(--ink);
+  line-height: 1.1;
+}
+
+.hero-ring-lbl {
+  font-size: 0.6rem;
+  font-weight: 700;
+  color: var(--muted);
+  margin-top: 1px;
+}
+
+/* 4 Compact Metric Pills */
+.hero-stats-strip {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.5rem;
+}
+
+.hero-stat-pill {
+  background: var(--line-subtle);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 0.5rem 0.65rem;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  text-decoration: none;
+  color: inherit;
+  min-width: 0;
+  transition: border-color 0.16s ease, transform 0.16s ease;
+}
+
+.hero-stat-pill.is-clickable {
+  cursor: pointer;
+}
+
+.hero-stat-pill.is-clickable:hover {
+  border-color: var(--accent);
+  transform: translateY(-1px);
+}
+
+.hero-stat-icon {
+  width: 30px;
+  height: 30px;
+  border-radius: 9px;
+  display: grid;
+  place-items: center;
+  font-size: 0.95rem;
+  flex-shrink: 0;
+}
+
+.hero-stat-icon.tint-green { background: var(--task-green-bg); }
+.hero-stat-icon.tint-purple { background: var(--task-purple-bg); }
+.hero-stat-icon.tint-red { background: var(--task-red-bg); }
+.hero-stat-icon.tint-amber { background: rgba(245, 158, 11, 0.14); }
+
+.hero-stat-meta {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.hero-stat-lbl {
+  font-size: 0.68rem;
+  font-weight: 600;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.hero-stat-val-row {
+  display: flex;
+  align-items: baseline;
+  gap: 0.35rem;
+  flex-wrap: wrap;
+}
+
+.hero-stat-val {
+  font-size: 0.84rem;
+  font-weight: 800;
+  color: var(--ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.hero-stat-sub {
+  font-size: 0.66rem;
+  font-weight: 700;
+  color: var(--accent);
+  white-space: nowrap;
+}
+
+/* Quick Actions Row */
+.hero-actions-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+  padding-top: 0.15rem;
+}
+
+.hero-quick-secondary {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.hero-mini-btn {
+  font-size: 0.78rem !important;
+  padding: 0.38rem 0.7rem !important;
+  border-radius: 10px !important;
+  border: 1px solid var(--line) !important;
+}
+
+.hero-primary-cta {
+  font-size: 0.84rem !important;
+  font-weight: 700 !important;
+  padding: 0.45rem 1rem !important;
+  border-radius: 10px !important;
+}
+
+/* 2. Compact Anti-Procrastination Horizontal Strip */
+.apm-widget.apm-compact-strip {
+  padding: 0.75rem 0.95rem;
+  margin-bottom: 0.85rem;
+  gap: 0.55rem;
+}
+
+.apm-compact-strip .apm-widget-header {
+  gap: 0.5rem;
+}
+
+.apm-compact-strip .apm-widget-title {
+  font-size: 0.88rem;
+}
+
+.apm-compact-strip .apm-live-clock-badge {
+  font-size: 0.74rem;
+  padding: 0.18rem 0.55rem;
+}
+
+.apm-slots-strip {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 0.45rem;
+}
+
+.apm-slots-strip .apm-slot-pill {
+  padding: 0.45rem 0.55rem;
+  border-radius: 10px;
+  gap: 0.25rem;
+  min-width: 0;
+}
+
+.apm-slots-strip .apm-slot-top {
+  font-size: 0.78rem;
+}
+
+.apm-slots-strip .apm-slot-name {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.apm-slots-strip .apm-slot-status {
+  font-size: 0.7rem;
+  padding: 0.12rem 0.42rem;
+  white-space: nowrap;
+}
+
+.apm-slot-pill.is-locked {
+  opacity: 0.72;
+  background: rgba(239, 68, 68, 0.05);
+  border-color: rgba(239, 68, 68, 0.22);
+}
+
+.apm-slot-pill.is-current {
+  border-color: var(--accent);
+  background: rgba(15, 118, 110, 0.06);
+  box-shadow: 0 0 0 1px rgba(15, 118, 110, 0.15);
+}
+
+.apm-slot-pill.is-grace.is-current {
+  border-color: #d97706;
+  background: rgba(245, 158, 11, 0.1);
+  box-shadow: 0 0 0 1px rgba(245, 158, 11, 0.25);
+}
+
+/* 3. Segmented Duty Filter Tabs */
+.dash-filter-bar {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  margin-bottom: 0.75rem;
+  padding: 0.25rem;
+  background: var(--line-subtle);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  width: fit-content;
+  max-width: 100%;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.dash-filter-bar::-webkit-scrollbar {
+  display: none;
+}
+
+.dash-filter-tab {
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  font-family: inherit;
+  font-size: 0.8rem;
+  font-weight: 700;
+  padding: 0.36rem 0.75rem;
+  border-radius: 9px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  white-space: nowrap;
+  transition: all 0.16s ease;
+}
+
+.dash-filter-tab:hover {
+  color: var(--ink);
+}
+
+.dash-filter-tab.active {
+  background: var(--accent);
+  color: #ffffff;
+  box-shadow: 0 2px 6px rgba(15, 118, 110, 0.25);
+}
+
+.dash-filter-count {
+  font-size: 0.7rem;
+  font-weight: 800;
+  padding: 0.06rem 0.38rem;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.08);
+  color: inherit;
+}
+
+.dash-filter-tab.active .dash-filter-count {
+  background: rgba(255, 255, 255, 0.22);
+  color: #ffffff;
+}
+
+/* 4. Bento Tasks Grid Cards */
+.bento-tasks-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.8rem;
+}
+
+.task-card.is-bento {
+  padding: 0.95rem 1rem;
+  border-radius: 14px;
+}
+
+.task-card.is-bento.is-filtered-out {
+  display: none !important;
+}
+
+.task-card.is-bento.is-attention-urgent {
+  border: 1.5px solid rgba(217, 119, 6, 0.45);
+  background: rgba(254, 243, 199, 0.24);
+}
+
+[data-theme="dark"] .task-card.is-bento.is-attention-urgent {
+  background: rgba(217, 119, 6, 0.12);
+}
+
+/* 5. Bottom Companion Duo Row */
+.companion-duo-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.75rem;
+  margin-top: 0.9rem;
+}
+
+.kalimaat-dash-card.is-compact-duo,
+.prayer-dash-card.is-compact-duo {
+  margin-top: 0 !important;
+  padding: 0.8rem 0.95rem;
+  border-radius: 14px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 0.45rem;
+  min-width: 0;
+}
+
+.prayer-dash-card.is-compact-duo h3,
+.kalimaat-dash-card.is-compact-duo h3 {
+  margin: 0;
+  font-size: 0.9rem;
+  font-weight: 800;
+}
+
+.prayer-dash-card.is-compact-duo p,
+.kalimaat-dash-card.is-compact-duo p {
+  margin: 0.1rem 0 0;
+  font-size: 0.7rem;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.prayer-dash-foot {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+}
+
+.prayer-dash-badge {
+  font-size: 0.68rem;
+  font-weight: 700;
+  color: var(--task-green);
+  background: var(--task-green-bg);
+  border: 1px solid var(--task-green-border);
+  padding: 0.12rem 0.48rem;
+  border-radius: 999px;
+}
+
+/* ==========================================================================
+   Mobile Zero-Scroll Responsive Rules (<= 768px)
+   ========================================================================== */
+@media (max-width: 768px) {
+  .hero-command-card {
+    padding: 0.85rem 0.9rem;
+    gap: 0.65rem;
+    margin-bottom: 0.65rem;
+    border-radius: 16px;
+  }
+
+  .hero-cmd-title {
+    font-size: 1.05rem;
+  }
+
+  .hero-cmd-hint {
+    font-size: 0.72rem;
+  }
+
+  .hero-ring-wrap {
+    width: 66px;
+    height: 66px;
+  }
+
+  .hero-ring-pct {
+    font-size: 0.88rem;
+  }
+
+  .hero-ring-lbl {
+    font-size: 0.56rem;
+  }
+
+  .hero-stats-strip {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.42rem;
+  }
+
+  .hero-stat-pill {
+    padding: 0.4rem 0.52rem;
+    gap: 0.42rem;
+    border-radius: 10px;
+  }
+
+  .hero-stat-icon {
+    width: 26px;
+    height: 26px;
+    font-size: 0.82rem;
+  }
+
+  .hero-stat-lbl {
+    font-size: 0.63rem;
+  }
+
+  .hero-stat-val {
+    font-size: 0.78rem;
+  }
+
+  .hero-actions-row {
+    gap: 0.4rem;
+  }
+
+  .hero-mini-btn {
+    font-size: 0.73rem !important;
+    padding: 0.34rem 0.55rem !important;
+  }
+
+  .hero-primary-cta {
+    font-size: 0.78rem !important;
+    padding: 0.38rem 0.75rem !important;
+    flex: 1;
+    justify-content: center;
+    text-align: center;
+  }
+
+  /* Horizontal Swipeable APM Prayer Strip on Mobile */
+  .apm-widget.apm-compact-strip {
+    padding: 0.6rem 0.75rem;
+    margin-bottom: 0.65rem;
+    gap: 0.45rem;
+  }
+
+  .apm-slots-strip {
+    display: flex;
+    overflow-x: auto;
+    scroll-snap-type: x proximity;
+    gap: 0.4rem;
+    padding-bottom: 2px;
+    scrollbar-width: none;
+  }
+
+  .apm-slots-strip::-webkit-scrollbar {
+    display: none;
+  }
+
+  .apm-slots-strip .apm-slot-pill {
+    flex: 0 0 auto;
+    min-width: 102px;
+    scroll-snap-align: center;
+    padding: 0.38rem 0.52rem;
+  }
+
+  /* Filter tabs full width on mobile */
+  .dash-filter-bar {
+    width: 100%;
+    justify-content: space-between;
+    margin-bottom: 0.65rem;
+  }
+
+  .dash-filter-tab {
+    flex: 1;
+    justify-content: center;
+    padding: 0.36rem 0.45rem;
+    font-size: 0.75rem;
+  }
+
+  /* Compact 2-Column Bento Grid on Mobile */
+  .tasks-grid.bento-tasks-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.55rem;
+  }
+
+  .task-card.is-bento {
+    padding: 0.72rem 0.75rem;
+    border-radius: 13px;
+    gap: 0.3rem;
+  }
+
+  .task-card.is-bento.is-span-full {
+    grid-column: 1 / -1;
+  }
+
+  .task-card.is-bento .task-top {
+    margin-bottom: 0.18rem;
+    gap: 0.25rem;
+    flex-wrap: wrap;
+  }
+
+  .task-card.is-bento .task-title-wrap {
+    gap: 0.35rem;
+    min-width: 0;
+  }
+
+  .task-card.is-bento .task-top h3 {
+    font-size: 0.84rem;
+    line-height: 1.25;
+  }
+
+  .task-card.is-bento .task-flag {
+    font-size: 0.62rem;
+    padding: 0.1rem 0.36rem;
+    border-radius: 6px;
+  }
+
+  .task-card.is-bento .task-sub,
+  .task-card.is-bento .task-arrow {
+    display: none;
+  }
+
+  .task-card.is-bento .task-range {
+    font-size: 0.76rem;
+    margin: 0 0 0.28rem;
+    gap: 0.25rem;
+  }
+
+  .task-card.is-bento .task-status {
+    font-size: 0.64rem;
+    padding: 0.12rem 0.42rem;
+  }
+
+  .task-card.is-bento .progress-wrap {
+    margin-top: auto;
+  }
+
+  .task-card.is-bento .progress-header {
+    font-size: 0.66rem;
+    margin-bottom: 0.22rem;
+  }
+
+  .task-card.is-bento .progress-bar {
+    height: 5px;
+  }
+
+  /* Companion Duo Compact Mobile Styling */
+  .companion-duo-grid {
+    gap: 0.55rem;
+    margin-top: 0.65rem;
+  }
+
+  .kalimaat-dash-card.is-compact-duo,
+  .prayer-dash-card.is-compact-duo {
+    padding: 0.68rem 0.72rem;
+    gap: 0.35rem;
+  }
+
+  .kalimaat-dash-card.is-compact-duo .kalimaat-dash-icon,
+  .prayer-dash-card.is-compact-duo .prayer-dash-icon {
+    width: 30px;
+    height: 30px;
+    font-size: 0.92rem;
+    border-radius: 8px;
+  }
+
+  .prayer-dash-card.is-compact-duo h3,
+  .kalimaat-dash-card.is-compact-duo h3 {
+    font-size: 0.8rem;
+  }
+
+  .prayer-dash-card.is-compact-duo p,
+  .kalimaat-dash-card.is-compact-duo p {
+    font-size: 0.65rem;
+  }
+}
+
+[data-theme="dark"] .hero-command-card {
+  background:
+    radial-gradient(circle at 0% 0%, rgba(20, 184, 166, 0.14), transparent 45%),
+    var(--card);
+}
+
+[data-theme="dark"] .apm-status-locked {
+  background: rgba(239, 68, 68, 0.18);
+  color: #fca5a5;
+}
+
+[data-theme="dark"] .apm-status-grace {
+  background: rgba(245, 158, 11, 0.18);
+  color: #fcd34d;
+}
+
+

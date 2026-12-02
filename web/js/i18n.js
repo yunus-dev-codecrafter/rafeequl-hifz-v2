@@ -1613,6 +1613,17 @@ const I18N_DICTIONARY = {
     slot_target_badge: '⏰ الموعد: {t}',
     grace_period_active: 'أنت الآن في فترة السماح الإضافية (30 دقيقة). أنجز المهمة قبل أن تُقفل!',
     apm_card_title: 'آلة محاربة التسويف',
+    hero_daily_ring_lbl: 'إنجاز اليوم',
+    dash_filter_all: 'الكل',
+    dash_filter_daily: 'الواجبات اليومية',
+    dash_filter_care: 'التثبيت والعناية',
+    stat_short_hifz: 'الحفظ الحالي',
+    stat_short_plan: 'خطة المراجعة',
+    stat_short_mistakes: 'الأخطاء النشطة',
+    stat_short_tafreet: 'أيام التفريط',
+    companion_kalimaat_short: 'معاني الكلمات',
+    companion_prayer_short: 'تلاوة الصلاة',
+    prayer_dash_open_hint: 'آيات مختارة لصلاتك',
   },
 
   en: {
@@ -3104,6 +3115,17 @@ const I18N_DICTIONARY = {
     slot_target_badge: '⏰ Target: {t}',
     grace_period_active: 'You are in the 30-minute grace period. Complete it before it locks!',
     apm_card_title: 'Anti-Procrastination Engine',
+    hero_daily_ring_lbl: 'Today',
+    dash_filter_all: 'All',
+    dash_filter_daily: 'Daily Duties',
+    dash_filter_care: 'Care & Mastery',
+    stat_short_hifz: 'Current Hifz',
+    stat_short_plan: 'Revision Plan',
+    stat_short_mistakes: 'Active Mistakes',
+    stat_short_tafreet: 'Tafreet Days',
+    companion_kalimaat_short: 'Word Meanings',
+    companion_prayer_short: 'Prayer Companion',
+    prayer_dash_open_hint: 'Verses for your Salah',
   }
 };
 
