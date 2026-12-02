@@ -1611,6 +1611,22 @@ function prayerSessionRangeLabel(session) {
 }
 
 const AntiProcrastination = {
+  getLocalIsoString(now = new Date()) {
+    const pad = (n) => String(n).padStart(2, '0');
+    const year = now.getFullYear();
+    const month = pad(now.getMonth() + 1);
+    const day = pad(now.getDate());
+    const hours = pad(now.getHours());
+    const mins = pad(now.getMinutes());
+    const secs = pad(now.getSeconds());
+    const tzOffset = -now.getTimezoneOffset();
+    const sign = tzOffset >= 0 ? '+' : '-';
+    const absOff = Math.abs(tzOffset);
+    const offH = pad(Math.floor(absOff / 60));
+    const offM = pad(absOff % 60);
+    return `${year}-${month}-${day}T${hours}:${mins}:${secs}${sign}${offH}:${offM}`;
+  },
+
   getMinutesSince6am(now = new Date()) {
     const h = now.getHours();
     const m = now.getMinutes();
@@ -4011,7 +4027,7 @@ function renderActivePageStage(taskType, task, activePage) {
           body: {
             task_type: taskType,
             completed_page: activePage,
-            client_time: new Date().toISOString(),
+            client_time: AntiProcrastination.getLocalIsoString(),
           },
           redirectOn401: true,
         });
@@ -4086,7 +4102,12 @@ function renderActivePageStage(taskType, task, activePage) {
       try {
         await API.call('tasks/undo_progress.php', {
           method: 'POST',
-          body: { task_type: taskType, page: activePage, completed_page: activePage },
+          body: {
+            task_type: taskType,
+            page: activePage,
+            completed_page: activePage,
+            client_time: AntiProcrastination.getLocalIsoString(),
+          },
           redirectOn401: true,
         });
 

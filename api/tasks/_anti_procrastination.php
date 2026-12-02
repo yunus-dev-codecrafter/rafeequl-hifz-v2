@@ -29,7 +29,13 @@ if (!defined('RH_APM_LOADED')) {
     {
         if ($clientTimeIso !== null && trim($clientTimeIso) !== '') {
             try {
-                $dt = new DateTime($clientTimeIso);
+                $trimmed = trim($clientTimeIso);
+                $dt = new DateTime($trimmed);
+                // JS Date.toISOString() always emits UTC ('...Z'); convert UTC 'Z'
+                // timestamps into the app timezone so 05:17Z becomes 06:17 local.
+                if (strcasecmp(substr($trimmed, -1), 'Z') === 0) {
+                    $dt->setTimezone(new DateTimeZone(date_default_timezone_get()));
+                }
                 $h = (int) $dt->format('G'); // 0 to 23
                 $m = (int) $dt->format('i'); // 0 to 59
             } catch (Throwable $t) {
