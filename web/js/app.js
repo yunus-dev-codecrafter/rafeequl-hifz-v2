@@ -414,7 +414,7 @@ function registerServiceWorker(attempt = 0) {
     console.warn('[PWA] Insecure origin (http://): Service Worker requires HTTPS to enable automatic installation.');
     return;
   }
-  navigator.serviceWorker.register('sw.js')
+  navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' })
     .then((reg) => {
       console.log('[PWA] Service Worker registered with scope:', reg.scope);
       try { reg.update(); } catch (e) {}
@@ -4371,17 +4371,29 @@ function renderActivePageStage(taskType, task, activePage) {
 
   const verseSummary = formatPageVerseSummary(activePage, window.I18N && window.I18N.lang === 'en');
 
+  const stageHeaderHtml = isCompactLayout
+    ? `
+      <div class="stage-compact-top">
+        <div class="stage-compact-left">
+          <span class="stage-compact-page">${pageTitle}</span>
+          ${statusPill}
+        </div>
+        <div class="stage-compact-meta">${stageMeta}</div>
+      </div>`
+    : `
+      <div class="stage-top">
+        <div class="stage-page-title">
+          <span>${pageTitle}</span>
+          ${statusPill}
+        </div>
+        ${verseSummary ? `<div class="stage-page-verses">${verseSummary}</div>` : ''}
+        <div class="stage-meta">
+          ${stageMeta}
+        </div>
+      </div>`;
+
   stage.innerHTML = `
-    <div class="stage-top">
-      <div class="stage-page-title">
-        <span>${pageTitle}</span>
-        ${statusPill}
-      </div>
-      ${verseSummary ? `<div class="stage-page-verses">${verseSummary}</div>` : ''}
-      <div class="stage-meta">
-        ${stageMeta}
-      </div>
-    </div>
+    ${stageHeaderHtml}
 
     ${apmBannerHtml}
 
@@ -4393,13 +4405,13 @@ function renderActivePageStage(taskType, task, activePage) {
 
     ${isRabtOrMurajaah ? auditorHtml : ''}
 
+    <!-- Per-page recall board (notes / anchors / cues) -->
+    <div class="page-notes-root" id="page-notes-root"></div>
+
     ${actionsHtml}
     <div class="kbd-hint">
       ${kbdHintText}
     </div>
-
-    <!-- Per-page recall board (notes / anchors / cues) -->
-    <div class="page-notes-root" id="page-notes-root"></div>
   `;
 
   if (isRabtOrMurajaah) {

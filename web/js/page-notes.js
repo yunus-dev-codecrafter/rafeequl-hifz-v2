@@ -100,7 +100,11 @@ PageNotes.persistLocal = function () {
 
 PageNotes.readCollapsed = function () {
   try {
-    return localStorage.getItem(PN_LS_COLLAPSED) === '1';
+    const saved = localStorage.getItem(PN_LS_COLLAPSED);
+    if (saved === '1') return true;
+    if (saved === '0') return false;
+    const t = document.body && document.body.dataset ? document.body.dataset.taskType : '';
+    return t === 'MURAJAAH' || t === 'RABT';
   } catch (e) {
     return false;
   }
