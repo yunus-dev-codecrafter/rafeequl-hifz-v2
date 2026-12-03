@@ -1264,7 +1264,8 @@ h1, h2, h3, h4 {
 .murajaah-head-title {
   display: flex;
   align-items: center;
-  gap: 0.5rem;
+  flex-wrap: wrap;
+  gap: 0.45rem;
   min-width: 0;
 }
 
@@ -1756,22 +1757,22 @@ body.sheet-open {
     display: none;
   }
 
-  .stage-actions-compact {
+  .stage-actions-compact:not(.studio-action-dock) {
     flex-direction: row;
     flex-wrap: wrap;
     align-items: center;
   }
 
-  .stage-primary-actions {
+  .stage-actions-compact:not(.studio-action-dock) .stage-primary-actions {
     flex: 1 1 auto;
     flex-wrap: nowrap;
   }
 
-  .stage-primary-actions .btn {
+  .stage-actions-compact:not(.studio-action-dock) .stage-primary-actions .btn {
     flex: 0 1 auto;
   }
 
-  .stage-secondary-actions {
+  .stage-actions-compact:not(.studio-action-dock) .stage-secondary-actions {
     display: flex;
     flex: 0 0 auto;
   }
@@ -2488,7 +2489,7 @@ input:focus, select:focus, textarea:focus {
     font-size: 1.35rem;
     flex-wrap: wrap;
   }
-  .stage-actions {
+  .stage-actions:not(.studio-action-dock) {
     display: flex;
     flex-direction: column;
     gap: 0.5rem;
@@ -2497,21 +2498,21 @@ input:focus, select:focus, textarea:focus {
     margin-right: 0 !important;
     box-sizing: border-box;
   }
-  .stage-actions > button,
-  .stage-actions > .btn {
+  .stage-actions:not(.studio-action-dock) > button,
+  .stage-actions:not(.studio-action-dock) > .btn {
     width: 100%;
     justify-content: center;
   }
-  .stage-actions > .stage-nav-group,
-  .stage-actions > div:last-child {
+  .stage-actions:not(.studio-action-dock) > .stage-nav-group,
+  .stage-actions:not(.studio-action-dock) > div:last-child {
     width: 100%;
     margin-right: 0 !important;
     margin-left: 0 !important;
     display: flex;
     gap: 0.5rem;
   }
-  .stage-actions > .stage-nav-group > button,
-  .stage-actions > div:last-child > button {
+  .stage-actions:not(.studio-action-dock) > .stage-nav-group > button,
+  .stage-actions:not(.studio-action-dock) > div:last-child > button {
     flex: 1 1 50%;
     justify-content: center;
   }
@@ -8116,7 +8117,63 @@ html[dir="ltr"] .rub-mic-note {
 }
 
 .stage-actions-compact .stage-secondary-actions.is-four {
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  display: grid !important;
+  grid-template-columns: repeat(4, minmax(0, 1fr)) !important;
+  gap: 0.4rem;
+  width: 100%;
+}
+
+.studio-action-dock .stage-icon-btn {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.15rem;
+  padding: 0.35rem 0.25rem;
+  min-height: 46px;
+}
+
+.studio-action-dock .stage-btn-label {
+  display: inline !important;
+  font-size: 0.66rem;
+  font-weight: 700;
+  line-height: 1.1;
+}
+
+.session-inline-sep {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  padding: 0.2rem 0.48rem;
+  border-radius: 999px;
+  font-size: 0.68rem;
+  font-weight: 800;
+  background: rgba(15, 118, 110, 0.08);
+  color: var(--accent);
+  white-space: nowrap;
+  align-self: center;
+}
+
+.studio-idle-mic-orb {
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  background: rgba(15, 118, 110, 0.1);
+  color: var(--accent);
+  display: grid;
+  place-items: center;
+  font-size: 1.45rem;
+  margin: 0 auto 0.4rem;
+  border: 1px solid rgba(15, 118, 110, 0.22);
+}
+
+.murajaah-head-inline-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  width: 100%;
+  flex-wrap: wrap;
 }
 
 @media (max-width: 820px) {

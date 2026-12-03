@@ -2501,17 +2501,19 @@ function renderMurajaahHeader({ taskType = 'MURAJAAH', taskTitle, completedCount
           <span class="murajaah-head-status ${isAllDone ? 'is-done' : ''}">${esc(status)}</span>
           ${deadlineBadge}
         </div>
-        <div class="murajaah-head-meta">
-          <span>${esc(headMeta)}</span>
-          <strong>${percent}%</strong>
+        <div class="murajaah-head-inline-row">
+          <div class="murajaah-head-meta">
+            <span>${esc(headMeta)}</span>
+            <strong>${percent}%</strong>
+          </div>
+          <div class="murajaah-head-actions">
+            ${isMurajaah ? `<button type="button" id="btn-open-plan" class="btn btn-ghost murajaah-head-btn" title="${esc(planBtn)}">${esc(planBtn)}</button>` : ''}
+            <button type="button" id="btn-open-all-pages" class="btn btn-ghost murajaah-head-btn" title="${esc(allPagesBtn)}">${esc(allPagesBtn)}</button>
+          </div>
         </div>
       </div>
       <div class="progress-bar">
         <div class="progress-fill ${fillClass}" style="width: ${percent}%;"></div>
-      </div>
-      <div class="murajaah-head-actions">
-        ${isMurajaah ? `<button type="button" id="btn-open-plan" class="btn btn-ghost murajaah-head-btn" title="${esc(planBtn)}">${esc(planBtn)}</button>` : ''}
-        <button type="button" id="btn-open-all-pages" class="btn btn-ghost murajaah-head-btn" title="${esc(allPagesBtn)}">${esc(allPagesBtn)}</button>
       </div>
     </div>`;
 }
@@ -3041,44 +3043,23 @@ function renderChipsList(taskType, task, activePage, activeSession) {
           const beforeLabel = window.I18N ? I18N.t('session_part_before') : 'قبل الصلاة';
           const afterLabel = window.I18N ? I18N.t('session_part_after') : 'بعد الصلاة';
 
-          let beforeChips = '';
+          let chips = `<span class="session-inline-sep">⛅ ${esc(beforeLabel)} (${activeSession.beforeCompleted}/${activeSession.beforeCount})</span>`;
           for (let p = activeSession.beforeStart; p <= activeSession.beforeEnd; p++) {
-            beforeChips += buildChip(p);
+            chips += buildChip(p);
           }
-          let afterChips = '';
+          chips += `<span class="session-inline-sep">✨ ${esc(afterLabel)} (${activeSession.afterCompleted}/${activeSession.afterCount})</span>`;
           for (let p = activeSession.afterStart; p <= activeSession.afterEnd; p++) {
-            afterChips += buildChip(p);
+            chips += buildChip(p);
           }
 
-          html = `
-            <div class="session-subgroup">
-              <div class="session-subgroup-label">
-                <span>⛅ ${esc(beforeLabel)}</span>
-                <span class="subgroup-count">${activeSession.beforeCompleted} / ${activeSession.beforeCount}</span>
-              </div>
-              <div class="page-chips page-chips-strip">${beforeChips}</div>
-            </div>
-            <div class="session-subgroup">
-              <div class="session-subgroup-label">
-                <span>✨ ${esc(afterLabel)}</span>
-                <span class="subgroup-count">${activeSession.afterCompleted} / ${activeSession.afterCount}</span>
-              </div>
-              <div class="page-chips page-chips-strip">${afterChips}</div>
-            </div>`;
+          html = `<div class="page-chips page-chips-strip">${chips}</div>`;
         } else {
           const flexLabel = window.I18N ? I18N.t('session_part_flexible') : 'قبل أو بعد الصلاة';
-          let chips = '';
+          let chips = `<span class="session-inline-sep">🕌 ${esc(flexLabel)} (${activeSession.completed}/${activeSession.total})</span>`;
           for (let p = activeSession.start; p <= activeSession.end; p++) {
             chips += buildChip(p);
           }
-          html = `
-            <div class="session-subgroup">
-              <div class="session-subgroup-label">
-                <span>🕌 ${esc(flexLabel)}</span>
-                <span class="subgroup-count">${activeSession.completed} / ${activeSession.total}</span>
-              </div>
-              <div class="page-chips page-chips-strip">${chips}</div>
-            </div>`;
+          html = `<div class="page-chips page-chips-strip">${chips}</div>`;
         }
       }
     } else if (taskType === 'RABT') {
@@ -3946,10 +3927,11 @@ const PageAuditor = {
         <div class="consolidation-recorder-box">
           <div class="recorder-state recorder-state-idle" style="align-items: center; text-align: center;">
             ${attBadge}
-            <p class="hint" style="margin-bottom:0.75rem; font-size:0.95rem;">
-              ${esc(t('rabt_recorder_idle_hint', 'سمّع الصفحة غيباً أثناء التسجيل، ثم أوقف التسجيل لتستمع لتلاوتك وأنت تنظر في المصحف لكشف وتدقيق أي خطأ:'))}
+            <div class="studio-idle-mic-orb" aria-hidden="true">🎙️</div>
+            <p class="hint" style="margin-bottom:0.55rem; font-size:0.88rem; max-width:34ch;">
+              ${esc(t('rabt_recorder_idle_hint', 'سمّع الصفحة غيباً أثناء التسجيل، ثم أوقف التسجيل لتدقيق تلاوتك مع المصحف.'))}
             </p>
-            <div class="consolidation-actions" style="justify-content: center; gap: 0.65rem; flex-wrap:wrap;">
+            <div class="consolidation-actions" style="justify-content: center; gap: 0.55rem; flex-wrap:wrap;">
               ${recordBtnHtml}
               <button type="button" class="btn btn-ghost" id="btn-reveal-direct">
                 ${esc(t('page_reveal_without_record', 'كشف نص الصفحة مباشرة بدون تسجيل'))}
