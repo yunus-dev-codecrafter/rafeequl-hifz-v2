@@ -1130,6 +1130,12 @@ body.entry-gate-open {
   display: flex;
   align-items: center;
   gap: 0.5rem;
+  flex: 1;
+  min-width: 0;
+}
+
+.kalimaat-dash-title > div {
+  flex: 1;
   min-width: 0;
 }
 
@@ -1154,6 +1160,9 @@ body.entry-gate-open {
   margin: 0.1rem 0 0;
   color: var(--muted);
   font-size: 0.7rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .kalimaat-dash-arrow {

@@ -134,7 +134,11 @@
 
     if (locked) {
       if (count) count.textContent = `${fmt(locked.repeat_count)} / ${fmt(k.target || 500)}`;
-      if (sub) sub.textContent = `${locked.text} — ${locked.meaning}`;
+      if (sub) {
+        const subText = `${locked.text} — ${locked.meaning}`;
+        sub.textContent = subText;
+        sub.title = subText;
+      }
       if (bar) bar.style.width = `${Math.max(0, Math.min(100, Number(locked.progress_percent) || 0))}%`;
       card.classList.remove('is-empty');
     } else if (!k.catalog_ok) {
