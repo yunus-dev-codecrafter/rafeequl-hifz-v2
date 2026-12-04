@@ -175,16 +175,21 @@
     serverReady: true,
     globalBound: false,
 
-    // Voice recording & playback state (matches consolidation system)
+    // Voice recording & playback state (unified V2 Studio engine)
     recording: false,
+    recordingPaused: false,
     recordingPending: false,
     mediaRecorder: null,
     mediaStream: null,
     recordingChunks: [],
     recordingTimerId: null,
     recordingStartTime: 0,
+    pausedAccumulatedMs: 0,
+    pauseStartedAt: 0,
     recordedAudioUrl: null,
     recordingSession: 0,
+    playbackRate: 1,
+    _waveCtrl: null,
 
     // Qari audio playback
     audio: null,
@@ -684,6 +689,7 @@
 
     cleanupRecording() {
       this.recordingSession += 1;
+      this.stopWaveformVisualizer();
       if (this.recordingTimerId) {
         clearInterval(this.recordingTimerId);
         this.recordingTimerId = null;
@@ -707,8 +713,84 @@
         this.recordedAudioUrl = null;
       }
       this.recording = false;
+      this.recordingPaused = false;
       this.recordingPending = false;
+      this.pausedAccumulatedMs = 0;
+      this.pauseStartedAt = 0;
       this.recordingChunks = [];
+    },
+
+    startWaveformVisualizer(stream) {
+      this.stopWaveformVisualizer();
+      if (window.StudioRecorderUI && typeof StudioRecorderUI.startWaveform === 'function') {
+        this._waveCtrl = StudioRecorderUI.startWaveform(
+          'stage-recording-wave',
+          stream,
+          () => this.recordingPaused,
+          () => this.recording
+        );
+      }
+    },
+
+    stopWaveformVisualizer() {
+      if (this._waveCtrl && typeof this._waveCtrl.stop === 'function') {
+        this._waveCtrl.stop();
+      }
+      this._waveCtrl = null;
+    },
+
+    supportsPause() {
+      return !!(this.mediaRecorder && typeof this.mediaRecorder.pause === 'function' && typeof this.mediaRecorder.resume === 'function');
+    },
+
+    getElapsedRecordingSeconds() {
+      if (!this.recordingStartTime) return 0;
+      const endRef = this.recordingPaused ? (this.pauseStartedAt || Date.now()) : Date.now();
+      return Math.max(0, Math.floor((endRef - this.recordingStartTime - this.pausedAccumulatedMs) / 1000));
+    },
+
+    togglePauseRecording() {
+      if (!this.recording || !this.mediaRecorder) return;
+      const isEn = hifzIsEnglish();
+      if (!this.supportsPause()) {
+        showToast(isEn ? 'Browser does not support pausing audio.' : 'المتصفح لا يدعم الإيقاف المؤقت لهذا المسجل.', true);
+        return;
+      }
+      try {
+        if (this.recordingPaused) {
+          if (this.mediaRecorder.state === 'paused') this.mediaRecorder.resume();
+          if (this.pauseStartedAt > 0) this.pausedAccumulatedMs += Math.max(0, Date.now() - this.pauseStartedAt);
+          this.pauseStartedAt = 0;
+          this.recordingPaused = false;
+          showToast(isEn ? 'Recording resumed ▶️' : 'تمت متابعة التسجيل في نفس المحاولة ▶️', false);
+        } else {
+          if (this.mediaRecorder.state === 'recording') this.mediaRecorder.pause();
+          this.pauseStartedAt = Date.now();
+          this.recordingPaused = true;
+          showToast(isEn ? 'Recording paused ⏸️' : 'تم إيقاف التسجيل مؤقتاً ⏸️', false);
+        }
+        if (window.StudioRecorderUI && typeof StudioRecorderUI.updateActiveConsoleDom === 'function') {
+          StudioRecorderUI.updateActiveConsoleDom({
+            paused: this.recordingPaused,
+            liveLabel: isEn ? 'Live Recording' : 'جارٍ التسجيل المباشر',
+            pausedLabel: isEn ? 'Recording paused' : 'التسجيل متوقف مؤقتاً',
+            pauseLabel: isEn ? 'Pause' : 'إيقاف مؤقت',
+            resumeLabel: isEn ? 'Resume' : 'متابعة التسجيل',
+          });
+        }
+      } catch (e) {
+        showToast(isEn ? 'Could not pause/resume recording.' : 'تعذر الإيقاف المؤقت للتسجيل.', true);
+      }
+    },
+
+    setPlaybackRate(rate) {
+      const num = Number(rate) || 1;
+      this.playbackRate = num;
+      const player = document.getElementById('recorded-audio');
+      if (player) player.playbackRate = num;
+      document.querySelectorAll('[data-stage-speed]').forEach((btn) => {
+        btn.classList.toggle('active', Number(btn.dataset.stageSpeed) === num);
+      });
     },
 
     async startRecording() {
@@ -789,6 +871,9 @@
         }
 
         this.recording = false;
+        this.recordingPaused = false;
+        this.pausedAccumulatedMs = 0;
+        this.pauseStartedAt = 0;
         // On stop recording: verse pops up immediately and audio auto-plays
         if (isFinal) {
           this.state.final_pass = 1;
@@ -810,6 +895,7 @@
         const player = document.getElementById('recorded-audio');
         if (this.recordedAudioUrl && player) {
           player.src = this.recordedAudioUrl;
+          player.playbackRate = this.playbackRate || 1;
           try {
             const p = player.play();
             if (p && typeof p.catch === 'function') p.catch(() => {});
@@ -818,6 +904,9 @@
       };
 
       this.recordingStartTime = Date.now();
+      this.pausedAccumulatedMs = 0;
+      this.pauseStartedAt = 0;
+      this.recordingPaused = false;
       this.recording = true;
       try {
         recorder.start(250);
@@ -826,31 +915,35 @@
         this.mediaStream = null;
         this.mediaRecorder = null;
         this.recording = false;
+        this.recordingPaused = false;
         showToast(hifzT('page_recording_failed', {}, 'تعذر بدء التسجيل.'), true);
         this.paint();
         return;
       }
 
       this.paint();
+      this.startWaveformVisualizer(stream);
 
       if (this.recordingTimerId) clearInterval(this.recordingTimerId);
       this.recordingTimerId = setInterval(() => {
-        const elapsed = Math.floor((Date.now() - this.recordingStartTime) / 1000);
+        const elapsed = this.getElapsedRecordingSeconds();
         const m = Math.floor(elapsed / 60);
         const s = elapsed % 60;
-        const timerEl = document.getElementById('recording-timer');
+        const timerEl = document.getElementById('stage-recording-timer') || document.getElementById('recording-timer');
         if (timerEl) {
           timerEl.textContent = String(m).padStart(2, '0') + ':' + String(s).padStart(2, '0');
         }
-      }, 500);
+      }, 250);
     },
 
     stopRecording() {
+      this.stopWaveformVisualizer();
       if (this.recordingTimerId) {
         clearInterval(this.recordingTimerId);
         this.recordingTimerId = null;
       }
       this.recording = false;
+      this.recordingPaused = false;
       const recorder = this.mediaRecorder;
       if (recorder && recorder.state !== 'inactive') {
         try {
@@ -910,9 +1003,14 @@
     },
 
     scrollRecitationReveal() {
-      const pageEl = document.getElementById('recitation-page');
-      if (!pageEl || typeof pageEl.scrollIntoView !== 'function') return;
-      try { pageEl.scrollIntoView({ block: 'start', behavior: 'smooth' }); } catch (e) {}
+      requestAnimationFrame(() => {
+        setTimeout(() => {
+          const pageEl = document.getElementById('recitation-page');
+          if (pageEl && typeof pageEl.scrollIntoView === 'function') {
+            try { pageEl.scrollIntoView({ block: 'start', behavior: 'smooth' }); } catch (e) {}
+          }
+        }, 45);
+      });
     },
 
     /* ---------------------------------------------------------------------
@@ -1277,83 +1375,88 @@
     },
 
     recorderBoxHtml(rangeVerses) {
+      const isEn = hifzIsEnglish();
+      const isFinal = this.state.substage === 'final_recording' || this.state.substage === 'final_review';
+      const first = rangeVerses && rangeVerses[0];
+      const pillLabel = first
+        ? `${first.surahName} · ${isFinal ? (isEn ? `p.${this.page}` : `ص ${this.page}`) : `${isEn ? 'v.' : 'آية'} ${first.ayah}`}`
+        : (isEn ? `Page ${this.page}` : `ص ${this.page}`);
+
       if (this.recording) {
-        return `
-          <div class="consolidation-recorder-box">
-            <div class="recorder-state recorder-state-active" style="align-items: center; text-align: center;">
-              <div class="recording-pulse-badge" style="margin: 0.6rem auto; display: inline-flex;">
-                <span class="recording-dot"></span>
-                <span>${hifzEsc(hifzT('page_recording_active', {}, 'جارٍ التسجيل... سمّع غيباً'))}</span>
-                <span class="recording-timer" id="recording-timer">00:00</span>
-              </div>
-              <div class="consolidation-actions" style="justify-content: center;">
-                <button type="button" class="btn btn-danger btn-stop-record" id="btn-stop-record">
-                  ⏹️ ${hifzEsc(hifzT('page_stop_recording', {}, 'إيقاف التسجيل وعرض المصحف للمراجعة'))}
-                </button>
-              </div>
-            </div>
-          </div>`;
+        const pauseLabel = this.recordingPaused
+          ? (isEn ? 'Resume' : 'متابعة التسجيل')
+          : (isEn ? 'Pause' : 'إيقاف مؤقت');
+        if (window.StudioRecorderUI && typeof StudioRecorderUI.renderActiveConsole === 'function') {
+          return StudioRecorderUI.renderActiveConsole({
+            paused: this.recordingPaused,
+            elapsedSeconds: this.getElapsedRecordingSeconds(),
+            statusText: this.recordingPaused ? (isEn ? 'Recording paused' : 'التسجيل متوقف مؤقتاً') : (isEn ? 'Live Recording' : 'جارٍ التسجيل المباشر'),
+            pagePillText: pillLabel,
+            pauseLabel,
+            stopLabel: hifzT('page_stop_recording', {}, 'إيقاف التسجيل وعرض المصحف للمراجعة'),
+            pauseNote: isEn ? 'Pause anytime during interruptions without losing progress.' : 'يمكنك الإيقاف المؤقت عند أي انشغال ثم المتابعة في نفس التسجيل',
+            stopBtnId: 'btn-stop-record',
+          });
+        }
       }
 
       if (this.state.substage === 'memorize') {
-        return `
-          <div class="consolidation-recorder-box" style="text-align:center; padding:1.2rem;">
-            <p class="hint" style="margin:0 0 0.85rem; font-size:0.95rem;">
-              ${hifzEsc(hifzT('hifz_read_memorize_hint', {}, 'اقرأ الآية وتدبرها واحفظها جيداً. عند الانتهاء، اضغط على زر التسجيل أدناه لتسميعها غيباً:'))}
-            </p>
-            <div class="consolidation-actions" style="justify-content: center; gap: 0.65rem;">
+        if (window.StudioRecorderUI && typeof StudioRecorderUI.renderIdleConsole === 'function') {
+          return StudioRecorderUI.renderIdleConsole({
+            topPillsHtml: `<span class="studio-page-pill">${hifzEsc(pillLabel)}</span>`,
+            title: isEn ? 'Memorize & Recite' : 'احفظ الآية ثم سمّع غيباً',
+            hint: hifzT('hifz_read_memorize_hint', {}, 'اقرأ الآية وتدبرها واحفظها جيداً. عند الانتهاء، اضغط على زر التسجيل أدناه لتسميعها غيباً:'),
+            startBtnHtml: `
               <button type="button" class="btn btn-success btn-record-main" id="btn-start-memorized">
                 🎙️ ${hifzEsc(hifzT('hifz_btn_memorized_record', {}, 'أتممت الحفظ — تسجيل التلاوة'))}
-              </button>
-            </div>
-          </div>`;
+              </button>`,
+          });
+        }
       }
 
       if (this.state.substage === 'recording' || this.state.substage === 'final_recording') {
-        return `
-          <div class="consolidation-recorder-box">
-            <div class="recorder-state recorder-state-idle" style="align-items: center; text-align: center;">
-              <div class="consolidation-actions" style="justify-content: center; gap: 0.65rem; flex-wrap:wrap;">
-                <button type="button" class="btn btn-primary btn-record-main" id="btn-start-record"${this.recordingPending ? ' disabled' : ''}>
-                  🎙️ ${hifzEsc(hifzT('page_start_recording', {}, 'ابدأ تسجيل التلاوة الآن'))}
-                </button>
-                <button type="button" class="btn btn-ghost" id="btn-reveal-direct">
-                  ${hifzEsc(hifzT('page_reveal_without_record', {}, 'كشف الآيات مباشرة بدون تسجيل'))}
-                </button>
-              </div>
-            </div>
-          </div>`;
+        if (window.StudioRecorderUI && typeof StudioRecorderUI.renderIdleConsole === 'function') {
+          return StudioRecorderUI.renderIdleConsole({
+            topPillsHtml: `<span class="studio-page-pill">${hifzEsc(pillLabel)}</span>`,
+            title: isFinal ? (isEn ? 'Final Page Recitation' : 'التسجيل الختامي للصفحة') : (isEn ? 'Recite From Memory' : 'تسميع التلاوة غيباً'),
+            hint: hifzT('hifz_record_hint', {}, 'اقرأ من ذاكرتك أثناء التسجيل، ثم أوقف التسجيل لتستمع لتلاوتك وتقارنها بالمصحف.'),
+            startBtnHtml: `
+              <button type="button" class="btn btn-primary btn-record-main" id="btn-start-record"${this.recordingPending ? ' disabled' : ''}>
+                🎙️ ${hifzEsc(hifzT('page_start_recording', {}, 'ابدأ تسجيل التلاوة الآن'))}
+              </button>`,
+            revealBtnHtml: `
+              <button type="button" class="btn btn-ghost studio-reveal-btn" id="btn-reveal-direct">
+                📖 ${hifzEsc(hifzT('page_reveal_without_record', {}, 'كشف الآيات مباشرة بدون تسجيل'))}
+              </button>`,
+          });
+        }
       }
 
       // substage === 'review' or 'final_review'
-      return `
-        <div class="consolidation-recorder-box">
-          <div class="recorder-state recorder-state-playback">
-            <div class="playback-card" style="margin: 0.5rem 0; padding: 0.85rem; border-radius: 14px; background: rgba(15, 118, 110, 0.05); border: 1px solid rgba(15, 118, 110, 0.16);">
-              ${this.recordedAudioUrl ? `
-                <div style="font-size: 0.92rem; font-weight: 700; color: var(--primary, #0f766e); margin-bottom: 0.5rem; display: flex; align-items: center; gap: 0.4rem;">
-                  <span>🎙️</span>
-                  <span>${hifzEsc(hifzT('page_my_recording_label', {}, 'تسجيل تلاوتك:'))}</span>
-                </div>
-                <audio controls class="recorded-audio-player" id="recorded-audio" src="${this.recordedAudioUrl}" style="width: 100%; height: 42px;"></audio>
-              ` : ''}
-              <div class="playback-sub-actions" style="margin-top: 0.5rem; display: flex; gap: 0.5rem; flex-wrap: wrap;">
-                <button type="button" class="btn btn-ghost btn-sm" id="btn-rerecord">
-                  🔄 ${hifzEsc(hifzT('page_rerecord', {}, 'إعادة التسجيل'))}
-                </button>
-                <button type="button" class="btn btn-ghost btn-sm${this.playing ? ' hidden' : ''}" id="btn-qari-audio">
-                  🔊 ${hifzEsc(hifzT('page_listen_qari', {}, 'استمع للقارئ (مشاري العفاسي)'))}
-                </button>
-                <button type="button" class="btn btn-ghost btn-sm${!this.playing ? ' hidden' : ''}" id="btn-stop-qari">
-                  ⏹️ ${hifzEsc(hifzT('page_stop_qari', {}, 'إيقاف تلاوة القارئ'))}
-                </button>
-              </div>
-            </div>
-            <p class="consolidation-review-notice">
-              ${hifzEsc(hifzT('hifz_review_listen_hint', {}, 'استمع لتسجيلك وقارنه بنص المصحف أدناه لكشف أي خطأ أو سقط:'))}
-            </p>
-          </div>
-        </div>`;
+      const subActionsHtml = `
+        <button type="button" class="btn btn-ghost btn-sm" id="btn-rerecord">
+          🔄 ${hifzEsc(hifzT('page_rerecord', {}, 'إعادة التسجيل'))}
+        </button>
+        <button type="button" class="btn btn-ghost btn-sm${this.playing ? ' hidden' : ''}" id="btn-qari-audio">
+          🔊 ${hifzEsc(hifzT('page_listen_qari', {}, 'استمع للقارئ (مشاري العفاسي)'))}
+        </button>
+        <button type="button" class="btn btn-ghost btn-sm${!this.playing ? ' hidden' : ''}" id="btn-stop-qari">
+          ⏹️ ${hifzEsc(hifzT('page_stop_qari', {}, 'إيقاف تلاوة القارئ'))}
+        </button>`;
+
+      if (window.StudioRecorderUI && typeof StudioRecorderUI.renderPlaybackCard === 'function') {
+        return StudioRecorderUI.renderPlaybackCard({
+          title: hifzT('page_my_recording_label', {}, 'تسجيل تلاوتك:'),
+          url: this.recordedAudioUrl,
+          audioId: 'recorded-audio',
+          playbackRate: this.playbackRate || 1,
+          speedAttr: 'data-stage-speed',
+          subActionsHtml,
+          noticeText: hifzT('hifz_review_listen_hint', {}, 'استمع لتسجيلك وقارنه بنص المصحف أدناه لكشف أي خطأ أو سقط:'),
+        });
+      }
+
+      return '';
     },
 
     mushafRangeHtml(rangeVerses) {
@@ -1662,9 +1765,22 @@
       const startRecBtn = document.getElementById('btn-start-record');
       if (startRecBtn) startRecBtn.addEventListener('click', () => this.startRecording());
 
+      // Pause / Resume recording
+      const pauseRecBtn = document.getElementById('btn-pause-record');
+      if (pauseRecBtn) pauseRecBtn.addEventListener('click', () => this.togglePauseRecording());
+
       // Stop recording
       const stopRecBtn = document.getElementById('btn-stop-record');
       if (stopRecBtn) stopRecBtn.addEventListener('click', () => this.stopRecording());
+
+      // Playback speed pills
+      document.querySelectorAll('[data-stage-speed]').forEach((btn) => {
+        btn.addEventListener('click', () => this.setPlaybackRate(btn.dataset.stageSpeed));
+      });
+      const player = document.getElementById('recorded-audio');
+      if (player && this.playbackRate && this.playbackRate !== 1) {
+        player.playbackRate = this.playbackRate;
+      }
 
       const primaryStopBtn = document.getElementById('btn-primary-stop');
       if (primaryStopBtn) primaryStopBtn.addEventListener('click', () => this.stopRecording());

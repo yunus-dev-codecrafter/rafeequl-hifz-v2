@@ -299,6 +299,8 @@ if (!function_exists('rh_evaluate_tafreet')) {
     function rh_evaluate_tafreet(PDO $pdo, int $userId, string $today): array
     {
         rh_tafreet_ensure_schema($pdo);
+        require_once __DIR__ . '/_attention.php';
+        rh_attention_ensure_schema($pdo);
 
         $defaultResult = [
             'deleted'              => false,
@@ -357,6 +359,9 @@ if (!function_exists('rh_evaluate_tafreet')) {
                 $datesToHeal = [];
                 foreach ($completedGroups as $g) {
                     $origDate = (string) $g['task_date'];
+                    if (!rh_attention_is_satisfied_for_date($pdo, $userId, $origDate)) {
+                        continue;
+                    }
                     $doneDate = (string) $g['latest_completion_date'];
                     if ($doneDate <= $origDate) {
                         // Completed on time: origDate should have no strike
@@ -459,9 +464,8 @@ if (!function_exists('rh_evaluate_tafreet')) {
                 }
 
                 // 2. Check task completion on this day
-                // Only core recitation tasks (HIFZ_JADID, TIKRAR_AMS, RABT, MURAJAAH)
-                // determine day completion. Auxiliary tasks (PAGE_TAMKIN, RUB_TAMKIN, MISTAKES)
-                // must NEVER trigger a Tafreet strike.
+                // Core recitation tasks (HIFZ_JADID, TIKRAR_AMS, RABT, MURAJAAH)
+                // plus active compulsory Special Attention daily requirement determine day completion.
                 $tStmt = $pdo->prepare(
                     "SELECT `task_type`, `is_completed` FROM `daily_task_logs`
                      WHERE `user_id` = :u AND `task_date` = :d
@@ -469,6 +473,16 @@ if (!function_exists('rh_evaluate_tafreet')) {
                 );
                 $tStmt->execute([':u' => $userId, ':d' => $checkDate]);
                 $tasksOnDate = $tStmt->fetchAll();
+
+                $attnRowOnDate = null;
+                try {
+                    $saDayStmt = $pdo->prepare(
+                        'SELECT `is_completed`, `last_rollover_date` FROM `special_attention_daily`
+                         WHERE `user_id` = :u AND `task_date` = :d LIMIT 1'
+                    );
+                    $saDayStmt->execute([':u' => $userId, ':d' => $checkDate]);
+                    $attnRowOnDate = $saDayStmt->fetch() ?: null;
+                } catch (Throwable $t) {}
 
                 $dayCompleted = false;
                 if (!empty($tasksOnDate)) {
@@ -490,10 +504,15 @@ if (!function_exists('rh_evaluate_tafreet')) {
                             break;
                         }
                     }
+                    if ($allCompleted && $attnRowOnDate && (int) $attnRowOnDate['is_completed'] !== 1) {
+                        $allCompleted = false;
+                    }
                     $dayCompleted = $allCompleted;
+                } elseif ($attnRowOnDate) {
+                    $dayCompleted = ((int) $attnRowOnDate['is_completed'] === 1);
                 }
 
-                if (empty($tasksOnDate)) {
+                if (empty($tasksOnDate) && !$attnRowOnDate) {
                     // Check if an earlier locked day's tasks were completed on this $checkDate
                     $catchUpCheck = $pdo->prepare(
                         "SELECT `task_date`,
@@ -511,9 +530,23 @@ if (!function_exists('rh_evaluate_tafreet')) {
                          LIMIT 1"
                     );
                     $catchUpCheck->execute([':u' => $userId, ':cd' => $checkDate, ':cd2' => $checkDate]);
-                    if ($catchUpCheck->fetch()) {
+                    $cuRow = $catchUpCheck->fetch();
+                    if ($cuRow && rh_attention_is_satisfied_for_date($pdo, $userId, (string) $cuRow['task_date'])) {
                         // $checkDate was a successful catch-up day! The user completed their locked day on this date.
                         $dayCompleted = true;
+                    } elseif (rh_attention_find_catchup_date($pdo, $userId, $checkDate) === null) {
+                        // Also allow catch-up on $checkDate if special_attention_daily rolled over onto $checkDate
+                        try {
+                            $saCuStmt = $pdo->prepare(
+                                'SELECT `task_date` FROM `special_attention_daily`
+                                 WHERE `user_id` = :u AND `task_date` < :cd AND `is_completed` = 1 AND `last_rollover_date` = :cd2
+                                 LIMIT 1'
+                            );
+                            $saCuStmt->execute([':u' => $userId, ':cd' => $checkDate, ':cd2' => $checkDate]);
+                            if ($saCuStmt->fetchColumn() !== false) {
+                                $dayCompleted = true;
+                            }
+                        } catch (Throwable $t) {}
                     }
                 }
 

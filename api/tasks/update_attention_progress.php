@@ -17,6 +17,8 @@ error_reporting(E_ALL);
 require __DIR__ . '/../../config/database.php';
 require_once __DIR__ . '/../../config/auth.php';
 require_once __DIR__ . '/_hifz.php';
+require_once __DIR__ . '/_tafreet.php';
+require_once __DIR__ . '/_attention.php';
 
 function json_out(int $code, array $payload): void
 {
@@ -71,21 +73,10 @@ $isWholePageCompleted = !empty($hifzProgress['whole_page_completed'])
     || rh_hifz_is_complete($hifzProgress);
 
 try {
-    // Ensure table exists
-    $pdo->exec("CREATE TABLE IF NOT EXISTS `special_attention_pages` (
-        `id` INT NOT NULL AUTO_INCREMENT,
-        `user_id` INT NOT NULL,
-        `page_number` INT NOT NULL,
-        `source_task` ENUM('RABT', 'MURAJAAH') NOT NULL,
-        `status` ENUM('PENDING', 'IN_PROGRESS', 'COMPLETED') NOT NULL DEFAULT 'PENDING',
-        `attempts_count` INT NOT NULL DEFAULT 3,
-        `hifz_progress` JSON NULL,
-        `escalated_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-        `completed_at` DATETIME NULL,
-        PRIMARY KEY (`id`),
-        KEY `idx_sa_user_status` (`user_id`, `status`),
-        KEY `idx_sa_user_page` (`user_id`, `page_number`)
-    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
+    rh_attention_ensure_schema($pdo);
+
+    $today = rh_today();
+    $nowAt = date('Y-m-d H:i:s');
 
     $stmt = $pdo->prepare(
         'SELECT `id`, `status` FROM `special_attention_pages`
@@ -96,6 +87,7 @@ try {
     $row = $stmt->fetch(PDO::FETCH_ASSOC);
 
     $jsonProg = json_encode($hifzProgress, JSON_UNESCAPED_UNICODE);
+    $newlyMastered = false;
 
     if (!$row) {
         // Check if this page is already completed (e.g. user clicked "Review Page Again")
@@ -111,10 +103,10 @@ try {
             if ($isWholePageCompleted) {
                 $stmt = $pdo->prepare(
                     'UPDATE `special_attention_pages`
-                     SET `hifz_progress` = :prog, `completed_at` = COALESCE(`completed_at`, CURRENT_TIMESTAMP)
+                     SET `hifz_progress` = :prog, `completed_at` = COALESCE(`completed_at`, :doneAt)
                      WHERE `id` = :id'
                 );
-                $stmt->execute([':prog' => $jsonProg, ':id' => $completedRow['id']]);
+                $stmt->execute([':prog' => $jsonProg, ':doneAt' => $nowAt, ':id' => $completedRow['id']]);
             }
             $isWholePageCompleted = true;
         } else {
@@ -123,8 +115,10 @@ try {
                     'INSERT INTO `special_attention_pages`
                         (`user_id`, `page_number`, `source_task`, `status`, `hifz_progress`, `completed_at`)
                      VALUES
-                        (:uid, :p, "MURAJAAH", "COMPLETED", :prog, CURRENT_TIMESTAMP)'
+                        (:uid, :p, "MURAJAAH", "COMPLETED", :prog, :doneAt)'
                 );
+                $stmt->execute([':uid' => $userId, ':p' => $pageNumber, ':prog' => $jsonProg, ':doneAt' => $nowAt]);
+                $newlyMastered = true;
             } else {
                 $stmt = $pdo->prepare(
                     'INSERT INTO `special_attention_pages`
@@ -132,33 +126,58 @@ try {
                      VALUES
                         (:uid, :p, "MURAJAAH", "IN_PROGRESS", :prog)'
                 );
+                $stmt->execute([':uid' => $userId, ':p' => $pageNumber, ':prog' => $jsonProg]);
             }
-            $stmt->execute([':uid' => $userId, ':p' => $pageNumber, ':prog' => $jsonProg]);
         }
     } else {
         if ($isWholePageCompleted) {
             $stmt = $pdo->prepare(
                 'UPDATE `special_attention_pages`
-                 SET `status` = "COMPLETED", `hifz_progress` = :prog, `completed_at` = CURRENT_TIMESTAMP
+                 SET `status` = "COMPLETED", `hifz_progress` = :prog, `completed_at` = :doneAt
                  WHERE `id` = :id'
             );
+            $stmt->execute([':prog' => $jsonProg, ':doneAt' => $nowAt, ':id' => $row['id']]);
+            $newlyMastered = true;
         } else {
             $stmt = $pdo->prepare(
                 'UPDATE `special_attention_pages`
                  SET `status` = "IN_PROGRESS", `hifz_progress` = :prog
                  WHERE `id` = :id'
             );
+            $stmt->execute([':prog' => $jsonProg, ':id' => $row['id']]);
         }
-        $stmt->execute([':prog' => $jsonProg, ':id' => $row['id']]);
     }
 
+    $recoveryInfo = null;
+    if ($newlyMastered) {
+        $targetDate = rh_attention_mark_page_completed($pdo, $userId, $today);
+        if (function_exists('rh_process_tafreet_recovery')) {
+            $checkAllDone = $pdo->prepare(
+                "SELECT COUNT(*) AS `total_core`,
+                        SUM(CASE WHEN `is_completed` = 1 THEN 1 ELSE 0 END) AS `completed_core`
+                 FROM `daily_task_logs`
+                 WHERE `user_id` = :u AND `task_date` = :d
+                   AND `task_type` IN ('HIFZ_JADID', 'TIKRAR_AMS', 'RABT', 'MURAJAAH')"
+            );
+            $checkAllDone->execute([':u' => $userId, ':d' => $targetDate]);
+            $doneRow = $checkAllDone->fetch(PDO::FETCH_ASSOC);
+            if ($doneRow && ((int) $doneRow['total_core'] === 0 || (int) $doneRow['total_core'] === (int) $doneRow['completed_core'])) {
+                $recoveryInfo = rh_process_tafreet_recovery($pdo, $userId, $today);
+            }
+        }
+    }
+
+    $attentionDaily = rh_attention_daily_summary($pdo, $userId, $today);
+
     json_out(200, [
-        'success'      => true,
-        'page_number'  => $pageNumber,
-        'is_completed' => $isWholePageCompleted,
-        'status'       => $isWholePageCompleted ? 'COMPLETED' : 'IN_PROGRESS',
-        'progress'     => $hifzProgress,
-        'message_ar'   => $isWholePageCompleted ? "مبارك! تم إتقان صفحة {$pageNumber} وإزالتها من العناية الخاصة بنجاح 🎉" : "تم حفظ تقدم الحفظ لصفحة {$pageNumber}.",
+        'success'         => true,
+        'page_number'     => $pageNumber,
+        'is_completed'    => $isWholePageCompleted,
+        'status'          => $isWholePageCompleted ? 'COMPLETED' : 'IN_PROGRESS',
+        'progress'        => $hifzProgress,
+        'attention_daily' => $attentionDaily,
+        'recovery'        => $recoveryInfo,
+        'message_ar'      => $isWholePageCompleted ? "مبارك! تم إتقان صفحة {$pageNumber} وإزالتها من العناية الخاصة بنجاح 🎉" : "تم حفظ تقدم الحفظ لصفحة {$pageNumber}.",
     ]);
 } catch (Throwable $t) {
     error_log('[update_attention_progress error] ' . $t->getMessage());

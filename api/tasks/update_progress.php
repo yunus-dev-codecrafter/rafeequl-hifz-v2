@@ -13,6 +13,7 @@ require __DIR__ . '/../../config/database.php';
 require_once __DIR__ . '/_rollover.php';
 require_once __DIR__ . '/_hifz.php';
 require_once __DIR__ . '/_anti_procrastination.php';
+require_once __DIR__ . '/_attention.php';
 
 function json_out(int $code, array $payload): void
 {
@@ -257,6 +258,7 @@ try {
     // Apply completion
     // -----------------------------------------------------------------------
 
+    rh_attention_ensure_schema($pdo);
     $pdo->beginTransaction();
     $row = findLogRow($pdo, $userId, $taskType, $today);
 
@@ -624,7 +626,8 @@ try {
         );
         $checkAllDone->execute([':u' => $userId, ':d' => $targetDate]);
         $doneRow = $checkAllDone->fetch();
-        if ($doneRow && (int) $doneRow['total_core'] > 0 && (int) $doneRow['total_core'] === (int) $doneRow['completed_core']) {
+        $attnSatisfied = rh_attention_is_satisfied_for_date($pdo, $userId, $targetDate);
+        if ($attnSatisfied && $doneRow && (int) $doneRow['total_core'] > 0 && (int) $doneRow['total_core'] === (int) $doneRow['completed_core']) {
             $recoveryInfo = rh_process_tafreet_recovery($pdo, $userId, $today);
         }
     }

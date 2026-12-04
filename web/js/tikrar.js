@@ -100,16 +100,21 @@
     drillScore: 0,
     drillAnswered: false,
 
-    // Recording engine
+    // Recording engine (unified V2 Studio engine)
     recording: false,
+    recordingPaused: false,
     recordingPending: false,
     mediaRecorder: null,
     mediaStream: null,
     recordingChunks: [],
     recordingTimerId: null,
     recordingStartTime: 0,
+    pausedAccumulatedMs: 0,
+    pauseStartedAt: 0,
     recordedAudioUrl: null,
     recordingSession: 0,
+    playbackRate: 1,
+    _waveCtrl: null,
 
     // Qari playback
     audio: null,
@@ -504,6 +509,7 @@
 
     cleanupRecording() {
       this.recordingSession += 1;
+      this.stopWaveformVisualizer();
       if (this.recordingTimerId) {
         clearInterval(this.recordingTimerId);
         this.recordingTimerId = null;
@@ -527,8 +533,84 @@
         this.recordedAudioUrl = null;
       }
       this.recording = false;
+      this.recordingPaused = false;
       this.recordingPending = false;
+      this.pausedAccumulatedMs = 0;
+      this.pauseStartedAt = 0;
       this.recordingChunks = [];
+    },
+
+    startWaveformVisualizer(stream) {
+      this.stopWaveformVisualizer();
+      if (window.StudioRecorderUI && typeof StudioRecorderUI.startWaveform === 'function') {
+        this._waveCtrl = StudioRecorderUI.startWaveform(
+          'stage-recording-wave',
+          stream,
+          () => this.recordingPaused,
+          () => this.recording
+        );
+      }
+    },
+
+    stopWaveformVisualizer() {
+      if (this._waveCtrl && typeof this._waveCtrl.stop === 'function') {
+        this._waveCtrl.stop();
+      }
+      this._waveCtrl = null;
+    },
+
+    supportsPause() {
+      return !!(this.mediaRecorder && typeof this.mediaRecorder.pause === 'function' && typeof this.mediaRecorder.resume === 'function');
+    },
+
+    getElapsedRecordingSeconds() {
+      if (!this.recordingStartTime) return 0;
+      const endRef = this.recordingPaused ? (this.pauseStartedAt || Date.now()) : Date.now();
+      return Math.max(0, Math.floor((endRef - this.recordingStartTime - this.pausedAccumulatedMs) / 1000));
+    },
+
+    togglePauseRecording() {
+      if (!this.recording || !this.mediaRecorder) return;
+      const isEn = isEnglish();
+      if (!this.supportsPause()) {
+        showToast(isEn ? 'Browser does not support pausing audio.' : 'المتصفح لا يدعم الإيقاف المؤقت لهذا المسجل.', true);
+        return;
+      }
+      try {
+        if (this.recordingPaused) {
+          if (this.mediaRecorder.state === 'paused') this.mediaRecorder.resume();
+          if (this.pauseStartedAt > 0) this.pausedAccumulatedMs += Math.max(0, Date.now() - this.pauseStartedAt);
+          this.pauseStartedAt = 0;
+          this.recordingPaused = false;
+          showToast(isEn ? 'Recording resumed ▶️' : 'تمت متابعة التسجيل في نفس المحاولة ▶️', false);
+        } else {
+          if (this.mediaRecorder.state === 'recording') this.mediaRecorder.pause();
+          this.pauseStartedAt = Date.now();
+          this.recordingPaused = true;
+          showToast(isEn ? 'Recording paused ⏸️' : 'تم إيقاف التسجيل مؤقتاً ⏸️', false);
+        }
+        if (window.StudioRecorderUI && typeof StudioRecorderUI.updateActiveConsoleDom === 'function') {
+          StudioRecorderUI.updateActiveConsoleDom({
+            paused: this.recordingPaused,
+            liveLabel: isEn ? 'Live Recording' : 'جارٍ التسجيل المباشر',
+            pausedLabel: isEn ? 'Recording paused' : 'التسجيل متوقف مؤقتاً',
+            pauseLabel: isEn ? 'Pause' : 'إيقاف مؤقت',
+            resumeLabel: isEn ? 'Resume' : 'متابعة التسجيل',
+          });
+        }
+      } catch (e) {
+        showToast(isEn ? 'Could not pause/resume recording.' : 'تعذر الإيقاف المؤقت للتسجيل.', true);
+      }
+    },
+
+    setPlaybackRate(rate) {
+      const num = Number(rate) || 1;
+      this.playbackRate = num;
+      const player = document.getElementById('recorded-audio');
+      if (player) player.playbackRate = num;
+      document.querySelectorAll('[data-stage-speed]').forEach((btn) => {
+        btn.classList.toggle('active', Number(btn.dataset.stageSpeed) === num);
+      });
     },
 
     async startRecording() {
@@ -609,6 +691,9 @@
         }
         this.mediaRecorder = null;
         this.recording = false;
+        this.recordingPaused = false;
+        this.pausedAccumulatedMs = 0;
+        this.pauseStartedAt = 0;
 
         this.stage = 'audit';
         this.paint();
@@ -617,6 +702,7 @@
         const player = document.getElementById('recorded-audio');
         if (this.recordedAudioUrl && player) {
           player.src = this.recordedAudioUrl;
+          player.playbackRate = this.playbackRate || 1;
           try {
             const p = player.play();
             if (p && typeof p.catch === 'function') p.catch(() => {});
@@ -625,6 +711,9 @@
       };
 
       this.recordingStartTime = Date.now();
+      this.pausedAccumulatedMs = 0;
+      this.pauseStartedAt = 0;
+      this.recordingPaused = false;
       this.recording = true;
       try {
         recorder.start(250);
@@ -633,31 +722,35 @@
         this.mediaStream = null;
         this.mediaRecorder = null;
         this.recording = false;
+        this.recordingPaused = false;
         showToast(t('page_recording_failed', {}, 'تعذر بدء التسجيل.'), true);
         this.paint();
         return;
       }
 
       this.paint();
+      this.startWaveformVisualizer(stream);
 
       if (this.recordingTimerId) clearInterval(this.recordingTimerId);
       this.recordingTimerId = setInterval(() => {
-        const elapsed = Math.floor((Date.now() - this.recordingStartTime) / 1000);
+        const elapsed = this.getElapsedRecordingSeconds();
         const m = Math.floor(elapsed / 60);
         const s = elapsed % 60;
-        const timerEl = document.getElementById('recording-timer');
+        const timerEl = document.getElementById('stage-recording-timer') || document.getElementById('recording-timer');
         if (timerEl) {
           timerEl.textContent = String(m).padStart(2, '0') + ':' + String(s).padStart(2, '0');
         }
-      }, 500);
+      }, 250);
     },
 
     stopRecording() {
+      this.stopWaveformVisualizer();
       if (this.recordingTimerId) {
         clearInterval(this.recordingTimerId);
         this.recordingTimerId = null;
       }
       this.recording = false;
+      this.recordingPaused = false;
       const recorder = this.mediaRecorder;
       if (recorder && recorder.state !== 'inactive') {
         try {
@@ -691,9 +784,14 @@
     },
 
     scrollAuditReveal() {
-      const pageEl = document.getElementById('recitation-page');
-      if (!pageEl || typeof pageEl.scrollIntoView !== 'function') return;
-      try { pageEl.scrollIntoView({ block: 'start', behavior: 'smooth' }); } catch (e) {}
+      requestAnimationFrame(() => {
+        setTimeout(() => {
+          const pageEl = document.getElementById('recitation-page');
+          if (pageEl && typeof pageEl.scrollIntoView === 'function') {
+            try { pageEl.scrollIntoView({ block: 'start', behavior: 'smooth' }); } catch (e) {}
+          }
+        }, 45);
+      });
     },
 
     /* ---------------------------------------------------------------------
@@ -1068,6 +1166,38 @@
     recitingStageHtml() {
       const first = this.verses[0];
       const words = promptWords(first ? first.text : '', 5);
+      const isEn = isEnglish();
+      const pillLabel = first
+        ? `${first.surahName} · ${isEn ? `p.${this.page}` : `ص ${this.page}`}`
+        : (isEn ? `Page ${this.page}` : `ص ${this.page}`);
+
+      let recorderBox = '';
+      if (this.recording && window.StudioRecorderUI) {
+        recorderBox = StudioRecorderUI.renderActiveConsole({
+          paused: this.recordingPaused,
+          elapsedSeconds: this.getElapsedRecordingSeconds(),
+          statusText: this.recordingPaused ? (isEn ? 'Recording paused' : 'التسجيل متوقف مؤقتاً') : (isEn ? 'Live Recording' : 'جارٍ التسجيل المباشر'),
+          pagePillText: pillLabel,
+          pauseLabel: this.recordingPaused ? (isEn ? 'Resume' : 'متابعة التسجيل') : (isEn ? 'Pause' : 'إيقاف مؤقت'),
+          stopLabel: t('page_stop_recording', {}, 'إيقاف التسجيل ومطابقة المصحف'),
+          pauseNote: isEn ? 'Pause anytime during interruptions without losing progress.' : 'يمكنك الإيقاف المؤقت عند أي انشغال ثم المتابعة في نفس التسجيل',
+          stopBtnId: 'btn-stop-record',
+        });
+      } else if (window.StudioRecorderUI) {
+        recorderBox = StudioRecorderUI.renderIdleConsole({
+          topPillsHtml: `<span class="studio-page-pill">${escHtml(pillLabel)}</span>`,
+          title: t('tikrar_recitation_title', {}, 'التسميع الصوتي غيباً'),
+          hint: t('tikrar_recitation_hint', {}, 'سمّع الصفحة كاملة غيباً من أولها إلى آخرها أثناء التسجيل:'),
+          startBtnHtml: `
+            <button type="button" class="btn btn-primary btn-record-main" id="btn-start-record"${this.recordingPending ? ' disabled' : ''}>
+              🎙️ ${escHtml(t('page_start_recording', {}, 'ابدأ تسجيل التلاوة الآن'))}
+            </button>`,
+          revealBtnHtml: `
+            <button type="button" class="btn btn-ghost studio-reveal-btn" id="btn-reveal-direct">
+              📖 ${escHtml(t('page_reveal_without_record', {}, 'كشف المصحف مباشرة بدون تسجيل'))}
+            </button>`,
+        });
+      }
 
       return `
         <section class="consolidation-stage">
@@ -1086,38 +1216,32 @@
             </div>
           </div>
 
-          <div class="consolidation-recorder-box">
-            ${this.recording ? `
-              <div class="recorder-state recorder-state-active" style="align-items: center; text-align: center;">
-                <div class="recording-pulse-badge" style="margin: 0.6rem auto; display: inline-flex;">
-                  <span class="recording-dot"></span>
-                  <span>${escHtml(t('page_recording_active', {}, 'جارٍ التسجيل... سمّع الصفحة كاملة غيباً'))}</span>
-                  <span class="recording-timer" id="recording-timer">00:00</span>
-                </div>
-                <!-- Single Stop Recording Button -->
-                <div class="consolidation-actions" style="justify-content: center; margin-top: 0.5rem;">
-                  <button type="button" class="btn btn-danger btn-stop-record" id="btn-stop-record" style="min-width: 240px; padding: 0.85rem 1.4rem; font-size: 1.05rem;">
-                    ⏹️ ${escHtml(t('page_stop_recording', {}, 'إيقاف التسجيل ومطابقة المصحف'))}
-                  </button>
-                </div>
-              </div>
-            ` : `
-              <div class="recorder-state recorder-state-idle" style="align-items: center; text-align: center;">
-                <div class="consolidation-actions" style="justify-content: center; gap: 0.65rem; flex-wrap:wrap;">
-                  <button type="button" class="btn btn-primary btn-record-main" id="btn-start-record" style="background:#d97706; border-color:#d97706;"${this.recordingPending ? ' disabled' : ''}>
-                    🎙️ ${escHtml(t('page_start_recording', {}, 'ابدأ تسجيل التلاوة الآن'))}
-                  </button>
-                  <button type="button" class="btn btn-ghost" id="btn-reveal-direct">
-                    ${escHtml(t('page_reveal_without_record', {}, 'كشف المصحف مباشرة بدون تسجيل'))}
-                  </button>
-                </div>
-              </div>
-            `}
-          </div>
+          ${recorderBox}
         </section>`;
     },
 
     auditStageHtml() {
+      const subActionsHtml = `
+        <button type="button" class="btn btn-ghost btn-sm" id="btn-rerecord">
+          🔄 ${escHtml(t('page_rerecord', {}, 'إعادة التسجيل'))}
+        </button>
+        <button type="button" class="btn btn-ghost btn-sm${this.playing ? ' hidden' : ''}" id="btn-qari-audio">
+          🔊 ${escHtml(t('page_listen_qari', {}, 'استمع للقارئ (مشاري العفاسي)'))}
+        </button>
+        <button type="button" class="btn btn-ghost btn-sm${!this.playing ? ' hidden' : ''}" id="btn-stop-qari">
+          ⏹️ ${escHtml(t('page_stop_qari', {}, 'إيقاف تلاوة القارئ'))}
+        </button>`;
+
+      const playbackCard = window.StudioRecorderUI ? StudioRecorderUI.renderPlaybackCard({
+        title: t('page_my_recording_label', {}, 'تسجيل تلاوتك:'),
+        url: this.recordedAudioUrl,
+        audioId: 'recorded-audio',
+        playbackRate: this.playbackRate || 1,
+        speedAttr: 'data-stage-speed',
+        subActionsHtml,
+        noticeText: t('tikrar_audit_notice', {}, 'استمع لتلاوتك وتابع في نص المصحف أدناه كلمة بكلمة لتدقيق أي خطأ أو سقط:'),
+      }) : '';
+
       return `
         <section class="consolidation-stage">
           <div class="consolidation-stage-head">
@@ -1127,33 +1251,7 @@
             </div>
           </div>
 
-          <div class="consolidation-recorder-box">
-            <div class="recorder-state recorder-state-playback">
-              <div class="playback-card" style="margin: 0.5rem 0; padding: 0.85rem; border-radius: 14px; background: rgba(217, 119, 6, 0.05); border: 1px solid rgba(217, 119, 6, 0.2);">
-                ${this.recordedAudioUrl ? `
-                  <div style="font-size: 0.92rem; font-weight: 700; color: #d97706; margin-bottom: 0.5rem; display: flex; align-items: center; gap: 0.4rem;">
-                    <span>🎙️</span>
-                    <span>${escHtml(t('page_my_recording_label', {}, 'تسجيل تلاوتك:'))}</span>
-                  </div>
-                  <audio controls class="recorded-audio-player" id="recorded-audio" src="${this.recordedAudioUrl}" style="width: 100%; height: 42px;"></audio>
-                ` : ''}
-                <div class="playback-sub-actions" style="margin-top: 0.5rem; display: flex; gap: 0.5rem; flex-wrap: wrap;">
-                  <button type="button" class="btn btn-ghost btn-sm" id="btn-rerecord">
-                    🔄 ${escHtml(t('page_rerecord', {}, 'إعادة التسجيل'))}
-                  </button>
-                  <button type="button" class="btn btn-ghost btn-sm${this.playing ? ' hidden' : ''}" id="btn-qari-audio">
-                    🔊 ${escHtml(t('page_listen_qari', {}, 'استمع للقارئ (مشاري العفاسي)'))}
-                  </button>
-                  <button type="button" class="btn btn-ghost btn-sm${!this.playing ? ' hidden' : ''}" id="btn-stop-qari">
-                    ⏹️ ${escHtml(t('page_stop_qari', {}, 'إيقاف تلاوة القارئ'))}
-                  </button>
-                </div>
-              </div>
-              <p class="consolidation-review-notice">
-                ${escHtml(t('tikrar_audit_notice', {}, 'استمع لتلاوتك وتابع في نص المصحف أدناه كلمة بكلمة لتدقيق أي خطأ أو سقط:'))}
-              </p>
-            </div>
-          </div>
+          ${playbackCard}
 
           <!-- Full Mushaf Page Revealed ONLY at Audit Stage -->
           <div id="recitation-page" class="consolidation-page-text" dir="rtl" style="margin-top:1rem;">
@@ -1315,15 +1413,27 @@
         });
       }
 
-      // Stage 3: Voice recording buttons (Single Stop Button)
+      // Stage 3: Voice recording buttons
       const startRecBtn = document.getElementById('btn-start-record');
       if (startRecBtn) startRecBtn.addEventListener('click', () => this.startRecording());
+
+      const pauseRecBtn = document.getElementById('btn-pause-record');
+      if (pauseRecBtn) pauseRecBtn.addEventListener('click', () => this.togglePauseRecording());
 
       const stopRecBtn = document.getElementById('btn-stop-record');
       if (stopRecBtn) stopRecBtn.addEventListener('click', () => this.stopRecording());
 
       const revealBtn = document.getElementById('btn-reveal-direct');
       if (revealBtn) revealBtn.addEventListener('click', () => this.revealDirectly());
+
+      // Playback speed pills
+      document.querySelectorAll('[data-stage-speed]').forEach((btn) => {
+        btn.addEventListener('click', () => this.setPlaybackRate(btn.dataset.stageSpeed));
+      });
+      const player = document.getElementById('recorded-audio');
+      if (player && this.playbackRate && this.playbackRate !== 1) {
+        player.playbackRate = this.playbackRate;
+      }
 
       // Stage 4: Playback & Audit
       const rerecordBtn = document.getElementById('btn-rerecord');

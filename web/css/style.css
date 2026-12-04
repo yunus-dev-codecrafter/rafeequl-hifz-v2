@@ -8302,6 +8302,11 @@ html[dir="ltr"] .rub-mic-note {
   }
 }
 
+#stage-page-text,
+#recitation-page {
+  scroll-margin-top: calc(var(--header-h, 64px) + 12px);
+}
+
 /* V2 Ready Card & Live Recording Studio */
 .studio-card-top-pills {
   display: flex;

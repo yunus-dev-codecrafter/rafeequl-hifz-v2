@@ -805,6 +805,7 @@ async function loadSharedData() {
     sharedState.tafreet = tasksRes.tafreet || null;
     sharedState.absence = tasksRes.absence || null;
     sharedState.specialAttentionCount = parseInt(tasksRes.special_attention_count || '0', 10);
+    sharedState.specialAttentionDaily = tasksRes.special_attention_daily || null;
 
     // A forced first-login password change takes priority over everything else.
     if (sharedState.user && sharedState.user.must_change_password) {
@@ -2022,10 +2023,23 @@ function renderDashboardUI() {
   const heroRing = document.getElementById('dash-hero-ring');
   const heroPct = document.getElementById('dash-hero-pct');
   const heroFrac = document.getElementById('dash-hero-frac');
+  const saDaily = sharedState.specialAttentionDaily || null;
+  const attentionCount = sharedState.specialAttentionCount || 0;
+  const saCompletedToday = saDaily ? (Number(saDaily.completed_today) || 0) : 0;
+  const saActiveDaily = Boolean((saDaily && saDaily.is_active) || attentionCount > 0 || saCompletedToday > 0);
+  const saDoneToday = saDaily ? Boolean(saDaily.is_completed) : attentionCount === 0;
+
   if (heroRing && heroPct) {
     const activeTasksList = (sharedState.tasks || []).filter((t) =>
       ['HIFZ_JADID', 'TIKRAR_AMS', 'RABT', 'PAGE_TAMKIN', 'MURAJAAH'].includes(t.task_type)
     );
+    if (saActiveDaily) {
+      activeTasksList.push({
+        task_type: 'SPECIAL_ATTENTION',
+        is_completed: saDoneToday,
+        progress_percent: saDoneToday ? 100 : 0,
+      });
+    }
     let totalPct = 0;
     let doneCount = 0;
     if (activeTasksList.length > 0) {
@@ -2041,8 +2055,8 @@ function renderDashboardUI() {
     heroRing.style.strokeDashoffset = String(offset.toFixed(2));
     heroPct.textContent = `${overallPct}%`;
     if (heroFrac && activeTasksList.length > 0) {
-      const isEn = window.I18N && window.I18N.lang === 'en';
-      heroFrac.textContent = isEn
+      const isEnHero = window.I18N && window.I18N.lang === 'en';
+      heroFrac.textContent = isEnHero
         ? `${doneCount}/${activeTasksList.length} tasks`
         : `${doneCount} / ${activeTasksList.length} مهام`;
     }
@@ -2223,32 +2237,42 @@ function renderDashboardUI() {
     `;
   }).join('');
 
-  // Append Special Attention Pages Card
-  const attentionCount = sharedState.specialAttentionCount || 0;
+  // Append Compulsory Daily Special Attention Card (1+ page/day satisfies daily duty)
   const attentionTitle = isEn ? 'Special Care' : 'العناية الخاصة';
-  const attentionSub = isEn ? 'Pages deferred for focused re-memorization via New Memorization flow' : 'صفحات متعثرة لإتقانها بالحفظ الجديد';
-  const attentionStatus = attentionCount > 0
-    ? (isEn ? `${attentionCount} page${attentionCount > 1 ? 's' : ''}` : `${attentionCount} صفحة`)
-    : (isEn ? 'All clear ✓' : 'لا توجد ✓');
+  const attentionSub = saDoneToday && saCompletedToday > 0
+    ? (attentionCount > 0
+      ? (isEn ? `Daily duty done (${saCompletedToday}/1) — ${attentionCount} more optional` : `أتممت واجب اليوم (${saCompletedToday}/١) — متبقي ${attentionCount} للمتابعة الاختيارية`)
+      : (isEn ? 'All Special Care pages mastered today ✓' : 'أتممت واجب اليوم واكتملت قائمة العناية ✓'))
+    : (attentionCount > 0
+      ? (isEn ? 'Compulsory daily task: master at least 1 page today (or more)' : 'مهمة يومية إلزامية: أتقن صفحة واحدة على الأقل اليوم')
+      : (isEn ? 'Pages deferred for focused re-memorization via New Memorization flow' : 'صفحات متعثرة لإتقانها بالحفظ الجديد (١+ صفحة يومياً عند وجودها)'));
+
+  const attentionStatus = saDoneToday
+    ? (saCompletedToday > 0 ? (isEn ? `✓ ${saCompletedToday} today` : `✓ ${saCompletedToday} اليوم`) : (isEn ? 'All clear ✓' : 'لا توجد ✓'))
+    : (isEn ? `0/1 today (${attentionCount} due)` : `0/١ اليوم (${attentionCount} معلقة)`);
   const attentionArrow = isEn ? 'Open Special Care →' : 'فتح العناية الخاصة ←';
+  const attentionFlag = saDoneToday
+    ? '<span class="task-flag" style="background:#dcfce7; color:#15803d; border-color:#bbf7d0;">✓</span>'
+    : `<span class="task-flag" style="background:#fef3c7; color:#92400e; border-color:#fcd34d;">⚠️ ${attentionCount}</span>`;
+  const attentionPct = saDoneToday ? 100 : 0;
 
   const attentionCardHtml = `
-    <a href="attention.html" data-category="care" class="task-card is-bento task-amber ${attentionCount === 0 ? 'is-completed' : ''} ${attentionCount > 0 ? 'is-attention-urgent' : ''}">
+    <a href="attention.html" data-category="daily" class="task-card is-bento task-amber ${saDoneToday ? 'is-completed' : ''} ${!saDoneToday && attentionCount > 0 ? 'is-attention-urgent' : ''}">
       <div class="task-top">
         <div class="task-title-wrap">
           <span class="task-dot dot-amber"></span>
           <h3>${esc(attentionTitle)}</h3>
         </div>
-        ${attentionCount > 0 ? `<span class="task-flag" style="background:#fef3c7; color:#92400e; border-color:#fcd34d;">⚠️ ${attentionCount}</span>` : '<span class="task-flag" style="background:#dcfce7; color:#15803d; border-color:#bbf7d0;">✓</span>'}
+        ${attentionFlag}
       </div>
       <p class="task-sub">${esc(attentionSub)}</p>
       <div class="task-range">
         <span>${esc(attentionStatus)}</span>
-        <span class="task-status ${attentionCount === 0 ? 'done' : ''}">${attentionCount > 0 ? (isEn ? 'Master now' : 'للإتقان') : '✓'}</span>
+        <span class="task-status ${saDoneToday ? 'done' : ''}">${saDoneToday ? (isEn ? 'Done' : 'مكتمل') : (isEn ? '1 page min' : 'مطلوب ١')}</span>
       </div>
       <div class="progress-wrap">
-        <div class="progress-header"><span>${isEn ? 'Care Queue' : 'قائمة العناية'}</span><span>${attentionCount} ${isEn ? 'pending' : 'معلقة'}</span></div>
-        <div class="progress-bar"><div class="progress-fill fill-amber" style="width:${attentionCount > 0 ? 35 : 100}%"></div></div>
+        <div class="progress-header"><span>${isEn ? 'Daily Target (1+)' : 'واجب اليوم (١+)'}</span><span>${saActiveDaily ? `${Math.min(1, saCompletedToday)}/1 (${attentionCount} ${isEn ? 'queue' : 'في القائمة'})` : (isEn ? 'Empty' : 'فارغة')}</span></div>
+        <div class="progress-bar"><div class="progress-fill fill-amber" style="width:${attentionPct}%"></div></div>
       </div>
       <span class="task-arrow">${esc(attentionArrow)}</span>
     </a>
@@ -3357,6 +3381,211 @@ function renderTikrarStage(task) {
 }
 
 /* ---------------- 7d. Page Auditor & Reciter for Rabt & Muraja'ah ---------------- */
+const StudioRecorderUI = {
+  formatTimer(seconds) {
+    const sec = Math.max(0, Math.floor(Number(seconds) || 0));
+    const mm = String(Math.floor(sec / 60)).padStart(2, '0');
+    const ss = String(sec % 60).padStart(2, '0');
+    return `${mm}:${ss}`;
+  },
+
+  startWaveform(waveId, stream, isPausedFn, isActiveFn) {
+    const waveEl = document.getElementById(waveId);
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx || !stream) {
+      if (waveEl) waveEl.classList.add('is-css-fallback');
+      return { stop() {} };
+    }
+
+    let audioCtx = null;
+    let analyser = null;
+    let rafId = null;
+
+    try {
+      audioCtx = new AudioCtx();
+      if (audioCtx.state === 'suspended' && typeof audioCtx.resume === 'function') {
+        audioCtx.resume().catch(() => {});
+      }
+      const source = audioCtx.createMediaStreamSource(stream);
+      analyser = audioCtx.createAnalyser();
+      analyser.fftSize = 64;
+      analyser.smoothingTimeConstant = 0.72;
+      source.connect(analyser);
+
+      const bins = new Uint8Array(analyser.frequencyBinCount);
+      const tick = () => {
+        if (!isActiveFn() || !analyser) return;
+        const container = document.getElementById(waveId);
+        if (container && !isPausedFn()) {
+          container.classList.remove('is-css-fallback');
+          analyser.getByteFrequencyData(bins);
+          const bars = container.querySelectorAll('span');
+          const mid = Math.floor(bars.length / 2);
+          bars.forEach((bar, idx) => {
+            const dist = Math.abs(idx - mid);
+            const raw = bins[Math.min(bins.length - 1, dist + 1)] || 0;
+            const norm = raw / 255;
+            bar.style.height = Math.round(7 + Math.pow(norm, 0.85) * 30) + 'px';
+          });
+        }
+        rafId = requestAnimationFrame(tick);
+      };
+      rafId = requestAnimationFrame(tick);
+    } catch (e) {
+      if (waveEl) waveEl.classList.add('is-css-fallback');
+    }
+
+    return {
+      stop() {
+        if (rafId) {
+          cancelAnimationFrame(rafId);
+          rafId = null;
+        }
+        analyser = null;
+        if (audioCtx) {
+          try {
+            if (typeof audioCtx.close === 'function') audioCtx.close();
+          } catch (e) {}
+          audioCtx = null;
+        }
+      },
+    };
+  },
+
+  renderIdleConsole({ topPillsHtml = '', title = '', hint = '', startBtnHtml = '', revealBtnHtml = '' }) {
+    return `
+      <div class="consolidation-recorder-box studio-ready-card">
+        <div class="recorder-state recorder-state-idle" style="align-items: center; text-align: center; width:100%;">
+          ${topPillsHtml ? `<div class="studio-card-top-pills">${topPillsHtml}</div>` : ''}
+          <div class="studio-idle-mic-orb" aria-hidden="true">🎙️</div>
+          ${title ? `<h3 class="studio-ready-title">${esc(title)}</h3>` : ''}
+          ${hint ? `<p class="hint studio-ready-hint">${esc(hint)}</p>` : ''}
+          <div class="consolidation-actions studio-ready-actions">
+            ${startBtnHtml}
+            ${revealBtnHtml}
+          </div>
+        </div>
+      </div>`;
+  },
+
+  renderActiveConsole({
+    paused = false,
+    elapsedSeconds = 0,
+    statusText = '',
+    pagePillText = '',
+    pauseLabel = '',
+    stopLabel = '',
+    pauseNote = '',
+    stopBtnId = 'btn-stop-record',
+  }) {
+    const waveBarsHtml = '<span></span>'.repeat(15);
+    return `
+      <div class="consolidation-recorder-box studio-recording-card ${paused ? 'is-paused' : ''}">
+        <div class="recorder-state recorder-state-active" style="align-items: center; text-align: center;">
+          <div class="studio-card-top-pills">
+            <div class="recording-pulse-badge ${paused ? 'is-paused' : ''}" id="stage-recording-badge">
+              <span class="recording-dot"></span>
+              <span id="stage-recording-status-text">${esc(statusText)}</span>
+            </div>
+            ${pagePillText ? `<span class="studio-page-pill">${esc(pagePillText)}</span>` : ''}
+          </div>
+
+          <div class="studio-timer-console">
+            <div class="recording-hero-timer ${paused ? 'is-paused' : ''}" id="stage-recording-timer">${this.formatTimer(elapsedSeconds)}</div>
+            <div class="recording-wave-bars is-live-15 ${paused ? 'is-paused' : ''}" id="stage-recording-wave" aria-hidden="true">
+              ${waveBarsHtml}
+            </div>
+          </div>
+
+          <div class="recording-dual-controls">
+            <button type="button" class="btn btn-pause-record ${paused ? 'is-resume' : ''}" id="btn-pause-record">
+              ${paused ? '▶️' : '⏸️'} <span>${esc(pauseLabel)}</span>
+            </button>
+            <button type="button" class="btn btn-danger btn-stop-record" id="${esc(stopBtnId)}">
+              ⏹️ ${esc(stopLabel)}
+            </button>
+          </div>
+          ${pauseNote ? `<p class="studio-pause-note">🛡️ ${esc(pauseNote)}</p>` : ''}
+        </div>
+      </div>`;
+  },
+
+  updateActiveConsoleDom({ paused, liveLabel, pausedLabel, pauseLabel, resumeLabel }) {
+    const card = document.querySelector('.studio-recording-card');
+    const badge = document.getElementById('stage-recording-badge');
+    const statusText = document.getElementById('stage-recording-status-text');
+    const timer = document.getElementById('stage-recording-timer');
+    const wave = document.getElementById('stage-recording-wave');
+    const pauseBtn = document.getElementById('btn-pause-record');
+
+    if (card) card.classList.toggle('is-paused', paused);
+    if (badge) badge.classList.toggle('is-paused', paused);
+    if (timer) timer.classList.toggle('is-paused', paused);
+    if (statusText) statusText.textContent = paused ? pausedLabel : liveLabel;
+    if (wave) {
+      wave.classList.toggle('is-paused', paused);
+      if (paused) {
+        wave.querySelectorAll('span').forEach((s) => { s.style.height = '8px'; });
+      }
+    }
+    if (pauseBtn) {
+      pauseBtn.innerHTML = paused ? `▶️ <span>${esc(resumeLabel)}</span>` : `⏸️ <span>${esc(pauseLabel)}</span>`;
+      pauseBtn.classList.toggle('is-resume', paused);
+    }
+  },
+
+  renderPlaybackCard({
+    title = '',
+    url = null,
+    audioId = 'recorded-audio',
+    playbackRate = 1,
+    speedAttr = 'data-stage-speed',
+    extraBadgeHtml = '',
+    subActionsHtml = '',
+    noticeText = '',
+  }) {
+    const curRate = Number(playbackRate) || 1;
+    const speedControlsHtml = url ? `
+      <div class="stage-speed-group" role="group" aria-label="سرعة التشغيل">
+        ${[1, 1.25, 1.5].map((r) => `
+          <button type="button" class="stage-speed-btn ${curRate === r ? 'active' : ''}" ${speedAttr}="${r}">${r}×</button>
+        `).join('')}
+      </div>` : '';
+
+    return `
+      <div class="consolidation-recorder-box">
+        <div class="recorder-state recorder-state-playback">
+          <div class="playback-card" style="margin: 0.35rem 0; padding: 0.75rem; border-radius: 14px; background: rgba(15, 118, 110, 0.05); border: 1px solid rgba(15, 118, 110, 0.16);">
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:0.45rem; flex-wrap:wrap; gap:0.4rem;">
+              <div style="font-size: 0.88rem; font-weight: 700; color: var(--primary, #0f766e); display: flex; align-items: center; gap: 0.35rem;">
+                <span>🎙️</span>
+                <span>${esc(title)}</span>
+              </div>
+              <div style="display:flex; align-items:center; gap:0.4rem; flex-wrap:wrap;">
+                ${speedControlsHtml}
+                ${extraBadgeHtml}
+              </div>
+            </div>
+            ${url ? `
+              <audio controls class="recorded-audio-player" id="${esc(audioId)}" src="${url}" style="width: 100%; height: 40px;"></audio>
+            ` : ''}
+            ${subActionsHtml ? `
+              <div class="playback-sub-actions" style="margin-top: 0.45rem; display: flex; gap: 0.5rem; flex-wrap: wrap;">
+                ${subActionsHtml}
+              </div>
+            ` : ''}
+          </div>
+          ${noticeText ? `
+            <p class="consolidation-review-notice" style="font-size:0.82rem; margin:0.35rem 0 0;">
+              ${esc(noticeText)}
+            </p>
+          ` : ''}
+        </div>
+      </div>`;
+  },
+};
+window.StudioRecorderUI = StudioRecorderUI;
+
 const PageAuditor = {
   currentTaskType: null,
   currentPage: null,
@@ -3582,62 +3811,19 @@ const PageAuditor = {
 
   startWaveformVisualizer(stream) {
     this.stopWaveformVisualizer();
-    const waveEl = document.getElementById('stage-recording-wave');
-    const AudioCtx = window.AudioContext || window.webkitAudioContext;
-    if (!AudioCtx || !stream) {
-      if (waveEl) waveEl.classList.add('is-css-fallback');
-      return;
-    }
-    try {
-      const ctx = new AudioCtx();
-      if (ctx.state === 'suspended' && typeof ctx.resume === 'function') {
-        ctx.resume().catch(() => {});
-      }
-      const source = ctx.createMediaStreamSource(stream);
-      const analyser = ctx.createAnalyser();
-      analyser.fftSize = 64;
-      analyser.smoothingTimeConstant = 0.72;
-      source.connect(analyser);
-      this.audioCtx = ctx;
-      this.analyserNode = analyser;
-
-      const bins = new Uint8Array(analyser.frequencyBinCount);
-      const tick = () => {
-        if (!this.recording || !this.analyserNode) return;
-        const container = document.getElementById('stage-recording-wave');
-        if (container && !this.recordingPaused) {
-          container.classList.remove('is-css-fallback');
-          this.analyserNode.getByteFrequencyData(bins);
-          const bars = container.querySelectorAll('span');
-          const mid = Math.floor(bars.length / 2);
-          bars.forEach((bar, idx) => {
-            const dist = Math.abs(idx - mid);
-            const raw = bins[Math.min(bins.length - 1, dist + 1)] || 0;
-            const norm = raw / 255;
-            const px = Math.round(7 + Math.pow(norm, 0.85) * 30);
-            bar.style.height = px + 'px';
-          });
-        }
-        this.waveRafId = requestAnimationFrame(tick);
-      };
-      this.waveRafId = requestAnimationFrame(tick);
-    } catch (e) {
-      if (waveEl) waveEl.classList.add('is-css-fallback');
-    }
+    this._waveCtrl = StudioRecorderUI.startWaveform(
+      'stage-recording-wave',
+      stream,
+      () => this.recordingPaused,
+      () => this.recording
+    );
   },
 
   stopWaveformVisualizer() {
-    if (this.waveRafId) {
-      cancelAnimationFrame(this.waveRafId);
-      this.waveRafId = null;
+    if (this._waveCtrl && typeof this._waveCtrl.stop === 'function') {
+      this._waveCtrl.stop();
     }
-    this.analyserNode = null;
-    if (this.audioCtx) {
-      try {
-        if (typeof this.audioCtx.close === 'function') this.audioCtx.close();
-      } catch (e) {}
-      this.audioCtx = null;
-    }
+    this._waveCtrl = null;
   },
 
   supportsPause() {
@@ -3652,39 +3838,13 @@ const PageAuditor = {
 
   updateRecordingDom() {
     const isEn = window.I18N && window.I18N.lang === 'en';
-    const card = document.querySelector('.studio-recording-card');
-    const badge = document.getElementById('stage-recording-badge');
-    const statusText = document.getElementById('stage-recording-status-text');
-    const timer = document.getElementById('stage-recording-timer');
-    const wave = document.getElementById('stage-recording-wave');
-    const pauseBtn = document.getElementById('btn-pause-record');
-
-    if (card) {
-      card.classList.toggle('is-paused', this.recordingPaused);
-    }
-    if (badge) {
-      badge.classList.toggle('is-paused', this.recordingPaused);
-    }
-    if (timer) {
-      timer.classList.toggle('is-paused', this.recordingPaused);
-    }
-    if (statusText) {
-      statusText.textContent = this.recordingPaused
-        ? (isEn ? 'Recording paused' : 'التسجيل متوقف مؤقتاً')
-        : (isEn ? 'Live Recording' : 'جارٍ التسجيل المباشر');
-    }
-    if (wave) {
-      wave.classList.toggle('is-paused', this.recordingPaused);
-      if (this.recordingPaused) {
-        wave.querySelectorAll('span').forEach((s) => { s.style.height = '8px'; });
-      }
-    }
-    if (pauseBtn) {
-      pauseBtn.innerHTML = this.recordingPaused
-        ? `▶️ <span>${esc(isEn ? 'Resume' : 'متابعة التسجيل')}</span>`
-        : `⏸️ <span>${esc(isEn ? 'Pause' : 'إيقاف مؤقت')}</span>`;
-      pauseBtn.classList.toggle('is-resume', this.recordingPaused);
-    }
+    StudioRecorderUI.updateActiveConsoleDom({
+      paused: this.recordingPaused,
+      liveLabel: isEn ? 'Live Recording' : 'جارٍ التسجيل المباشر',
+      pausedLabel: isEn ? 'Recording paused' : 'التسجيل متوقف مؤقتاً',
+      pauseLabel: isEn ? 'Pause' : 'إيقاف مؤقت',
+      resumeLabel: isEn ? 'Resume' : 'متابعة التسجيل',
+    });
   },
 
   togglePauseRecording() {
@@ -3732,35 +3892,25 @@ const PageAuditor = {
     });
   },
 
-  getNextPageBoundaryHtml(page, compact = false) {
-    if (page >= 604) return '';
-    const isEn = window.I18N && window.I18N.lang === 'en';
-    const nextVerses = this.buildVerses(page + 1);
-    if (!nextVerses.length || !nextVerses[0].text) return '';
-    const first = nextVerses[0];
-    const words = first.text.trim().split(/\s+/).slice(0, compact ? 6 : 8).join(' ');
-    return `
-      <div class="boundary-whisper-card ${compact ? 'is-compact' : ''}" dir="rtl">
-        <span class="boundary-whisper-tag">🔗 ${esc(isEn ? `Next p.${page + 1}:` : `ربط ص ${page + 1}:`)}</span>
-        <span class="boundary-whisper-text">${esc(words)}…</span>
-      </div>`;
-  },
-
   syncPage(taskType, page, isPageDone) {
-    const reqPage = page;
-    this.loadQuran().then((data) => {
-      if (!data) return;
-      const idleSlot = document.getElementById('studio-idle-boundary');
-      if (idleSlot && !idleSlot.innerHTML.trim() && this.currentPage === reqPage) {
-        idleSlot.innerHTML = this.getNextPageBoundaryHtml(reqPage, true);
-      }
-    });
+    this.loadQuran();
     if (this.currentTaskType !== taskType || this.currentPage !== page) {
       this.cleanupRecording(true);
       this.currentTaskType = taskType;
       this.currentPage = page;
       this.stage = isPageDone ? 'audit' : 'idle';
     }
+  },
+
+  scrollAuditReveal() {
+    requestAnimationFrame(() => {
+      setTimeout(() => {
+        const pageEl = document.getElementById('stage-page-text');
+        if (pageEl && typeof pageEl.scrollIntoView === 'function') {
+          try { pageEl.scrollIntoView({ block: 'start', behavior: 'smooth' }); } catch (e) {}
+        }
+      }, 45);
+    });
   },
 
   async startRecording(taskType, page) {
@@ -3856,6 +4006,7 @@ const PageAuditor = {
       this.setAttempts(taskType, page, currentAtt + 1);
 
       renderTaskPage(taskType);
+      this.scrollAuditReveal();
 
       setTimeout(() => {
         const player = document.getElementById('stage-recorded-audio');
@@ -3931,6 +4082,7 @@ const PageAuditor = {
     this.cleanupRecording(true);
     this.stage = 'audit';
     renderTaskPage(taskType);
+    this.scrollAuditReveal();
   },
 
   renderAuditorHtml(taskType, page, isPageDone, isLocked = false) {
@@ -3952,8 +4104,6 @@ const PageAuditor = {
     if (this.stage === 'recording') {
       const isEn = window.I18N && window.I18N.lang === 'en';
       const elapsed = this.getElapsedRecordingSeconds();
-      const mm = String(Math.floor(elapsed / 60)).padStart(2, '0');
-      const ss = String(elapsed % 60).padStart(2, '0');
       const pauseLabel = this.recordingPaused
         ? (isEn ? 'Resume' : 'متابعة التسجيل')
         : (isEn ? 'Pause' : 'إيقاف مؤقت');
@@ -3962,41 +4112,19 @@ const PageAuditor = {
         ? (isEn ? sections[0].surahNameEn : sections[0].surahNameAr)
         : '';
       const pageMetaPill = surahTitle
-        ? `${esc(surahTitle)} · ${esc(isEn ? `p.${page}` : `ص ${page}`)}`
-        : esc(isEn ? `Page ${page}` : `ص ${page}`);
-      const waveBarsHtml = '<span></span>'.repeat(15);
+        ? `${surahTitle} · ${isEn ? `p.${page}` : `ص ${page}`}`
+        : (isEn ? `Page ${page}` : `ص ${page}`);
 
-      return `
-        <div class="consolidation-recorder-box studio-recording-card ${this.recordingPaused ? 'is-paused' : ''}">
-          <div class="recorder-state recorder-state-active" style="align-items: center; text-align: center;">
-            <div class="studio-card-top-pills">
-              <div class="recording-pulse-badge ${this.recordingPaused ? 'is-paused' : ''}" id="stage-recording-badge">
-                <span class="recording-dot"></span>
-                <span id="stage-recording-status-text">${esc(this.recordingPaused ? (isEn ? 'Recording paused' : 'التسجيل متوقف مؤقتاً') : (isEn ? 'Live Recording' : 'جارٍ التسجيل المباشر'))}</span>
-              </div>
-              <span class="studio-page-pill">${pageMetaPill}</span>
-            </div>
-
-            <div class="studio-timer-console">
-              <div class="recording-hero-timer ${this.recordingPaused ? 'is-paused' : ''}" id="stage-recording-timer">${mm}:${ss}</div>
-              <div class="recording-wave-bars is-live-15 ${this.recordingPaused ? 'is-paused' : ''}" id="stage-recording-wave" aria-hidden="true">
-                ${waveBarsHtml}
-              </div>
-            </div>
-
-            <div class="recording-dual-controls">
-              <button type="button" class="btn btn-pause-record ${this.recordingPaused ? 'is-resume' : ''}" id="btn-pause-record">
-                ${this.recordingPaused ? '▶️' : '⏸️'} <span>${esc(pauseLabel)}</span>
-              </button>
-              <button type="button" class="btn btn-danger btn-stop-record" id="btn-stop-record">
-                ⏹️ ${esc(t('page_stop_recording', 'إيقاف ومطابقة المصحف'))}
-              </button>
-            </div>
-            <p class="studio-pause-note">
-              🛡️ ${esc(isEn ? 'Pausing protects your attempt if interrupted.' : 'الإيقاف المؤقت لا يستهلك محاولة جديدة عند الانشغال')}
-            </p>
-          </div>
-        </div>`;
+      return StudioRecorderUI.renderActiveConsole({
+        paused: this.recordingPaused,
+        elapsedSeconds: elapsed,
+        statusText: this.recordingPaused ? (isEn ? 'Recording paused' : 'التسجيل متوقف مؤقتاً') : (isEn ? 'Live Recording' : 'جارٍ التسجيل المباشر'),
+        pagePillText: pageMetaPill,
+        pauseLabel,
+        stopLabel: t('page_stop_recording', 'إيقاف ومطابقة المصحف'),
+        pauseNote: isEn ? 'Pausing protects your attempt if interrupted.' : 'الإيقاف المؤقت لا يستهلك محاولة جديدة عند الانشغال',
+        stopBtnId: 'btn-stop-record',
+      });
     }
 
     if (this.stage === 'idle') {
@@ -4020,7 +4148,6 @@ const PageAuditor = {
       const pagePillText = surahLabel
         ? `${esc(surahLabel)} · ${esc(isEn ? `p.${page}` : `ص ${page}`)}`
         : esc(isEn ? `Page ${page}` : `ص ${page}`);
-      const nextPreviewHtml = this.getNextPageBoundaryHtml(page, true);
 
       const recordBtnHtml = att >= 3
         ? `<button type="button" class="btn btn-warning btn-record-main" id="btn-start-record" style="background:#b45309; border-color:#b45309; color:#fff; font-weight:800; width:100%;">
@@ -4030,27 +4157,18 @@ const PageAuditor = {
              🎙️ ${esc(t('page_start_recording', 'ابدأ تسجيل التلاوة الآن'))} (${att + 1}/3)
            </button>`;
 
-      return `
-        <div class="consolidation-recorder-box studio-ready-card">
-          <div class="recorder-state recorder-state-idle" style="align-items: center; text-align: center; width:100%;">
-            <div class="studio-card-top-pills">
-              ${attBadge}
-              <span class="studio-page-pill">${pagePillText}</span>
-            </div>
-            <div class="studio-idle-mic-orb" aria-hidden="true">🎙️</div>
-            <h3 class="studio-ready-title">${esc(isEn ? 'Recite Page from Memory' : 'تسميع الصفحة غيباً')}</h3>
-            <p class="hint studio-ready-hint">
-              ${esc(t('rabt_recorder_idle_hint', 'سمّع من حفظك ثم أوقف التسجيل لمطابقة تلاوتك مع المصحف الذكي.'))}
-            </p>
-            <div id="studio-idle-boundary" class="studio-idle-boundary">${nextPreviewHtml}</div>
-            <div class="consolidation-actions studio-ready-actions">
-              ${recordBtnHtml}
-              <button type="button" class="btn btn-ghost studio-reveal-btn" id="btn-reveal-direct">
-                📖 ${esc(t('page_reveal_without_record', 'كشف نص الصفحة مباشرة بدون تسجيل'))}
-              </button>
-            </div>
-          </div>
-        </div>`;
+      const revealBtnHtml = `
+        <button type="button" class="btn btn-ghost studio-reveal-btn" id="btn-reveal-direct">
+          📖 ${esc(t('page_reveal_without_record', 'كشف نص الصفحة مباشرة بدون تسجيل'))}
+        </button>`;
+
+      return StudioRecorderUI.renderIdleConsole({
+        topPillsHtml: `${attBadge}<span class="studio-page-pill">${pagePillText}</span>`,
+        title: isEn ? 'Recite Page from Memory' : 'تسميع الصفحة غيباً',
+        hint: t('rabt_recorder_idle_hint', 'سمّع من حفظك ثم أوقف التسجيل لمطابقة تلاوتك مع المصحف الذكي.'),
+        startBtnHtml: recordBtnHtml,
+        revealBtnHtml,
+      });
     }
 
     // stage === 'audit'
@@ -4081,86 +4199,45 @@ const PageAuditor = {
           const el = document.getElementById('stage-page-text');
           if (el && fresh.length) {
             el.innerHTML = fresh.map((v) => `
-              <div class="consolidation-ayah clickable-ayah" data-surah="${v.surah}" data-ayah="${v.ayah}" style="cursor:pointer;" title="${esc(t('ayah_click_to_mistake', 'انقر لتسجيل خطأ على الآية'))}">
-                <div class="consolidation-ayah-ref" style="display:flex; justify-content:space-between; align-items:center;">
-                  <span>${esc(v.surahName)} • ${esc(t('page_ayah_word', 'آية'))} ${v.ayah}</span>
-                  <span class="ayah-click-hint" style="font-size:0.72rem; color:var(--danger, #dc2626); opacity:0.8;">🔴 ${esc(t('ayah_click_to_mistake', 'انقر لتسجيل خطأ'))}</span>
-                </div>
+              <div class="consolidation-ayah" data-surah="${v.surah}" data-ayah="${v.ayah}">
+                <div class="consolidation-ayah-ref">${esc(v.surahName)} • ${esc(t('page_ayah_word', 'آية'))} ${v.ayah}</div>
                 <p>${esc(v.text || '…')}</p>
               </div>
             `).join('');
-            this.bindAyahClicks(page);
           }
         }
       });
       versesContent = `<p class="hint" style="text-align:center; padding:1.5rem 0;">${esc(t('loading_verses', 'جاري تحميل آيات الصفحة…'))}</p>`;
     } else {
       versesContent = verses.map((v) => `
-        <div class="consolidation-ayah clickable-ayah" data-surah="${v.surah}" data-ayah="${v.ayah}" style="cursor:pointer;" title="${esc(t('ayah_click_to_mistake', 'انقر لتسجيل خطأ على الآية'))}">
-          <div class="consolidation-ayah-ref" style="display:flex; justify-content:space-between; align-items:center;">
-            <span>${esc(v.surahName)} • ${esc(t('page_ayah_word', 'آية'))} ${v.ayah}</span>
-            <span class="ayah-click-hint" style="font-size:0.72rem; color:var(--danger, #dc2626); opacity:0.8;">🔴 ${esc(t('ayah_click_to_mistake', 'انقر لتسجيل خطأ'))}</span>
-          </div>
+        <div class="consolidation-ayah" data-surah="${v.surah}" data-ayah="${v.ayah}">
+          <div class="consolidation-ayah-ref">${esc(v.surahName)} • ${esc(t('page_ayah_word', 'آية'))} ${v.ayah}</div>
           <p>${esc(v.text || '…')}</p>
         </div>
       `).join('');
     }
 
     const isEnAudit = window.I18N && window.I18N.lang === 'en';
-    const curRate = this.playbackRate || 1;
-    const speedControlsHtml = this.recordedAudioUrl ? `
-      <div class="stage-speed-group" role="group" aria-label="سرعة التشغيل">
-        ${[1, 1.25, 1.5].map((r) => `
-          <button type="button" class="stage-speed-btn ${curRate === r ? 'active' : ''}" data-stage-speed="${r}">${r}×</button>
-        `).join('')}
-      </div>` : '';
-
-    const boundaryHtml = this.getNextPageBoundaryHtml(page);
+    const playbackBoxHtml = StudioRecorderUI.renderPlaybackCard({
+      title: t('page_my_recording_label', 'تسجيل تلاوتك:'),
+      url: this.recordedAudioUrl,
+      audioId: 'stage-recorded-audio',
+      playbackRate: this.playbackRate || 1,
+      speedAttr: 'data-stage-speed',
+      extraBadgeHtml: attBadgeAudit,
+      subActionsHtml: rerecordBtnHtml,
+      noticeText: isEnAudit
+        ? 'Listen to your recording and follow along in the verses below:'
+        : 'استمع لتلاوتك وتابع في الآيات أدناه للمراجعة والتدقيق:',
+    });
 
     return `
-      <div class="consolidation-recorder-box">
-        <div class="recorder-state recorder-state-playback">
-          <div class="playback-card" style="margin: 0.35rem 0; padding: 0.75rem; border-radius: 14px; background: rgba(15, 118, 110, 0.05); border: 1px solid rgba(15, 118, 110, 0.16);">
-            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:0.45rem; flex-wrap:wrap; gap:0.4rem;">
-              <div style="font-size: 0.88rem; font-weight: 700; color: var(--primary, #0f766e); display: flex; align-items: center; gap: 0.35rem;">
-                <span>🎙️</span>
-                <span>${esc(t('page_my_recording_label', 'تسجيل تلاوتك:'))}</span>
-              </div>
-              <div style="display:flex; align-items:center; gap:0.4rem;">
-                ${speedControlsHtml}
-                ${attBadgeAudit}
-              </div>
-            </div>
-            ${this.recordedAudioUrl ? `
-              <audio controls class="recorded-audio-player" id="stage-recorded-audio" src="${this.recordedAudioUrl}" style="width: 100%; height: 40px;"></audio>
-            ` : ''}
-            <div class="playback-sub-actions" style="margin-top: 0.45rem; display: flex; gap: 0.5rem; flex-wrap: wrap;">
-              ${rerecordBtnHtml}
-            </div>
-          </div>
-          <p class="consolidation-review-notice" style="font-size:0.82rem; margin:0.35rem 0 0;">
-            ${esc(isEnAudit ? 'Listen and follow word by word. Tap any verse to log a mistake immediately:' : 'استمع لتلاوتك وتابع في الآيات؛ انقر أي آية لتسجيل خطأ فوراً:')}
-          </p>
-        </div>
-      </div>
+      ${playbackBoxHtml}
 
       <!-- Full Mushaf Page Text for Auditing -->
       <div id="stage-page-text" class="consolidation-page-text" dir="rtl" style="margin-top:0.55rem;">
         ${versesContent}
-      </div>
-      ${boundaryHtml}`;
-  },
-
-  bindAyahClicks(page) {
-    document.querySelectorAll('#stage-page-text .clickable-ayah').forEach((el) => {
-      el.addEventListener('click', () => {
-        const surah = parseInt(el.dataset.surah, 10);
-        const ayah = parseInt(el.dataset.ayah, 10);
-        if (Number.isFinite(surah) && Number.isFinite(ayah) && typeof openMistakeModalForAyah === 'function') {
-          openMistakeModalForAyah(page, surah, ayah);
-        }
-      });
-    });
+      </div>`;
   },
 
   bindEvents(taskType, page) {
@@ -4197,8 +4274,6 @@ const PageAuditor = {
     if (player && this.playbackRate && this.playbackRate !== 1) {
       player.playbackRate = this.playbackRate;
     }
-
-    this.bindAyahClicks(page);
   }
 };
 
@@ -6075,32 +6150,6 @@ const SmartMushaf = {
       ? PageAuditor.buildVerses(page)
       : [];
 
-    let prevSnippet = '';
-    if (page > 1 && typeof PageAuditor !== 'undefined' && PageAuditor.buildVerses) {
-      const pv = PageAuditor.buildVerses(page - 1);
-      if (pv.length && pv[pv.length - 1].text) {
-        const lastW = pv[pv.length - 1].text.trim().split(/\s+/).slice(-6).join(' ');
-        prevSnippet = `
-          <div class="sm-boundary sm-boundary-top" dir="rtl">
-            <span>↑ ${esc(isEn ? `End p.${page - 1}:` : `نهاية ص ${page - 1}:`)}</span>
-            <em>…${esc(lastW)}</em>
-          </div>`;
-      }
-    }
-
-    let nextSnippet = '';
-    if (page < 604 && typeof PageAuditor !== 'undefined' && PageAuditor.buildVerses) {
-      const nv = PageAuditor.buildVerses(page + 1);
-      if (nv.length && nv[0].text) {
-        const firstW = nv[0].text.trim().split(/\s+/).slice(0, 7).join(' ');
-        nextSnippet = `
-          <div class="sm-boundary sm-boundary-bottom" dir="rtl">
-            <span>↓ ${esc(isEn ? `Start p.${page + 1}:` : `بداية ص ${page + 1}:`)}</span>
-            <em>${esc(firstW)}…</em>
-          </div>`;
-      }
-    }
-
     let versesHtml = '';
     if (!verses.length || (typeof PageAuditor !== 'undefined' && !PageAuditor.quranData)) {
       versesHtml = `<p class="hint" style="text-align:center; padding:2rem 0;">${esc(isEn ? 'Loading Uthmani Mushaf page…' : 'جاري تحميل آيات الصفحة بالخط العثماني…')}</p>`;
@@ -6183,11 +6232,9 @@ const SmartMushaf = {
 
       <div class="sm-scroll-area" id="smart-mushaf-scroll">
         <div class="sm-paper sm-paper-ornate" id="smart-mushaf-paper" style="--sm-font-scale:${this.fontScale};" dir="rtl">
-          ${prevSnippet}
           <div class="sm-verses-list">${versesHtml}</div>
           <div id="sm-verse-bar-wrap">${this.renderVerseBarHtml()}</div>
           <div id="sm-mutashabih-panel" class="sm-mutashabih-panel hidden" dir="rtl"></div>
-          ${nextSnippet}
         </div>
       </div>
 

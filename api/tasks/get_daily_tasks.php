@@ -12,6 +12,7 @@ require_once __DIR__ . '/_page.php';
 require_once __DIR__ . '/_rollover.php';
 require_once __DIR__ . '/_hifz.php';
 require_once __DIR__ . '/_tafreet.php';
+require_once __DIR__ . '/_attention.php';
 
 const TASK_TITLES = [
     'HIFZ_JADID' => ['ar' => 'الحفظ الجديد',     'en' => 'New Memorization'],
@@ -512,13 +513,13 @@ try {
     // Reconcile with daily_task_logs (generates AND fetches)
     // -----------------------------------------------------------------------
 
+    rh_attention_ensure_schema($pdo);
     $pdo->beginTransaction();
     $tasks = [];
 
     // Strict Day-Lock Check:
-    // If any core task from a previous calendar day is still uncompleted,
-    // the day remains locked to that past day. The student must complete it
-    // before any new day's tasks can be generated.
+    // If any core task (including compulsory Special Attention when active) from a previous
+    // calendar day is still uncompleted, the day remains locked to that past day.
     $lockStmt = $pdo->prepare(
         "SELECT `task_date` FROM `daily_task_logs`
          WHERE `user_id` = :u
@@ -529,14 +530,23 @@ try {
          LIMIT 1"
     );
     $lockStmt->execute([':u' => $userId, ':today' => $today]);
-    $lockedDate = $lockStmt->fetchColumn();
+    $lockedCoreDate = $lockStmt->fetchColumn();
+    $lockedAttnDate = rh_attention_find_locked_date($pdo, $userId, $today);
+
+    $lockedDate = null;
+    if ($lockedCoreDate !== false && $lockedCoreDate !== null) {
+        $lockedDate = (string) $lockedCoreDate;
+    }
+    if ($lockedAttnDate !== null && ($lockedDate === null || $lockedAttnDate < $lockedDate)) {
+        $lockedDate = $lockedAttnDate;
+    }
 
     $dayLocked = false;
     $activeDate = $today;
 
-    if ($lockedDate !== false && $lockedDate !== null) {
+    if ($lockedDate !== null) {
         $dayLocked = true;
-        $activeDate = (string) $lockedDate;
+        $activeDate = $lockedDate;
     } else {
         // Also check: did the user complete an unfinished previous day's task TODAY?
         // If so, their catch-up was completed today, so they see that completed day
@@ -551,9 +561,18 @@ try {
              LIMIT 1"
         );
         $catchUpStmt->execute([':u' => $userId, ':today' => $today, ':today2' => $today]);
-        $catchUpDate = $catchUpStmt->fetchColumn();
+        $catchUpCoreDate = $catchUpStmt->fetchColumn();
+        $catchUpAttnDate = rh_attention_find_catchup_date($pdo, $userId, $today);
 
-        if ($catchUpDate !== false && $catchUpDate !== null) {
+        $catchUpDate = null;
+        if ($catchUpCoreDate !== false && $catchUpCoreDate !== null) {
+            $catchUpDate = (string) $catchUpCoreDate;
+        }
+        if ($catchUpAttnDate !== null && ($catchUpDate === null || $catchUpAttnDate > $catchUpDate)) {
+            $catchUpDate = $catchUpAttnDate;
+        }
+
+        if ($catchUpDate !== null) {
             $todayTaskStmt = $pdo->prepare(
                 "SELECT COUNT(*) FROM `daily_task_logs`
                  WHERE `user_id` = :u AND `task_date` = :today
@@ -563,7 +582,7 @@ try {
             $hasTodayTasks = ((int) $todayTaskStmt->fetchColumn()) > 0;
             if (!$hasTodayTasks) {
                 $dayLocked = true;
-                $activeDate = (string) $catchUpDate;
+                $activeDate = $catchUpDate;
             }
         }
     }
@@ -624,6 +643,8 @@ try {
         if ($pageRow !== null) {
             $tasks[] = formatTask($pageRow, $today, $pdo, $userId);
         }
+
+        rh_attention_ensure_daily_row($pdo, $userId, $today);
     }
 
     $pdo->commit();
@@ -673,20 +694,15 @@ try {
         ];
     }
 
-    // Special Attention Pages count (pending/in-progress)
-    $specialAttentionCount = 0;
-    try {
-        $saStmt = $pdo->prepare("SELECT COUNT(*) FROM `special_attention_pages` WHERE `user_id` = :uid AND `status` != 'COMPLETED'");
-        $saStmt->execute([':uid' => $userId]);
-        $specialAttentionCount = (int) $saStmt->fetchColumn();
-    } catch (Throwable $t) {
-        $specialAttentionCount = 0;
-    }
+    // Special Attention daily compulsory summary (1+ page/day required when active)
+    $specialAttentionDaily = rh_attention_daily_summary($pdo, $userId, $today);
+    $specialAttentionCount = (int) $specialAttentionDaily['pending_count'];
 
     json_out(200, [
         'success' => true,
         'date'    => $today,
         'special_attention_count' => $specialAttentionCount,
+        'special_attention_daily' => $specialAttentionDaily,
         'cycle'   => [
             'current_day'        => $currentCycleDay,
             'total_days'         => $murDays,
