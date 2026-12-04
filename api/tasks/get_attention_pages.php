@@ -13,6 +13,7 @@ error_reporting(E_ALL);
 require __DIR__ . '/../../config/database.php';
 require_once __DIR__ . '/../../config/auth.php';
 require_once __DIR__ . '/_hifz.php';
+require_once __DIR__ . '/_attention.php';
 
 function json_out(int $code, array $payload): void
 {
@@ -44,21 +45,7 @@ if (!$user) {
 $userId = (int) $user['id'];
 
 try {
-    // Ensure table exists
-    $pdo->exec("CREATE TABLE IF NOT EXISTS `special_attention_pages` (
-        `id` INT NOT NULL AUTO_INCREMENT,
-        `user_id` INT NOT NULL,
-        `page_number` INT NOT NULL,
-        `source_task` ENUM('RABT', 'MURAJAAH') NOT NULL,
-        `status` ENUM('PENDING', 'IN_PROGRESS', 'COMPLETED') NOT NULL DEFAULT 'PENDING',
-        `attempts_count` INT NOT NULL DEFAULT 3,
-        `hifz_progress` JSON NULL,
-        `escalated_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-        `completed_at` DATETIME NULL,
-        PRIMARY KEY (`id`),
-        KEY `idx_sa_user_status` (`user_id`, `status`),
-        KEY `idx_sa_user_page` (`user_id`, `page_number`)
-    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
+    rh_attention_ensure_schema($pdo);
 
     // Fetch active pages
     $stmt = $pdo->prepare(
@@ -74,6 +61,8 @@ try {
     // (fixes pages completed prior to the status-flag check update)
     $pendingPages = [];
     $reconcileStmt = null;
+    $reconcileNow = date('Y-m-d H:i:s');
+    $reconcileToday = rh_today();
     foreach ($rawPending as $row) {
         $prog = !empty($row['hifz_progress']) ? json_decode((string) $row['hifz_progress'], true) : null;
         $isDone = is_array($prog) && (
@@ -87,11 +76,12 @@ try {
             if ($reconcileStmt === null) {
                 $reconcileStmt = $pdo->prepare(
                     'UPDATE `special_attention_pages`
-                     SET `status` = "COMPLETED", `completed_at` = COALESCE(`completed_at`, CURRENT_TIMESTAMP)
+                     SET `status` = "COMPLETED", `completed_at` = COALESCE(`completed_at`, :doneAt)
                      WHERE `id` = :id'
                 );
             }
-            $reconcileStmt->execute([':id' => $row['id']]);
+            $reconcileStmt->execute([':doneAt' => $reconcileNow, ':id' => $row['id']]);
+            rh_attention_mark_page_completed($pdo, $userId, $reconcileToday);
         } else {
             $pendingPages[] = $row;
         }

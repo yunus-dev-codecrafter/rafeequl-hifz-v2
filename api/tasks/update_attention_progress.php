@@ -165,6 +165,8 @@ try {
                 $recoveryInfo = rh_process_tafreet_recovery($pdo, $userId, $today);
             }
         }
+    } elseif ($isWholePageCompleted) {
+        rh_attention_ensure_daily_row($pdo, $userId, $today);
     }
 
     $attentionDaily = rh_attention_daily_summary($pdo, $userId, $today);

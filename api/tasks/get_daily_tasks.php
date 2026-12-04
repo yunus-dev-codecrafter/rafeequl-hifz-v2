@@ -542,7 +542,10 @@ try {
     }
 
     $dayLocked = false;
+    $realToday = $today;
     $activeDate = $today;
+    $lockedAttnDate = $lockedAttnDate ?? null;
+    $catchUpAttnDate = null;
 
     if ($lockedDate !== null) {
         $dayLocked = true;
@@ -615,6 +618,10 @@ try {
         if ($pageRow !== null) {
             $tasks[] = formatTask($pageRow, $activeDate, $pdo, $userId);
         }
+
+        // Keep today's Special Attention completion synced even when previous day's
+        // core tasks locked the calendar date
+        rh_attention_ensure_daily_row($pdo, $userId, $realToday);
 
         $today = $activeDate;
     } else {
@@ -694,8 +701,12 @@ try {
         ];
     }
 
-    // Special Attention daily compulsory summary (1+ page/day required when active)
-    $specialAttentionDaily = rh_attention_daily_summary($pdo, $userId, $today);
+    // Special Attention daily compulsory summary (1+ page/day required when active).
+    // If an earlier Special Attention day is still pending lock, inspect that locked date;
+    // otherwise inspect real today's completion so day-lock from Rabt/Murajaah never masks
+    // today's completed Special Attention page.
+    $attnSummaryDate = $lockedAttnDate ?? ($catchUpAttnDate ?? $realToday);
+    $specialAttentionDaily = rh_attention_daily_summary($pdo, $userId, $attnSummaryDate);
     $specialAttentionCount = (int) $specialAttentionDaily['pending_count'];
 
     json_out(200, [
