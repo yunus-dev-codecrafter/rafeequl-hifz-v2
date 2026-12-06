@@ -576,14 +576,53 @@ try {
         }
 
         if ($catchUpDate !== null) {
-            $todayTaskStmt = $pdo->prepare(
-                "SELECT COUNT(*) FROM `daily_task_logs`
+            $hasHifzCol = rh_task_has_hifz_progress($pdo);
+            $progressCols = '`is_completed`, `completed_pages`, COALESCE(`repetition_count`, 0) AS `repetition_count`'
+                . ($hasHifzCol ? ', `hifz_progress`' : '');
+            $todayRowsStmt = $pdo->prepare(
+                "SELECT `id`, $progressCols FROM `daily_task_logs`
                  WHERE `user_id` = :u AND `task_date` = :today
                    AND `task_type` IN ('HIFZ_JADID', 'TIKRAR_AMS', 'RABT', 'MURAJAAH')"
             );
-            $todayTaskStmt->execute([':u' => $userId, ':today' => $today]);
-            $hasTodayTasks = ((int) $todayTaskStmt->fetchColumn()) > 0;
-            if (!$hasTodayTasks) {
+            $todayRowsStmt->execute([':u' => $userId, ':today' => $today]);
+            $todayRows = $todayRowsStmt->fetchAll(PDO::FETCH_ASSOC);
+
+            $anyStartedToday = false;
+            foreach ($todayRows as $tr) {
+                if ((int) $tr['is_completed'] === 1 || (int) $tr['repetition_count'] > 0) {
+                    $anyStartedToday = true;
+                    break;
+                }
+                if (!empty($tr['completed_pages']) && $tr['completed_pages'] !== '[]') {
+                    $anyStartedToday = true;
+                    break;
+                }
+                if ($hasHifzCol && !empty($tr['hifz_progress'])) {
+                    $anyStartedToday = true;
+                    break;
+                }
+            }
+
+            if (!$anyStartedToday) {
+                // Heal any untouched rows accidentally inserted on a catch-up day
+                // (e.g. from pre-fix TIKRAR_AMS->RABT insert) so the user keeps their
+                // catch-up completion view until the 6:00 AM cutoff.
+                if (!empty($todayRows)) {
+                    $delToday = $pdo->prepare(
+                        "DELETE FROM `daily_task_logs`
+                         WHERE `user_id` = :u AND `task_date` = :today
+                           AND `task_type` IN ('HIFZ_JADID', 'TIKRAR_AMS', 'RABT', 'MURAJAAH')
+                           AND `is_completed` = 0"
+                    );
+                    $delToday->execute([':u' => $userId, ':today' => $today]);
+                    try {
+                        $pdo->prepare(
+                            'DELETE FROM `special_attention_daily`
+                             WHERE `user_id` = :u AND `task_date` = :today
+                               AND `is_completed` = 0 AND `completed_count` = 0'
+                        )->execute([':u' => $userId, ':today' => $today]);
+                    } catch (Throwable $t) {}
+                }
                 $dayLocked = true;
                 $activeDate = $catchUpDate;
             }

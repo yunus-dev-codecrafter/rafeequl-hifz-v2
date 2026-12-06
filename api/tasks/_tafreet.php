@@ -467,7 +467,8 @@ if (!function_exists('rh_evaluate_tafreet')) {
                 // Core recitation tasks (HIFZ_JADID, TIKRAR_AMS, RABT, MURAJAAH)
                 // plus active compulsory Special Attention daily requirement determine day completion.
                 $tStmt = $pdo->prepare(
-                    "SELECT `task_type`, `is_completed` FROM `daily_task_logs`
+                    "SELECT `task_type`, `is_completed`, `completed_pages`, COALESCE(`repetition_count`, 0) AS `repetition_count`
+                     FROM `daily_task_logs`
                      WHERE `user_id` = :u AND `task_date` = :d
                        AND `task_type` IN ('HIFZ_JADID', 'TIKRAR_AMS', 'RABT', 'MURAJAAH')"
                 );
@@ -477,7 +478,7 @@ if (!function_exists('rh_evaluate_tafreet')) {
                 $attnRowOnDate = null;
                 try {
                     $saDayStmt = $pdo->prepare(
-                        'SELECT `is_completed`, `last_rollover_date` FROM `special_attention_daily`
+                        'SELECT `is_completed`, `completed_count`, `last_rollover_date` FROM `special_attention_daily`
                          WHERE `user_id` = :u AND `task_date` = :d LIMIT 1'
                     );
                     $saDayStmt->execute([':u' => $userId, ':d' => $checkDate]);
@@ -485,6 +486,7 @@ if (!function_exists('rh_evaluate_tafreet')) {
                 } catch (Throwable $t) {}
 
                 $dayCompleted = false;
+                $anyProgressOnDate = false;
                 if (!empty($tasksOnDate)) {
                     // Group by task_type: each distinct core task assigned on this date must be completed
                     $byType = [];
@@ -495,6 +497,9 @@ if (!function_exists('rh_evaluate_tafreet')) {
                         }
                         if ((int) $tRow['is_completed'] === 1) {
                             $byType[$type] = true;
+                            $anyProgressOnDate = true;
+                        } elseif ((int) $tRow['repetition_count'] > 0 || (!empty($tRow['completed_pages']) && $tRow['completed_pages'] !== '[]')) {
+                            $anyProgressOnDate = true;
                         }
                     }
                     $allCompleted = true;
@@ -510,9 +515,12 @@ if (!function_exists('rh_evaluate_tafreet')) {
                     $dayCompleted = $allCompleted;
                 } elseif ($attnRowOnDate) {
                     $dayCompleted = ((int) $attnRowOnDate['is_completed'] === 1);
+                    if ((int) $attnRowOnDate['completed_count'] > 0) {
+                        $anyProgressOnDate = true;
+                    }
                 }
 
-                if (empty($tasksOnDate) && !$attnRowOnDate) {
+                if (!$dayCompleted && !$anyProgressOnDate) {
                     // Check if an earlier locked day's tasks were completed on this $checkDate
                     $catchUpCheck = $pdo->prepare(
                         "SELECT `task_date`,
@@ -534,7 +542,7 @@ if (!function_exists('rh_evaluate_tafreet')) {
                     if ($cuRow && rh_attention_is_satisfied_for_date($pdo, $userId, (string) $cuRow['task_date'])) {
                         // $checkDate was a successful catch-up day! The user completed their locked day on this date.
                         $dayCompleted = true;
-                    } elseif (rh_attention_find_catchup_date($pdo, $userId, $checkDate) === null) {
+                    } else {
                         // Also allow catch-up on $checkDate if special_attention_daily rolled over onto $checkDate
                         try {
                             $saCuStmt = $pdo->prepare(

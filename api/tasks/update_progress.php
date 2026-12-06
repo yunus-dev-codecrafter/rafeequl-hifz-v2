@@ -421,7 +421,11 @@ try {
             }
             $affectedTask = $row;
 
-            // When TIKRAR_AMS is completed (10 recitations done), this page NOW JOINS RABT!
+            // When TIKRAR_AMS is completed (10 recitations done), update the user's
+            // Rabt frontier so the page graduates into tomorrow's Rabt window (6:00 AM).
+            // Never insert or mutate a daily_task_logs RABT row on the same day, as doing so
+            // breaks already-completed Rabt sessions, expired 4:30 PM Rabt windows, and the
+            // catch-up day-lock until 6:00 AM.
             if ($isTaskDone) {
                 $newLastTikrar = max($lastTikrar, $completedPage);
                 if ($newLastTikrar > $lastTikrar) {
@@ -437,26 +441,6 @@ try {
                         $stmt->execute([':tp' => $newLastTikrar, ':extra' => $rabtExtra, ':id' => $userId]);
                     }
                     $lastTikrar = $newLastTikrar;
-                }
-
-                // Auto-update or insert today's Rabt window now that page has graduated
-                $rabtWindow = $rabtBase + $rabtExtra;
-                $rabtActive = ($utype === 'EXISTING' && $lastTikrar >= 1) || ($utype === 'NEW' && $lastTikrar >= 1);
-                if ($rabtActive && $rabtWindow > 0) {
-                    $rabtStart  = max(1, $lastTikrar - ($rabtWindow - 1));
-                    $rabtEnd    = min($lastTikrar, 604);
-                    $rrow       = findLogRow($pdo, $userId, 'RABT', $today);
-
-                    if ($rrow) {
-                        if (!(int) $rrow['is_completed']) {
-                            $stmt = $pdo->prepare(
-                                'UPDATE `daily_task_logs` SET `start_page` = :s, `end_page` = :e WHERE `id` = :id'
-                            );
-                            $stmt->execute([':s' => $rabtStart, ':e' => $rabtEnd, ':id' => $rrow['id']]);
-                        }
-                    } else {
-                        insertLogRow($pdo, $userId, 'RABT', $rabtStart, $rabtEnd, $today, false);
-                    }
                 }
             }
         }
