@@ -569,9 +569,9 @@ try {
 
         $catchUpDate = null;
         if ($catchUpCoreDate !== false && $catchUpCoreDate !== null) {
+            // Prefer the date that actually holds the user's daily_task_logs rows
             $catchUpDate = (string) $catchUpCoreDate;
-        }
-        if ($catchUpAttnDate !== null && ($catchUpDate === null || $catchUpAttnDate > $catchUpDate)) {
+        } elseif ($catchUpAttnDate !== null) {
             $catchUpDate = $catchUpAttnDate;
         }
 
@@ -633,6 +633,7 @@ try {
         // DAY LOCK ACTIVE:
         // Do NOT generate new tasks for today.
         // Return the tasks from the locked day so the user finishes them first.
+        $coreDisplayDate = $activeDate;
         $stmt = $pdo->prepare(
             "SELECT " . rh_task_log_select($pdo) . "
              FROM `daily_task_logs`
@@ -641,8 +642,29 @@ try {
                AND `task_type` IN ('HIFZ_JADID', 'TIKRAR_AMS', 'RABT', 'MURAJAAH')
              ORDER BY FIELD(`task_type`, 'HIFZ_JADID', 'TIKRAR_AMS', 'RABT', 'MURAJAAH'), `id` ASC"
         );
-        $stmt->execute([':u' => $userId, ':d' => $activeDate]);
+        $stmt->execute([':u' => $userId, ':d' => $coreDisplayDate]);
         $lockedRows = $stmt->fetchAll();
+
+        // If the lock/catch-up date came from special_attention_daily and has no core
+        // daily_task_logs rows of its own, show the most recent core task_date <= $activeDate
+        // so task cards never falsely display as "Inactive".
+        if (empty($lockedRows)) {
+            $fallbackDateStmt = $pdo->prepare(
+                "SELECT `task_date` FROM `daily_task_logs`
+                 WHERE `user_id` = :u
+                   AND `task_date` <= :d
+                   AND `task_type` IN ('HIFZ_JADID', 'TIKRAR_AMS', 'RABT', 'MURAJAAH')
+                 ORDER BY `task_date` DESC, `id` DESC
+                 LIMIT 1"
+            );
+            $fallbackDateStmt->execute([':u' => $userId, ':d' => $activeDate]);
+            $fbDate = $fallbackDateStmt->fetchColumn();
+            if ($fbDate !== false && $fbDate !== null) {
+                $coreDisplayDate = (string) $fbDate;
+                $stmt->execute([':u' => $userId, ':d' => $coreDisplayDate]);
+                $lockedRows = $stmt->fetchAll();
+            }
+        }
 
         $latestByType = [];
         foreach ($lockedRows as $r) {
@@ -650,19 +672,19 @@ try {
         }
 
         foreach ($latestByType as $r) {
-            $tasks[] = formatTask($r, $activeDate, $pdo, $userId);
+            $tasks[] = formatTask($r, $coreDisplayDate, $pdo, $userId);
         }
 
-        $pageRow = rh_pg_ensure_task($pdo, $userId, $activeDate);
+        $pageRow = rh_pg_ensure_task($pdo, $userId, $coreDisplayDate);
         if ($pageRow !== null) {
-            $tasks[] = formatTask($pageRow, $activeDate, $pdo, $userId);
+            $tasks[] = formatTask($pageRow, $coreDisplayDate, $pdo, $userId);
         }
 
-        // Keep today's Special Attention completion synced even when previous day's
-        // core tasks locked the calendar date
-        rh_attention_ensure_daily_row($pdo, $userId, $realToday);
+        // Only mirror realToday's Special Attention row when the user has already completed
+        // an attention page today; never insert a fresh pending row on $realToday while locked.
+        rh_attention_ensure_daily_row($pdo, $userId, $realToday, true);
 
-        $today = $activeDate;
+        $today = $coreDisplayDate;
     } else {
         foreach ($fresh as $type => $bounds) {
             $row = findExistingTask($pdo, $userId, $type, $today);

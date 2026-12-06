@@ -97,7 +97,7 @@ if (!function_exists('rh_attention_pages_completed_on_date')) {
 }
 
 if (!function_exists('rh_attention_ensure_daily_row')) {
-    function rh_attention_ensure_daily_row(PDO $pdo, int $userId, string $appDate): ?array
+    function rh_attention_ensure_daily_row(PDO $pdo, int $userId, string $appDate, bool $onlyIfCompleted = false): ?array
     {
         try {
             $actualDone = rh_attention_pages_completed_on_date($pdo, $userId, $appDate);
@@ -121,6 +121,10 @@ if (!function_exists('rh_attention_ensure_daily_row')) {
                     $row['is_completed'] = 1;
                 }
                 return $row;
+            }
+
+            if ($onlyIfCompleted && $actualDone <= 0) {
+                return null;
             }
 
             if ($actualDone <= 0 && rh_attention_pending_count($pdo, $userId) <= 0) {
