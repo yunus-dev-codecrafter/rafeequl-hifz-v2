@@ -3471,6 +3471,8 @@ const StudioRecorderUI = {
   renderActiveConsole({
     paused = false,
     elapsedSeconds = 0,
+    maxSeconds = 0,
+    limitText = '',
     statusText = '',
     pagePillText = '',
     pauseLabel = '',
@@ -3479,6 +3481,7 @@ const StudioRecorderUI = {
     stopBtnId = 'btn-stop-record',
   }) {
     const waveBarsHtml = '<span></span>'.repeat(15);
+    const isWarnLimit = maxSeconds > 0 && (maxSeconds - elapsedSeconds) <= 15;
     return `
       <div class="consolidation-recorder-box studio-recording-card ${paused ? 'is-paused' : ''}">
         <div class="recorder-state recorder-state-active" style="align-items: center; text-align: center;">
@@ -3491,7 +3494,8 @@ const StudioRecorderUI = {
           </div>
 
           <div class="studio-timer-console">
-            <div class="recording-hero-timer ${paused ? 'is-paused' : ''}" id="stage-recording-timer">${this.formatTimer(elapsedSeconds)}</div>
+            <div class="recording-hero-timer ${paused ? 'is-paused' : ''}${isWarnLimit ? ' is-warning-limit' : ''}" id="stage-recording-timer">${this.formatTimer(elapsedSeconds)}</div>
+            ${maxSeconds > 0 ? `<div class="recording-limit-meta${isWarnLimit ? ' is-warning-limit' : ''}" id="stage-recording-limit">${esc(limitText || `⏱️ ${this.formatTimer(maxSeconds)}`)}</div>` : ''}
             <div class="recording-wave-bars is-live-15 ${paused ? 'is-paused' : ''}" id="stage-recording-wave" aria-hidden="true">
               ${waveBarsHtml}
             </div>
@@ -3587,12 +3591,14 @@ const StudioRecorderUI = {
 window.StudioRecorderUI = StudioRecorderUI;
 
 const PageAuditor = {
+  MAX_RECORDING_SECONDS: 135,
   currentTaskType: null,
   currentPage: null,
   stage: 'idle', // 'idle' | 'recording' | 'audit'
   recording: false,
   recordingPaused: false,
   recordingPending: false,
+  autoStoppedAtLimit: false,
   mediaRecorder: null,
   mediaStream: null,
   recordingChunks: [],
@@ -3608,6 +3614,10 @@ const PageAuditor = {
   waveRafId: null,
   quranData: null,
   quranLoading: null,
+
+  hasTimeLimit(taskType) {
+    return taskType === 'RABT' || taskType === 'MURAJAAH';
+  },
 
   getAttempts(taskType, page) {
     try {
@@ -3804,6 +3814,7 @@ const PageAuditor = {
     this.recording = false;
     this.recordingPaused = false;
     this.recordingPending = false;
+    this.autoStoppedAtLimit = false;
     this.pausedAccumulatedMs = 0;
     this.pauseStartedAt = 0;
     this.recordingChunks = [];
@@ -4005,6 +4016,16 @@ const PageAuditor = {
       const currentAtt = this.getAttempts(taskType, page) || 0;
       this.setAttempts(taskType, page, currentAtt + 1);
 
+      if (this.autoStoppedAtLimit) {
+        const isEnStop = window.I18N && window.I18N.lang === 'en';
+        showToast(
+          isEnStop
+            ? '⏱️ 02:15 limit reached — recording stopped automatically to audit with the Mushaf (1 attempt used).'
+            : '⏱️ انتهى وقت المحاولة (٠٢:١٥) — تم إيقاف التسجيل تلقائياً للمراجعة والمطابقة (احتُسبت محاولة واحدة).',
+          false
+        );
+      }
+
       renderTaskPage(taskType);
       this.scrollAuditReveal();
 
@@ -4021,6 +4042,7 @@ const PageAuditor = {
       }, 50);
     };
 
+    this.autoStoppedAtLimit = false;
     this.recordingStartTime = Date.now();
     this.pausedAccumulatedMs = 0;
     this.pauseStartedAt = 0;
@@ -4041,18 +4063,40 @@ const PageAuditor = {
       return;
     }
 
+    const maxSec = this.hasTimeLimit(taskType) ? this.MAX_RECORDING_SECONDS : 0;
     this.recordingTimerId = setInterval(() => {
-      const timerEl = document.getElementById('stage-recording-timer');
-      if (!timerEl) return;
       const elapsed = this.getElapsedRecordingSeconds();
-      const mm = String(Math.floor(elapsed / 60)).padStart(2, '0');
-      const ss = String(elapsed % 60).padStart(2, '0');
-      timerEl.textContent = `${mm}:${ss}`;
+      const timerEl = document.getElementById('stage-recording-timer');
+      if (timerEl) {
+        const mm = String(Math.floor(elapsed / 60)).padStart(2, '0');
+        const ss = String(elapsed % 60).padStart(2, '0');
+        timerEl.textContent = `${mm}:${ss}`;
+        if (maxSec > 0) {
+          timerEl.classList.toggle('is-warning-limit', (maxSec - elapsed) <= 15);
+        }
+      }
+      if (maxSec > 0) {
+        const remaining = Math.max(0, maxSec - elapsed);
+        const limitEl = document.getElementById('stage-recording-limit');
+        if (limitEl) {
+          const isEnTick = window.I18N && window.I18N.lang === 'en';
+          const remStr = StudioRecorderUI.formatTimer(remaining);
+          const maxStr = StudioRecorderUI.formatTimer(maxSec);
+          limitEl.textContent = isEnTick
+            ? `⏱️ Limit: ${maxStr} · Remaining: ${remStr}`
+            : `⏱️ الحد الأقصى: ${maxStr} · المتبقي: ${remStr}`;
+          limitEl.classList.toggle('is-warning-limit', remaining <= 15);
+        }
+        if (elapsed >= maxSec && this.recording && !this.recordingPaused) {
+          this.stopRecording(taskType, true);
+        }
+      }
     }, 250);
   },
 
-  stopRecording(taskType) {
+  stopRecording(taskType, isAutoLimit = false) {
     if (!this.recording) return;
+    this.autoStoppedAtLimit = Boolean(isAutoLimit);
     this.stopWaveformVisualizer();
     if (this.recordingTimerId) {
       clearInterval(this.recordingTimerId);
@@ -4063,8 +4107,21 @@ const PageAuditor = {
       try {
         recorder.stop();
       } catch (err) {
-        try { recorder.onstop(); } catch (e) {}
+        try { if (typeof recorder.onstop === 'function') recorder.onstop(); } catch (e) {}
       }
+    } else if (recorder && typeof recorder.onstop === 'function') {
+      try { recorder.onstop(); } catch (e) {}
+    } else {
+      this.recording = false;
+      this.recordingPaused = false;
+      this.stage = 'audit';
+      const page = this.currentPage;
+      if (taskType && page != null) {
+        const currentAtt = this.getAttempts(taskType, page) || 0;
+        this.setAttempts(taskType, page, currentAtt + 1);
+      }
+      renderTaskPage(taskType);
+      this.scrollAuditReveal();
     }
   },
 
@@ -4115,9 +4172,19 @@ const PageAuditor = {
         ? `${surahTitle} · ${isEn ? `p.${page}` : `ص ${page}`}`
         : (isEn ? `Page ${page}` : `ص ${page}`);
 
+      const maxSec = this.hasTimeLimit(taskType) ? this.MAX_RECORDING_SECONDS : 0;
+      const remaining = maxSec > 0 ? Math.max(0, maxSec - elapsed) : 0;
+      const limitText = maxSec > 0
+        ? (isEn
+            ? `⏱️ Limit: ${StudioRecorderUI.formatTimer(maxSec)} · Remaining: ${StudioRecorderUI.formatTimer(remaining)}`
+            : `⏱️ الحد الأقصى: ${StudioRecorderUI.formatTimer(maxSec)} · المتبقي: ${StudioRecorderUI.formatTimer(remaining)}`)
+        : '';
+
       return StudioRecorderUI.renderActiveConsole({
         paused: this.recordingPaused,
         elapsedSeconds: elapsed,
+        maxSeconds: maxSec,
+        limitText,
         statusText: this.recordingPaused ? (isEn ? 'Recording paused' : 'التسجيل متوقف مؤقتاً') : (isEn ? 'Live Recording' : 'جارٍ التسجيل المباشر'),
         pagePillText: pageMetaPill,
         pauseLabel,
@@ -4165,7 +4232,11 @@ const PageAuditor = {
       return StudioRecorderUI.renderIdleConsole({
         topPillsHtml: `${attBadge}<span class="studio-page-pill">${pagePillText}</span>`,
         title: isEn ? 'Recite Page from Memory' : 'تسميع الصفحة غيباً',
-        hint: t('rabt_recorder_idle_hint', 'سمّع من حفظك ثم أوقف التسجيل لمطابقة تلاوتك مع المصحف الذكي.'),
+        hint: this.hasTimeLimit(taskType)
+          ? (isEn
+              ? 'Recite from memory (max 02:15 per attempt), then compare with the Mushaf.'
+              : 'سمّع من حفظك (الحد الأقصى ٠٢:١٥ للمحاولة) ثم طابق تلاوتك مع المصحف.')
+          : t('rabt_recorder_idle_hint', 'سمّع من حفظك ثم أوقف التسجيل لمطابقة تلاوتك مع المصحف الذكي.'),
         startBtnHtml: recordBtnHtml,
         revealBtnHtml,
       });
@@ -4218,6 +4289,18 @@ const PageAuditor = {
     }
 
     const isEnAudit = window.I18N && window.I18N.lang === 'en';
+    const autoStopBannerHtml = (this.autoStoppedAtLimit && this.hasTimeLimit(taskType))
+      ? `<div class="studio-autostop-banner" role="status">
+           <span class="studio-autostop-icon">⏱️</span>
+           <div class="studio-autostop-copy">
+             <strong>${isEnAudit ? 'Time limit reached (02:15)' : 'انتهى الحد الزمني للمحاولة (٠٢:١٥)'}</strong>
+             <span>${isEnAudit
+               ? 'Recording stopped automatically so you can listen & audit with the Mushaf without wasting time. Counted as 1 attempt.'
+               : 'تم إيقاف التسجيل تلقائياً لعرض المصحف وتلافي إضاعة الوقت في الصفحة، واحتُسبت محاولة واحدة.'}</span>
+           </div>
+         </div>`
+      : '';
+
     const playbackBoxHtml = StudioRecorderUI.renderPlaybackCard({
       title: t('page_my_recording_label', 'تسجيل تلاوتك:'),
       url: this.recordedAudioUrl,
@@ -4232,6 +4315,7 @@ const PageAuditor = {
     });
 
     return `
+      ${autoStopBannerHtml}
       ${playbackBoxHtml}
 
       <!-- Full Mushaf Page Text for Auditing -->

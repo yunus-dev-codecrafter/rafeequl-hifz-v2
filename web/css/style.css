@@ -8443,6 +8443,69 @@ html[dir="ltr"] .rub-mic-note {
   color: #b45309;
 }
 
+.recording-hero-timer.is-warning-limit {
+  color: #dc2626;
+}
+
+.recording-limit-meta {
+  font-size: 0.78rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-secondary);
+  background: rgba(15, 118, 110, 0.08);
+  border: 1px solid rgba(15, 118, 110, 0.16);
+  border-radius: 999px;
+  padding: 0.18rem 0.65rem;
+}
+
+.recording-limit-meta.is-warning-limit {
+  color: #b91c1c;
+  background: rgba(220, 38, 38, 0.1);
+  border-color: rgba(220, 38, 38, 0.3);
+}
+
+.studio-autostop-banner {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.55rem;
+  padding: 0.65rem 0.85rem;
+  margin-bottom: 0.55rem;
+  border-radius: 12px;
+  background: #fffbeb;
+  border: 1.5px solid #fcd34d;
+  color: #92400e;
+  font-size: 0.83rem;
+  line-height: 1.5;
+}
+
+.studio-autostop-icon {
+  font-size: 1.15rem;
+  line-height: 1.3;
+  flex-shrink: 0;
+}
+
+.studio-autostop-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 0.1rem;
+}
+
+[data-theme="dark"] .recording-hero-timer.is-warning-limit {
+  color: #f87171;
+}
+
+[data-theme="dark"] .recording-limit-meta.is-warning-limit {
+  color: #fca5a5;
+  background: rgba(239, 68, 68, 0.16);
+  border-color: rgba(248, 113, 113, 0.35);
+}
+
+[data-theme="dark"] .studio-autostop-banner {
+  background: rgba(217, 119, 6, 0.14);
+  border-color: rgba(251, 191, 36, 0.4);
+  color: #fde68a;
+}
+
 .recording-wave-bars {
   display: inline-flex;
   align-items: center;
