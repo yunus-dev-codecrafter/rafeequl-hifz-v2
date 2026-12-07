@@ -93,7 +93,7 @@ if (!empty($errors)) {
 }
 
 try {
-    $stmt = $pdo->prepare('SELECT `id`, `user_type`, `current_hifz_page`, `daily_murajaah_target_pages`, COALESCE(`murajaah_days`, 6) AS `murajaah_days`, COALESCE(`rabt_extra_pages`, 0) AS `rabt_extra_pages`, COALESCE(`rabt_base_pages`, 10) AS `rabt_base_pages` FROM `users` WHERE `id` = :id');
+    $stmt = $pdo->prepare('SELECT `id`, `user_type`, `current_hifz_page`, COALESCE(`last_tikrar_page`, 0) AS `last_tikrar_page`, `daily_murajaah_target_pages`, COALESCE(`murajaah_days`, 6) AS `murajaah_days`, COALESCE(`rabt_extra_pages`, 0) AS `rabt_extra_pages`, COALESCE(`rabt_base_pages`, 10) AS `rabt_base_pages` FROM `users` WHERE `id` = :id');
     $stmt->execute([':id' => $userId]);
     $user = $stmt->fetch();
     if (!$user) {
@@ -102,6 +102,7 @@ try {
 
     $effectiveDays = $murajaahDays !== null ? $murajaahDays : (int) $user['murajaah_days'];
     $effectiveCurrent = $currentPage !== null ? $currentPage : (int) $user['current_hifz_page'];
+    $effectiveTikrar = $currentPage !== null ? $currentPage : (int) ($user['last_tikrar_page'] ?? $effectiveCurrent);
     $effectiveType = $userType !== null ? $userType : (string) $user['user_type'];
     $effectiveExtra = (int) $user['rabt_extra_pages'];
     $rabtBase = max(0, min(10, (int) ($user['rabt_base_pages'] ?? 10)));
@@ -112,14 +113,18 @@ try {
     }
 
     // Determine Muraja'ah pool pages
-    $rabtWindow = $rabtBase + $effectiveExtra;
+    $rabtWindow = min(20, $rabtBase + $effectiveExtra);
     $murajaahTotalPages = 0;
     if ($effectiveType === 'COMPLETE') {
         $murajaahTotalPages = 604;
     } elseif ($effectiveType === 'EXISTING' || $effectiveType === 'NEW') {
-        $rabtStart = max(1, min($effectiveCurrent + 1, 604) - ($rabtWindow - 1));
-        if ($rabtStart > 1) {
-            $murajaahTotalPages = $rabtStart - 1;
+        if ($effectiveTikrar >= 1 && $rabtWindow > 0) {
+            $rabtStart = max(1, min($effectiveTikrar, 604) - ($rabtWindow - 1));
+            if ($rabtStart > 1) {
+                $murajaahTotalPages = $rabtStart - 1;
+            }
+        } elseif ($effectiveTikrar >= 1) {
+            $murajaahTotalPages = $effectiveTikrar;
         }
     }
 

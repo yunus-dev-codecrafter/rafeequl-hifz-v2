@@ -356,15 +356,10 @@ try {
     $rabtBase    = max(0, min(10, (int) ($user['rabt_base_pages'] ?? 10)));
     $tafreetCnt  = (int) ($user['tafreet_count'] ?? 0);
 
+    $rabtWindow  = min(20, $rabtBase + $rabtExtra);
+
     // -----------------------------------------------------------------------
-    // Muraja'ah Cycle & Rabt Reset Analysis (Day 7 / Day 11 transition)
-    // -----------------------------------------------------------------------
-    // Days 1 to $murDays: New pages memorized pass Tikrar Ams and enter Rabt
-    // (Rabt expands from rabtBase [10] to rabtBase + $rabtExtra pages: max 16 for 6-day cycle, max 20 for 10-day cycle).
-    // On Day ($murDays + 1) [e.g. Day 7 or Day 11]: The cycle is complete!
-    // 1. If extra pages accumulated ($rabtExtra > 0): they graduate to Muraja'ah and $rabtExtra resets to 0.
-    // 2. If new memorization was paused ($rabtExtra == 0): Rabt reduces by $murDays pages down to 0.
-    // 3. Muraja'ah restarts from Page 1!
+    // Muraja'ah Cycle Analysis (Day N + 1 transition at cycle completion)
     // -----------------------------------------------------------------------
     $mStmt = $pdo->prepare(
         "SELECT `id`, `start_page`, `end_page`, `task_date`
@@ -378,61 +373,34 @@ try {
 
     $tasksInRound = 0;
     $lastCompletedEnd = 0;
+    $roundEarliestDate = null;
     if (!empty($completedMurTasks)) {
         $lastCompletedEnd = (int) $completedMurTasks[0]['end_page'];
         foreach ($completedMurTasks as $mt) {
             $tasksInRound++;
+            $roundEarliestDate = (string) $mt['task_date'];
             if ((int) $mt['start_page'] === 1) {
                 break;
             }
         }
     }
 
-    // Previous pool end before any Rabt release
+    // Pool end of the just-finished (or active) Muraja'ah cycle before any rollover
     $prevPoolEnd = 0;
     if ($utype === 'COMPLETE') {
         $prevPoolEnd = 604;
     } else {
-        $prevRabtWin = $rabtBase + $rabtExtra;
-        $prevPoolEnd = max(0, $lastTikrar - $prevRabtWin);
+        $prevPoolEnd = max(0, $lastTikrar - $rabtWindow);
     }
 
+    // A cycle completes only when all $murDays rounds are done OR all pages
+    // in the current Muraja'ah pool have been reviewed (never prematurely on $rabtExtra).
     $cycleCompleted = false;
     if ($tasksInRound >= $murDays) {
         $cycleCompleted = true;
     } elseif ($prevPoolEnd > 0 && $lastCompletedEnd >= $prevPoolEnd) {
         $cycleCompleted = true;
-    } elseif ($rabtExtra >= $murDays) {
-        $cycleCompleted = true;
     }
-
-    // If cycle completed and today's MURAJAAH task doesn't already exist:
-    $existingMurajaah = findExistingTask($pdo, $userId, 'MURAJAAH', $today);
-    if ($cycleCompleted && $existingMurajaah === null) {
-        if ($rabtExtra > 0) {
-            // Extra pages graduate to Muraja'ah!
-            try {
-                $pdo->prepare("UPDATE `users` SET `rabt_extra_pages` = 0 WHERE `id` = :u")
-                    ->execute([':u' => $userId]);
-            } catch (Throwable $e) {}
-            $rabtExtra = 0;
-        } else {
-            // New memorization was paused/absent: Rabt shrinks by standard daily portion equivalent
-            $newRabtBase = max(0, $rabtBase - $murDays);
-            try {
-                $pdo->prepare("UPDATE `users` SET `rabt_base_pages` = :base WHERE `id` = :u")
-                    ->execute([':base' => $newRabtBase, ':u' => $userId]);
-            } catch (Throwable $e) {}
-            $rabtBase = $newRabtBase;
-        }
-    }
-
-    $rabtWindow = $rabtBase + $rabtExtra;
-
-    // Cycle day progression & projected completion date
-    $currentCycleDay = $cycleCompleted ? 1 : min($murDays, $tasksInRound + 1);
-    $daysRemaining   = max(0, $murDays - $currentCycleDay);
-    $projectedEndDate = date('Y-m-d', strtotime('+' . $daysRemaining . ' days', strtotime($today)));
 
     // Active mistakes -> Task 5 (المعالجة), dynamic only (never persisted)
     $stmt = $pdo->prepare("SELECT COUNT(*) FROM `mistakes` WHERE `user_id` = :id AND `status` = 'ACTIVE'");
@@ -440,86 +408,13 @@ try {
     $activeMistakes = (int) $stmt->fetchColumn();
 
     // -----------------------------------------------------------------------
-    // Fresh ranges per business rules (profile-derived)
-    // -----------------------------------------------------------------------
-
-    $fresh     = [];   // task_type => [start, end]
-
-    if ($utype === 'EXISTING' || $utype === 'NEW') {
-        // When in planned absence, new memorization & yesterday's repetition are paused
-        if (!$isAbsenceDay) {
-            // Task 1 - Hifz Jadid: next page (always active unless finished)
-            if ($current < 604) {
-                $fresh['HIFZ_JADID'] = [$current + 1, $current + 1];
-            }
-
-            // Task 2 - Tikrar Ams (تكرار حفظ الأمس):
-            $existingTikrar = findExistingTask($pdo, $userId, 'TIKRAR_AMS', $today);
-            if ($existingTikrar !== null) {
-                $fresh['TIKRAR_AMS'] = [(int) $existingTikrar['start_page'], (int) $existingTikrar['end_page']];
-            } elseif ($lastTikrar < $current) {
-                $nextTikrarPage = $lastTikrar + 1;
-                // Check if $nextTikrarPage was memorized TODAY in HIFZ_JADID
-                $hstmt = $pdo->prepare(
-                    "SELECT COUNT(*) FROM `daily_task_logs`
-                     WHERE `user_id` = :u AND `task_type` = 'HIFZ_JADID' AND `start_page` = :p AND `task_date` = :d AND `is_completed` = 1"
-                );
-                $hstmt->execute([':u' => $userId, ':p' => $nextTikrarPage, ':d' => $today]);
-                $memorizedToday = ((int) $hstmt->fetchColumn()) > 0;
-
-                if (!$memorizedToday) {
-                    $fresh['TIKRAR_AMS'] = [$nextTikrarPage, $nextTikrarPage];
-                }
-            }
-        }
-
-        // Task 3 - Rabt:
-        // Active as long as rabtWindow > 0 and lastTikrar >= 1
-        $rabtEnd = min($lastTikrar, 604);
-        if ($rabtWindow > 0 && $rabtEnd >= 1) {
-            $rabtStart = max(1, $rabtEnd - ($rabtWindow - 1));
-            $fresh['RABT'] = [$rabtStart, $rabtEnd];
-        }
-    }
-
-    // Task 4 - Muraja'ah range (chunks resolved against logs below)
-    $murajaahTotalPages = 0;
-    if ($utype === 'COMPLETE') {
-        $fresh['MURAJAAH'] = [1, 604];
-        $murajaahTotalPages = 604;
-    } elseif ($utype === 'EXISTING' || $utype === 'NEW') {
-        if ($rabtWindow > 0 && isset($fresh['RABT'])) {
-            $effectiveRabtStart = $fresh['RABT'][0];
-            if ($effectiveRabtStart > 1) {
-                $fresh['MURAJAAH'] = [1, $effectiveRabtStart - 1];
-                $murajaahTotalPages = $effectiveRabtStart - 1;
-            }
-        } elseif ($lastTikrar >= 1) {
-            // When Rabt has completely reduced to 0 during pause, all memorized pages join Muraja'ah
-            $fresh['MURAJAAH'] = [1, $lastTikrar];
-            $murajaahTotalPages = $lastTikrar;
-        }
-    }
-
-    // Calculate daily muraja'ah target based on user's target days (max 6 days)
-    if ($murajaahTotalPages > 0) {
-        $calculatedTarget = (int) ceil($murajaahTotalPages / $murDays);
-        $target = max(1, $calculatedTarget);
-    } else {
-        $target = max(1, (int) $user['daily_murajaah_target_pages']);
-    }
-
-    // -----------------------------------------------------------------------
-    // Reconcile with daily_task_logs (generates AND fetches)
+    // Strict Day-Lock Check (must run BEFORE any cycle rollover mutation or task generation)
     // -----------------------------------------------------------------------
 
     rh_attention_ensure_schema($pdo);
     $pdo->beginTransaction();
     $tasks = [];
 
-    // Strict Day-Lock Check:
-    // If any core task (including compulsory Special Attention when active) from a previous
-    // calendar day is still uncompleted, the day remains locked to that past day.
     $lockStmt = $pdo->prepare(
         "SELECT `task_date` FROM `daily_task_logs`
          WHERE `user_id` = :u
@@ -628,6 +523,124 @@ try {
             }
         }
     }
+
+    $existingMurajaah = findExistingTask($pdo, $userId, 'MURAJAAH', $today);
+
+    // -----------------------------------------------------------------------
+    // Cycle Rollover (ONLY once at the start of a new unlocked day when MURAJAAH restarts)
+    // Graduates accumulated extra pages (rabt_extra_pages) to Muraja'ah while keeping
+    // the newest rabt_base_pages (10) in Rabt for all cycle lengths (1..10 days).
+    // Only shrinks rabt_base_pages if new memorization was genuinely paused for the entire round.
+    // -----------------------------------------------------------------------
+    if (!$dayLocked && $cycleCompleted && $existingMurajaah === null && ($utype === 'EXISTING' || $utype === 'NEW')) {
+        if ($rabtExtra > 0) {
+            try {
+                $pdo->prepare("UPDATE `users` SET `rabt_extra_pages` = 0 WHERE `id` = :u")
+                    ->execute([':u' => $userId]);
+            } catch (Throwable $e) {}
+            $rabtExtra = 0;
+        } elseif ($rabtBase > 0 && $roundEarliestDate !== null) {
+            // Confirm new memorization actually paused across this round before shrinking base Rabt
+            $tikStmt = $pdo->prepare(
+                "SELECT COUNT(*) FROM `daily_task_logs`
+                 WHERE `user_id` = :u AND `task_type` = 'TIKRAR_AMS'
+                   AND `is_completed` = 1 AND `task_date` >= :since"
+            );
+            $tikStmt->execute([':u' => $userId, ':since' => $roundEarliestDate]);
+            $tikrarInRound = (int) $tikStmt->fetchColumn();
+            if ($tikrarInRound === 0) {
+                $newRabtBase = max(0, $rabtBase - $murDays);
+                try {
+                    $pdo->prepare("UPDATE `users` SET `rabt_base_pages` = :base WHERE `id` = :u")
+                        ->execute([':base' => $newRabtBase, ':u' => $userId]);
+                } catch (Throwable $e) {}
+                $rabtBase = $newRabtBase;
+            }
+        }
+    }
+
+    $rabtWindow = min(20, $rabtBase + $rabtExtra);
+
+    // -----------------------------------------------------------------------
+    // Fresh ranges per business rules (profile-derived, post-rollover)
+    // -----------------------------------------------------------------------
+
+    $fresh     = [];   // task_type => [start, end]
+
+    if ($utype === 'EXISTING' || $utype === 'NEW') {
+        // When in planned absence, new memorization & yesterday's repetition are paused
+        if (!$isAbsenceDay) {
+            // Task 1 - Hifz Jadid: next page (always active unless finished)
+            if ($current < 604) {
+                $fresh['HIFZ_JADID'] = [$current + 1, $current + 1];
+            }
+
+            // Task 2 - Tikrar Ams (تكرار حفظ الأمس):
+            $existingTikrar = findExistingTask($pdo, $userId, 'TIKRAR_AMS', $today);
+            if ($existingTikrar !== null) {
+                $fresh['TIKRAR_AMS'] = [(int) $existingTikrar['start_page'], (int) $existingTikrar['end_page']];
+            } elseif ($lastTikrar < $current) {
+                $nextTikrarPage = $lastTikrar + 1;
+                // Check if $nextTikrarPage was memorized TODAY in HIFZ_JADID
+                $hstmt = $pdo->prepare(
+                    "SELECT COUNT(*) FROM `daily_task_logs`
+                     WHERE `user_id` = :u AND `task_type` = 'HIFZ_JADID' AND `start_page` = :p AND `task_date` = :d AND `is_completed` = 1"
+                );
+                $hstmt->execute([':u' => $userId, ':p' => $nextTikrarPage, ':d' => $today]);
+                $memorizedToday = ((int) $hstmt->fetchColumn()) > 0;
+
+                if (!$memorizedToday) {
+                    $fresh['TIKRAR_AMS'] = [$nextTikrarPage, $nextTikrarPage];
+                }
+            }
+        }
+
+        // Task 3 - Rabt:
+        // Active as long as rabtWindow > 0 and lastTikrar >= 1 (capped at 20 pages)
+        $rabtEnd = min($lastTikrar, 604);
+        if ($rabtWindow > 0 && $rabtEnd >= 1) {
+            $rabtStart = max(1, $rabtEnd - ($rabtWindow - 1));
+            $fresh['RABT'] = [$rabtStart, $rabtEnd];
+        }
+    }
+
+    // Task 4 - Muraja'ah range (chunks resolved against logs below)
+    $murajaahTotalPages = 0;
+    if ($utype === 'COMPLETE') {
+        $fresh['MURAJAAH'] = [1, 604];
+        $murajaahTotalPages = 604;
+    } elseif ($utype === 'EXISTING' || $utype === 'NEW') {
+        if ($rabtWindow > 0 && isset($fresh['RABT'])) {
+            $effectiveRabtStart = $fresh['RABT'][0];
+            if ($effectiveRabtStart > 1) {
+                $fresh['MURAJAAH'] = [1, $effectiveRabtStart - 1];
+                $murajaahTotalPages = $effectiveRabtStart - 1;
+            }
+        } elseif ($lastTikrar >= 1) {
+            // When Rabt has completely reduced to 0 during pause, all memorized pages join Muraja'ah
+            $fresh['MURAJAAH'] = [1, $lastTikrar];
+            $murajaahTotalPages = $lastTikrar;
+        }
+    }
+
+    // Calculate daily muraja'ah target based on user's target days
+    if ($murajaahTotalPages > 0) {
+        $calculatedTarget = (int) ceil($murajaahTotalPages / $murDays);
+        $target = max(1, $calculatedTarget);
+    } else {
+        $target = max(1, (int) $user['daily_murajaah_target_pages']);
+    }
+
+    // Cycle day progression & projected completion date
+    if (!$dayLocked && $existingMurajaah !== null && (int) $existingMurajaah['is_completed'] === 1) {
+        $currentCycleDay = min($murDays, max(1, $tasksInRound));
+    } elseif ($dayLocked) {
+        $currentCycleDay = min($murDays, max(1, $tasksInRound));
+    } else {
+        $currentCycleDay = $cycleCompleted ? 1 : min($murDays, $tasksInRound + 1);
+    }
+    $daysRemaining   = max(0, $murDays - $currentCycleDay);
+    $projectedEndDate = date('Y-m-d', strtotime('+' . $daysRemaining . ' days', strtotime($today)));
 
     if ($dayLocked) {
         // DAY LOCK ACTIVE:

@@ -250,7 +250,7 @@ try {
     if ($taskType === 'RABT' && $utype === 'NEW' && $lastTikrar < 1) {
         json_out(400, ['success' => false, 'error' => 'Rabt is not active yet.']);
     }
-    if ($taskType === 'MURAJAAH' && $utype === 'NEW' && $lastTikrar <= 30) {
+    if ($taskType === 'MURAJAAH' && $utype === 'NEW' && $lastTikrar <= $rabtBase) {
         json_out(400, ['success' => false, 'error' => "Muraja'ah is not active yet."]);
     }
 
@@ -434,11 +434,14 @@ try {
                         $rabtBase++;
                         $stmt = $pdo->prepare('UPDATE `users` SET `last_tikrar_page` = :tp, `rabt_base_pages` = :base WHERE `id` = :id');
                         $stmt->execute([':tp' => $newLastTikrar, ':base' => $rabtBase, ':id' => $userId]);
-                    } else {
-                        // Normal cycle expansion
+                    } elseif ($newLastTikrar > $rabtBase && ($rabtBase + $rabtExtra) < 20) {
+                        // Normal cycle expansion (capped at 20 total Rabt pages)
                         $rabtExtra++;
                         $stmt = $pdo->prepare('UPDATE `users` SET `last_tikrar_page` = :tp, `rabt_extra_pages` = :extra WHERE `id` = :id');
                         $stmt->execute([':tp' => $newLastTikrar, ':extra' => $rabtExtra, ':id' => $userId]);
+                    } else {
+                        $stmt = $pdo->prepare('UPDATE `users` SET `last_tikrar_page` = :tp WHERE `id` = :id');
+                        $stmt->execute([':tp' => $newLastTikrar, ':id' => $userId]);
                     }
                     $lastTikrar = $newLastTikrar;
                 }
@@ -464,7 +467,7 @@ try {
                 }
 
                 $frontier   = min($lastTikrar, 604);
-                $rabtWindow = $rabtBase + $rabtExtra;
+                $rabtWindow = min(20, $rabtBase + $rabtExtra);
                 $rabtStart  = max(1, $frontier - max(0, $rabtWindow - 1));
                 $rabtEnd    = $frontier;
 
@@ -569,30 +572,9 @@ try {
                 $row['last_rollover_date'] = $today;
             }
             $affectedTask = $row;
-
-            // If Murajaah task is completed and end_page reaches or exceeds the current Murajaah boundary,
-            // or accumulated extra pages reached the cycle days, roll extra pages into Murajaah and reset rabt_extra_pages to 0.
-            // If new memorization was paused, Rabt reduces by standard cycle portion ($murDays) until 0.
-            if ($taskType === 'MURAJAAH' && $isTaskDone) {
-                $murajaahLimit = 604;
-                if ($utype === 'NEW' || $utype === 'EXISTING') {
-                    $rabtWin = $rabtBase + $rabtExtra;
-                    $murajaahLimit = max(0, $lastTikrar - $rabtWin);
-                }
-                if ($end >= $murajaahLimit || $rabtExtra >= $murDays) {
-                    if ($rabtExtra > 0) {
-                        $pdo->prepare('UPDATE `users` SET `rabt_extra_pages` = 0 WHERE `id` = :id')
-                            ->execute([':id' => $userId]);
-                        $rabtExtra = 0;
-                    } else {
-                        // Memorization paused: reduce Rabt base by standard portion equivalent down to 0
-                        $newRabtBase = max(0, $rabtBase - $murDays);
-                        $pdo->prepare('UPDATE `users` SET `rabt_base_pages` = :base WHERE `id` = :id')
-                            ->execute([':base' => $newRabtBase, ':id' => $userId]);
-                        $rabtBase = $newRabtBase;
-                    }
-                }
-            }
+            // Note: Muraja'ah cycle rollover (releasing rabt_extra_pages to Muraja'ah while
+            // keeping the newest rabt_base_pages = 10 in Rabt) runs once atomically at the start
+            // of the new cycle day in get_daily_tasks.php, avoiding double-deduction and undo issues.
         }
     }
 
