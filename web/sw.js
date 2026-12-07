@@ -1,6 +1,6 @@
 'use strict';
 
-const CACHE_NAME = 'rafeequl-hifz-v61';
+const CACHE_NAME = 'rafeequl-hifz-v62';
 const AUDIO_CACHE = 'rafeequl-hifz-audio-v1';
 const PRECACHE_TIMEOUT_MS = 12000;
 
@@ -141,9 +141,12 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Network-first with Cache fallback for app shell & static assets
+  // Network-first with HTTP cache revalidation for HTML & app shell assets
+  const isHtmlNav = req.mode === 'navigate' || url.pathname.endsWith('.html') || url.pathname.endsWith('/');
+  const fetchPromise = isHtmlNav ? fetch(req, { cache: 'no-cache' }) : fetch(req);
+
   event.respondWith(
-    fetch(req)
+    fetchPromise
       .then((networkRes) => {
         if (networkRes && networkRes.status === 200) {
           const resClone = networkRes.clone();

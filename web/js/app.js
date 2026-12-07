@@ -3603,6 +3603,11 @@ const PageAuditor = {
   mediaStream: null,
   recordingChunks: [],
   recordingTimerId: null,
+  recordingLimitTimerId: null,
+  _stopWatchdogId: null,
+  _stopFinalized: false,
+  _finalizeHandler: null,
+  _visibilityBound: false,
   recordingStartTime: 0,
   pausedAccumulatedMs: 0,
   pauseStartedAt: 0,
@@ -3616,7 +3621,44 @@ const PageAuditor = {
   quranLoading: null,
 
   hasTimeLimit(taskType) {
-    return taskType === 'RABT' || taskType === 'MURAJAAH';
+    const normalized = String(taskType || this.currentTaskType || '').trim().toUpperCase();
+    return normalized === 'RABT' || normalized === 'MURAJAAH';
+  },
+
+  clearLimitTimer() {
+    if (this.recordingLimitTimerId) {
+      clearTimeout(this.recordingLimitTimerId);
+      this.recordingLimitTimerId = null;
+    }
+  },
+
+  scheduleLimitTimer(taskType) {
+    this.clearLimitTimer();
+    const resolvedTaskType = taskType || this.currentTaskType;
+    if (!this.recording || this.recordingPaused || !this.hasTimeLimit(resolvedTaskType)) return;
+    const maxMs = this.MAX_RECORDING_SECONDS * 1000;
+    const remainingMs = Math.max(0, maxMs - this.getElapsedRecordingMs());
+    const session = this.recordingSession;
+    this.recordingLimitTimerId = setTimeout(() => {
+      this.recordingLimitTimerId = null;
+      if (session === this.recordingSession && this.recording && !this.recordingPaused) {
+        this.stopRecording(resolvedTaskType, true);
+      }
+    }, remainingMs);
+  },
+
+  ensureVisibilityGuard() {
+    if (this._visibilityBound) return;
+    this._visibilityBound = true;
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden && this.recording && !this.recordingPaused && this.hasTimeLimit(this.currentTaskType)) {
+        if (this.getElapsedRecordingSeconds() >= this.MAX_RECORDING_SECONDS) {
+          this.stopRecording(this.currentTaskType, true);
+        } else {
+          this.scheduleLimitTimer(this.currentTaskType);
+        }
+      }
+    });
   },
 
   getAttempts(taskType, page) {
@@ -3789,6 +3831,13 @@ const PageAuditor = {
   cleanupRecording(revokeAudio = true) {
     this.recordingSession += 1;
     this.stopWaveformVisualizer();
+    this.clearLimitTimer();
+    if (this._stopWatchdogId) {
+      clearTimeout(this._stopWatchdogId);
+      this._stopWatchdogId = null;
+    }
+    this._stopFinalized = false;
+    this._finalizeHandler = null;
     if (this.recordingTimerId) {
       clearInterval(this.recordingTimerId);
       this.recordingTimerId = null;
@@ -3841,10 +3890,14 @@ const PageAuditor = {
     return !!(this.mediaRecorder && typeof this.mediaRecorder.pause === 'function' && typeof this.mediaRecorder.resume === 'function');
   },
 
-  getElapsedRecordingSeconds() {
+  getElapsedRecordingMs() {
     if (!this.recordingStartTime) return 0;
     const endRef = this.recordingPaused ? (this.pauseStartedAt || Date.now()) : Date.now();
-    return Math.max(0, Math.floor((endRef - this.recordingStartTime - this.pausedAccumulatedMs) / 1000));
+    return Math.max(0, endRef - this.recordingStartTime - this.pausedAccumulatedMs);
+  },
+
+  getElapsedRecordingSeconds() {
+    return Math.max(0, Math.floor(this.getElapsedRecordingMs() / 1000));
   },
 
   updateRecordingDom() {
@@ -3876,6 +3929,7 @@ const PageAuditor = {
         }
         this.pauseStartedAt = 0;
         this.recordingPaused = false;
+        this.scheduleLimitTimer(this.currentTaskType);
         showToast(isEn ? 'Recording resumed ▶️' : 'تمت متابعة التسجيل في نفس المحاولة ▶️', false);
       } else {
         if (this.mediaRecorder.state === 'recording') {
@@ -3883,6 +3937,7 @@ const PageAuditor = {
         }
         this.pauseStartedAt = Date.now();
         this.recordingPaused = true;
+        this.clearLimitTimer();
         showToast(isEn ? 'Recording paused ⏸️' : 'تم إيقاف التسجيل مؤقتاً ⏸️', false);
       }
       this.updateRecordingDom();
@@ -3926,6 +3981,9 @@ const PageAuditor = {
 
   async startRecording(taskType, page) {
     if (this.recording || this.recordingPending) return;
+    this.ensureVisibilityGuard();
+    this.currentTaskType = taskType;
+    this.currentPage = page;
     if (this.shouldEscalate(taskType, page)) {
       await this.performEscalation(taskType, page);
       return;
@@ -3995,7 +4053,20 @@ const PageAuditor = {
       renderTaskPage(taskType);
     };
 
-    recorder.onstop = () => {
+    const finalizeStop = () => {
+      if (this._stopFinalized || session !== this.recordingSession) return;
+      this._stopFinalized = true;
+      if (this._stopWatchdogId) {
+        clearTimeout(this._stopWatchdogId);
+        this._stopWatchdogId = null;
+      }
+      this.clearLimitTimer();
+      if (this.recordingTimerId) {
+        clearInterval(this.recordingTimerId);
+        this.recordingTimerId = null;
+      }
+      this.stopWaveformVisualizer();
+
       const type = (recorder && recorder.mimeType) || mimeType || 'audio/webm';
       if (this.recordingChunks.length) {
         const blob = new Blob(this.recordingChunks, { type });
@@ -4006,7 +4077,13 @@ const PageAuditor = {
         this.mediaStream.getTracks().forEach((track) => track.stop());
         this.mediaStream = null;
       }
+      if (recorder) {
+        recorder.ondataavailable = null;
+        recorder.onstop = null;
+        recorder.onerror = null;
+      }
       this.mediaRecorder = null;
+      this._finalizeHandler = null;
       this.recording = false;
       this.recordingPaused = false;
       this.pausedAccumulatedMs = 0;
@@ -4042,6 +4119,10 @@ const PageAuditor = {
       }, 50);
     };
 
+    this._stopFinalized = false;
+    this._finalizeHandler = finalizeStop;
+    recorder.onstop = finalizeStop;
+
     this.autoStoppedAtLimit = false;
     this.recordingStartTime = Date.now();
     this.pausedAccumulatedMs = 0;
@@ -4055,6 +4136,7 @@ const PageAuditor = {
       stream.getTracks().forEach((track) => track.stop());
       this.mediaStream = null;
       this.mediaRecorder = null;
+      this._finalizeHandler = null;
       this.recording = false;
       this.recordingPaused = false;
       this.stage = 'idle';
@@ -4064,6 +4146,9 @@ const PageAuditor = {
     }
 
     const maxSec = this.hasTimeLimit(taskType) ? this.MAX_RECORDING_SECONDS : 0;
+    if (maxSec > 0) {
+      this.scheduleLimitTimer(taskType);
+    }
     this.recordingTimerId = setInterval(() => {
       const elapsed = this.getElapsedRecordingSeconds();
       const timerEl = document.getElementById('stage-recording-timer');
@@ -4096,31 +4181,46 @@ const PageAuditor = {
 
   stopRecording(taskType, isAutoLimit = false) {
     if (!this.recording) return;
+    const resolvedTaskType = taskType || this.currentTaskType;
     this.autoStoppedAtLimit = Boolean(isAutoLimit);
     this.stopWaveformVisualizer();
+    this.clearLimitTimer();
     if (this.recordingTimerId) {
       clearInterval(this.recordingTimerId);
       this.recordingTimerId = null;
     }
+    const session = this.recordingSession;
+    if (this._stopWatchdogId) {
+      clearTimeout(this._stopWatchdogId);
+      this._stopWatchdogId = null;
+    }
     const recorder = this.mediaRecorder;
     if (recorder && recorder.state !== 'inactive') {
+      this._stopWatchdogId = setTimeout(() => {
+        this._stopWatchdogId = null;
+        if (!this._stopFinalized && session === this.recordingSession && typeof this._finalizeHandler === 'function') {
+          this._finalizeHandler();
+        }
+      }, 600);
       try {
         recorder.stop();
       } catch (err) {
-        try { if (typeof recorder.onstop === 'function') recorder.onstop(); } catch (e) {}
+        if (typeof this._finalizeHandler === 'function') {
+          try { this._finalizeHandler(); } catch (e) {}
+        }
       }
-    } else if (recorder && typeof recorder.onstop === 'function') {
-      try { recorder.onstop(); } catch (e) {}
+    } else if (typeof this._finalizeHandler === 'function') {
+      try { this._finalizeHandler(); } catch (e) {}
     } else {
       this.recording = false;
       this.recordingPaused = false;
       this.stage = 'audit';
       const page = this.currentPage;
-      if (taskType && page != null) {
-        const currentAtt = this.getAttempts(taskType, page) || 0;
-        this.setAttempts(taskType, page, currentAtt + 1);
+      if (resolvedTaskType && page != null) {
+        const currentAtt = this.getAttempts(resolvedTaskType, page) || 0;
+        this.setAttempts(resolvedTaskType, page, currentAtt + 1);
       }
-      renderTaskPage(taskType);
+      renderTaskPage(resolvedTaskType);
       this.scrollAuditReveal();
     }
   },
