@@ -48,6 +48,11 @@
     return !!(window.I18N && I18N.lang === 'en');
   }
 
+  function hifzFormatNum(num) {
+    if (hifzIsEnglish()) return String(num);
+    return String(num).replace(/\d/g, (d) => '٠١٢٣٤٥٦٧٨٩'[Number(d)]);
+  }
+
   function hifzSurahName(id) {
     if (window.I18N && typeof I18N.getSurahName === 'function') {
       const name = I18N.getSurahName(Number(id));
@@ -163,6 +168,7 @@
     quran: null,
     tafsir: null,
     tafsirPage: 0,
+    tafsirLoadedPage: 0,
     state: null,
     loading: false,
     version: 0,
@@ -179,6 +185,8 @@
     recording: false,
     recordingPaused: false,
     recordingPending: false,
+    recordingStopping: false,
+    stopWatchdogTimer: null,
     mediaRecorder: null,
     mediaStream: null,
     recordingChunks: [],
@@ -240,6 +248,7 @@
 
       if (!changed && this.state && this.verses.length) {
         this.verses = this.buildVerses(this.page);
+        this.prevVerse = this.getPreviousPageLastVerse(this.page);
         this.paint();
         return;
       }
@@ -363,12 +372,15 @@
         if (data && data.verses) {
           this.tafsir = data.verses;
           this.tafsirPage = page;
+          this.tafsirLoadedPage = page;
           return this.tafsir;
         }
       } catch (e) {
         console.warn('Failed to load tafsir:', e);
       }
       this.tafsir = this.tafsir || {};
+      this.tafsirPage = page;
+      this.tafsirLoadedPage = page;
       return this.tafsir;
     },
 
@@ -690,6 +702,10 @@
     cleanupRecording() {
       this.recordingSession += 1;
       this.stopWaveformVisualizer();
+      if (this.stopWatchdogTimer) {
+        clearTimeout(this.stopWatchdogTimer);
+        this.stopWatchdogTimer = null;
+      }
       if (this.recordingTimerId) {
         clearInterval(this.recordingTimerId);
         this.recordingTimerId = null;
@@ -715,6 +731,7 @@
       this.recording = false;
       this.recordingPaused = false;
       this.recordingPending = false;
+      this.recordingStopping = false;
       this.pausedAccumulatedMs = 0;
       this.pauseStartedAt = 0;
       this.recordingChunks = [];
@@ -858,20 +875,25 @@
         this.paint();
       };
 
-      recorder.onstop = () => {
+      let finished = false;
+      const finalizeStoppedRecording = (blob) => {
+        if (finished || session !== this.recordingSession) return;
+        finished = true;
+        if (this.stopWatchdogTimer) {
+          clearTimeout(this.stopWatchdogTimer);
+          this.stopWatchdogTimer = null;
+        }
         stream.getTracks().forEach((track) => track.stop());
         if (this.mediaStream === stream) this.mediaStream = null;
-        if (session !== this.recordingSession) return;
-
         if (this.mediaRecorder === recorder) this.mediaRecorder = null;
-        const finalMime = recorder.mimeType || mimeType || 'audio/webm';
-        const blob = new Blob(chunks, { type: finalMime });
-        if (blob.size > 0) {
+
+        if (blob && blob.size > 0) {
           this.recordedAudioUrl = URL.createObjectURL(blob);
         }
 
         this.recording = false;
         this.recordingPaused = false;
+        this.recordingStopping = false;
         this.pausedAccumulatedMs = 0;
         this.pauseStartedAt = 0;
         // On stop recording: verse pops up immediately and audio auto-plays
@@ -901,6 +923,17 @@
             if (p && typeof p.catch === 'function') p.catch(() => {});
           } catch (e) {}
         }
+      };
+
+      recorder.onstop = () => {
+        if (session !== this.recordingSession) {
+          stream.getTracks().forEach((track) => track.stop());
+          if (this.mediaStream === stream) this.mediaStream = null;
+          return;
+        }
+        const finalMime = recorder.mimeType || mimeType || 'audio/webm';
+        const blob = new Blob(chunks, { type: finalMime });
+        finalizeStoppedRecording(blob);
       };
 
       this.recordingStartTime = Date.now();
@@ -937,19 +970,37 @@
     },
 
     stopRecording() {
+      if (this.recordingStopping) return;
+      this.recordingStopping = true;
       this.stopWaveformVisualizer();
       if (this.recordingTimerId) {
         clearInterval(this.recordingTimerId);
         this.recordingTimerId = null;
       }
+      const stopBtn = document.getElementById('btn-stop-record');
+      if (stopBtn) {
+        stopBtn.disabled = true;
+        stopBtn.textContent = '⏳ ' + hifzT('page_recording_finishing', {}, 'جارٍ تجهيز التسجيل…');
+      }
       this.recording = false;
       this.recordingPaused = false;
       const recorder = this.mediaRecorder;
+      const stopSession = this.recordingSession;
       if (recorder && recorder.state !== 'inactive') {
+        if (this.stopWatchdogTimer) clearTimeout(this.stopWatchdogTimer);
+        this.stopWatchdogTimer = setTimeout(() => {
+          if (stopSession === this.recordingSession && this.recordingStopping) {
+            try {
+              if (typeof recorder.onstop === 'function') recorder.onstop();
+            } catch (err) {
+              this.revealDirectly();
+            }
+          }
+        }, 1200);
         try {
           recorder.stop();
         } catch (e) {
-          try { recorder.onstop(); } catch (err) {}
+          try { recorder.onstop(); } catch (err) { this.revealDirectly(); }
         }
         return;
       }
@@ -957,6 +1008,7 @@
         this.mediaStream.getTracks().forEach((track) => track.stop());
         this.mediaStream = null;
       }
+      this.recordingStopping = false;
       const isFinal = this.state.substage === 'final_recording' || this.state.substage === 'final_review';
       if (isFinal) {
         this.state.final_pass = 1;
@@ -1037,13 +1089,20 @@
       if (recPlayer) {
         try { recPlayer.pause(); } catch (e) {}
       }
-      document.querySelectorAll('.consolidation-ayah.is-playing').forEach((el) => {
+      document.querySelectorAll('.consolidation-ayah.is-playing, .hifz-ayah-showcase.is-playing').forEach((el) => {
         el.classList.remove('is-playing');
       });
       const stopQariBtn = document.getElementById('btn-stop-qari');
       if (stopQariBtn) stopQariBtn.classList.add('hidden');
       const qariBtn = document.getElementById('btn-qari-audio');
       if (qariBtn) qariBtn.classList.remove('hidden');
+      const singleBtn = document.getElementById('hifz-play-single');
+      if (singleBtn) {
+        singleBtn.classList.remove('is-playing');
+        const listenLabel = hifzT('hifz_play_verse', {}, 'استماع');
+        singleBtn.innerHTML = `🔊 <span>${hifzEsc(listenLabel)}</span>`;
+        singleBtn.title = listenLabel;
+      }
     },
 
     playQariRange(versesList) {
@@ -1060,6 +1119,15 @@
       if (qariBtn) qariBtn.classList.add('hidden');
       const stopQariBtn = document.getElementById('btn-stop-qari');
       if (stopQariBtn) stopQariBtn.classList.remove('hidden');
+      const singleBtn = document.getElementById('hifz-play-single');
+      if (singleBtn) {
+        singleBtn.classList.add('is-playing');
+        const stopLabel = hifzT('page_stop_audio', {}, 'إيقاف الاستماع');
+        singleBtn.innerHTML = `⏹️ <span>${hifzEsc(stopLabel)}</span>`;
+        singleBtn.title = stopLabel;
+      }
+      const showcase = document.querySelector('.hifz-ayah-showcase');
+      if (showcase) showcase.classList.add('is-playing');
 
       const playAt = (index) => {
         if (!this.playing || index >= versesList.length) {
@@ -1256,37 +1324,61 @@
 
     stats() {
       const totalVerses = this.verses.length;
-      const doneVerses = this.state ? this.state.verses.filter((v) => Number(v) >= 1).length : 0;
-      const finalDone = (this.state && Number(this.state.final_pass) >= 1) ? 1 : 0;
       const totalSteps = totalVerses + 1;
+      if (!this.state) {
+        const isTaskDone = !!(this.task && this.task.is_completed);
+        return {
+          totalVerses,
+          doneVerses: isTaskDone ? totalVerses : 0,
+          finalDone: isTaskDone ? 1 : 0,
+          totalSteps,
+          doneSteps: isTaskDone ? totalSteps : 0,
+          percent: isTaskDone ? 100 : 0,
+        };
+      }
+      const doneVerses = this.state.verses.filter((v) => Number(v) >= 1).length;
+      const finalDone = Number(this.state.final_pass) >= 1 ? 1 : 0;
       const doneSteps = doneVerses + finalDone;
-      const percent = this.state && this.state.complete ? 100 : Math.round((doneSteps / totalSteps) * 100);
+      const percent = this.state.complete ? 100 : Math.round((doneSteps / totalSteps) * 100);
       return { totalVerses, doneVerses, finalDone, totalSteps, doneSteps, percent };
     },
 
     heroHtml() {
       const stats = this.stats();
+      const isEn = hifzIsEnglish();
       const taskTitle = this.isSpecialAttention
-        ? (hifzIsEnglish() ? 'Special Attention Page' : 'صفحة عناية خاصة')
-        : ((hifzIsEnglish() && this.task && this.task.title_en) ? this.task.title_en : ((this.task && this.task.title_ar) || 'الحفظ الجديد'));
+        ? (isEn ? 'Special Attention Page' : 'صفحة عناية خاصة')
+        : ((isEn && this.task && this.task.title_en) ? this.task.title_en : ((this.task && this.task.title_ar) || 'الحفظ الجديد'));
       const rangeHint = (typeof formatPageVerseSummary === 'function')
-        ? formatPageVerseSummary(this.page, hifzIsEnglish())
+        ? formatPageVerseSummary(this.page, isEn)
         : '';
-      const isFinal = this.state.substage === 'final_recording' || this.state.substage === 'final_review';
-      const stepText = isFinal
-        ? hifzT('hifz_stage_final_record', {}, 'التسجيل الختامي للصفحة')
-        : hifzT('hifz_verse_of', { current: this.state.current + 1, total: stats.totalVerses }, `الآية ${this.state.current + 1} من ${stats.totalVerses}`);
+      const juzNum = (typeof getJuzForPage === 'function') ? getJuzForPage(this.page) : 0;
+      const juzLabel = juzNum ? (isEn ? `Juz ${juzNum}` : `الجزء ${hifzFormatNum(juzNum)}`) : '';
+
+      const isDoneAll = !this.state || this.state.complete;
+      const substage = this.state ? this.state.substage : 'complete';
+      const isFinal = substage === 'final_recording' || substage === 'final_review';
+      const currentIdx = this.state ? this.state.current : Math.max(0, stats.totalVerses - 1);
+      const stepText = isDoneAll
+        ? (isEn ? 'Page Mastered ✓' : 'أُتقنت الصفحة ✓')
+        : (isFinal
+          ? hifzT('hifz_stage_final_record', {}, 'التسجيل الختامي للصفحة')
+          : hifzT('hifz_verse_of', { current: currentIdx + 1, total: stats.totalVerses }, `الآية ${currentIdx + 1} من ${stats.totalVerses}`));
       const circ = 2 * Math.PI * 18;
       const offset = circ * (1 - stats.percent / 100);
 
       return `
-        <section class="consolidation-hero hifz-studio-hero">
+        <section class="consolidation-hero hifz-studio-hero ${this.isSpecialAttention ? 'is-attention' : ''}">
+          <div class="hifz-hero-glow" aria-hidden="true"></div>
           <div class="hifz-hero-content">
             <div class="hifz-hero-topline">
-              <span class="consolidation-eyebrow hifz-eyebrow-pill">
-                <span class="hifz-eyebrow-dot" aria-hidden="true"></span>
-                ${hifzEsc(taskTitle)}
-              </span>
+              <div class="hifz-hero-badges">
+                <span class="consolidation-eyebrow hifz-eyebrow-pill">
+                  <span class="hifz-eyebrow-dot" aria-hidden="true"></span>
+                  ${hifzEsc(taskTitle)}
+                </span>
+                ${juzLabel ? `<span class="hifz-juz-pill">${hifzEsc(juzLabel)}</span>` : ''}
+              </div>
               <span class="hifz-sync-pill" id="hifz-sync-status" data-state="${this.syncState}">${hifzEsc(this.syncLabel())}</span>
             </div>
             <h1 class="consolidation-title hifz-hero-title">${hifzEsc(hifzT('hifz_page_title', { page: this.page }, `صفحة ${this.page}`))}</h1>
@@ -1319,19 +1411,16 @@
 
       const steps = [
         {
-          icon: '📖',
           label: isFinal
             ? (hifzIsEnglish() ? 'Verses Mastered' : 'إتقان الآيات')
             : (hifzIsEnglish() ? 'Memorize & Reflect' : 'احفظ وتدبّر'),
         },
         {
-          icon: '🎙️',
           label: isFinal
             ? (hifzIsEnglish() ? 'Final Recitation' : 'التسميع الختامي')
             : (hifzIsEnglish() ? 'Recite From Memory' : 'سمّع غيباً'),
         },
         {
-          icon: '✓',
           label: hifzIsEnglish() ? 'Listen & Audit' : 'طابق وراجع',
         },
       ];
@@ -1382,9 +1471,10 @@
       return `
         <div class="hifz-rail-wrap hifz-studio-rail">
           <div class="hifz-rail-head">
-            <span>${hifzEsc(hifzT('hifz_verse_rail_label', {}, 'آيات الصفحة'))}</span>
+            <span class="hifz-rail-title">${hifzEsc(hifzT('hifz_verse_rail_label', {}, 'آيات الصفحة'))}</span>
             <span class="hifz-rail-progress-pill">${stats.doneVerses}/${total} · ${isFinal ? hifzEsc(hifzT('hifz_stage_final_record', {}, 'التسجيل الختامي')) : hifzEsc(hifzT('hifz_verse_of', { current: active + 1, total }, `${active + 1} من ${total}`))}</span>
           </div>
+          <div class="hifz-rail-meter" aria-hidden="true"><span style="width: ${stats.percent}%;"></span></div>
           <div class="hifz-rail" id="hifz-verse-rail">${chips}${finalChip}</div>
         </div>`;
     },
@@ -1413,14 +1503,14 @@
       }
 
       return `
-        <div class="consolidation-prompt">
-          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.4rem; margin-bottom:0.45rem;">
+        <div class="consolidation-prompt hifz-prompt-card">
+          <div class="hifz-prompt-head">
             <span class="consolidation-prompt-label">${hifzEsc(label)}</span>
-            <span class="consolidation-chip" style="font-size:0.75rem;">${hifzEsc(rangeDesc)}</span>
+            <span class="consolidation-chip hifz-range-chip">${hifzEsc(rangeDesc)}</span>
           </div>
           <div class="consolidation-prompt-words" dir="rtl">
             ${words.map((w) => `<span>${hifzEsc(w)}</span>`).join('')}
-            ${words.length ? `<span style="opacity:0.6;">…</span>` : ''}
+            ${words.length ? `<span class="hifz-prompt-ellipsis">…</span>` : ''}
           </div>
         </div>`;
     },
@@ -1428,59 +1518,105 @@
     recorderBoxHtml(rangeVerses) {
       const isEn = hifzIsEnglish();
       const isFinal = this.state.substage === 'final_recording' || this.state.substage === 'final_review';
-      const first = rangeVerses && rangeVerses[0];
-      const pillLabel = first
-        ? `${first.surahName} · ${isFinal ? (isEn ? `p.${this.page}` : `ص ${this.page}`) : `${isEn ? 'v.' : 'آية'} ${first.ayah}`}`
-        : (isEn ? `Page ${this.page}` : `ص ${this.page}`);
+      const targetVerse = this.verses[this.state.current] || (rangeVerses && rangeVerses[rangeVerses.length - 1]);
+      const pillLabel = isFinal
+        ? `${targetVerse ? targetVerse.surahName : ''} · ${isEn ? `Page ${this.page}` : `ص ${this.page}`}`.replace(/^ · /, '')
+        : (targetVerse
+          ? `${targetVerse.surahName} · ${isEn ? 'v.' : 'آية'} ${targetVerse.ayah}`
+          : (isEn ? `Page ${this.page}` : `ص ${this.page}`));
 
       if (this.recording) {
         const pauseLabel = this.recordingPaused
           ? (isEn ? 'Resume' : 'متابعة التسجيل')
           : (isEn ? 'Pause' : 'إيقاف مؤقت');
+        const statusText = this.recordingPaused ? (isEn ? 'Recording paused' : 'التسجيل متوقف مؤقتاً') : (isEn ? 'Live Recording' : 'جارٍ التسجيل المباشر');
+        const stopLabel = hifzT('page_stop_recording', {}, 'إيقاف التسجيل وعرض الصفحة');
+        const pauseNote = isEn ? 'Pause anytime during interruptions without losing progress.' : 'يمكنك الإيقاف المؤقت عند أي انشغال ثم المتابعة في نفس التسجيل';
+
         if (window.StudioRecorderUI && typeof StudioRecorderUI.renderActiveConsole === 'function') {
           return StudioRecorderUI.renderActiveConsole({
             paused: this.recordingPaused,
             elapsedSeconds: this.getElapsedRecordingSeconds(),
-            statusText: this.recordingPaused ? (isEn ? 'Recording paused' : 'التسجيل متوقف مؤقتاً') : (isEn ? 'Live Recording' : 'جارٍ التسجيل المباشر'),
+            statusText,
             pagePillText: pillLabel,
             pauseLabel,
-            stopLabel: hifzT('page_stop_recording', {}, 'إيقاف التسجيل وعرض المصحف للمراجعة'),
-            pauseNote: isEn ? 'Pause anytime during interruptions without losing progress.' : 'يمكنك الإيقاف المؤقت عند أي انشغال ثم المتابعة في نفس التسجيل',
+            stopLabel,
+            pauseNote,
             stopBtnId: 'btn-stop-record',
           });
         }
+
+        // Self-contained fallback if StudioRecorderUI is unavailable — single stop button only.
+        return `
+          <div class="consolidation-recorder-box studio-recording-card">
+            <div class="recorder-state recorder-state-active" style="align-items:center; text-align:center;">
+              <div class="studio-card-top-pills">
+                <div class="recording-pulse-badge" id="stage-recording-badge">
+                  <span class="recording-dot"></span>
+                  <span id="stage-recording-status-text">${hifzEsc(statusText)}</span>
+                </div>
+                <span class="studio-page-pill">${hifzEsc(pillLabel)}</span>
+              </div>
+              <div class="recording-timer" id="stage-recording-timer">00:00</div>
+              <div class="recording-dual-controls">
+                <button type="button" class="btn btn-danger btn-stop-record" id="btn-stop-record">
+                  ⏹️ ${hifzEsc(stopLabel)}
+                </button>
+              </div>
+            </div>
+          </div>`;
       }
 
-      if (this.state.substage === 'memorize') {
-        if (window.StudioRecorderUI && typeof StudioRecorderUI.renderIdleConsole === 'function') {
-          return StudioRecorderUI.renderIdleConsole({
-            topPillsHtml: `<span class="studio-page-pill">${hifzEsc(pillLabel)}</span>`,
-            title: isEn ? 'Memorize & Recite' : 'احفظ الآية ثم سمّع غيباً',
-            hint: hifzT('hifz_read_memorize_hint', {}, 'اقرأ الآية وتدبرها واحفظها جيداً. عند الانتهاء، اضغط على زر التسجيل أدناه لتسميعها غيباً:'),
-            startBtnHtml: `
-              <button type="button" class="btn btn-success btn-record-main" id="btn-start-memorized">
-                🎙️ ${hifzEsc(hifzT('hifz_btn_memorized_record', {}, 'أتممت الحفظ — تسجيل التلاوة'))}
-              </button>`,
-          });
-        }
+      if (this.recordingPending) {
+        return `
+          <div class="consolidation-recorder-box studio-ready-card hifz-pending-card">
+            <div class="recorder-state recorder-state-idle" style="align-items: center; text-align: center; width:100%;">
+              <div class="studio-card-top-pills">
+                <span class="studio-page-pill">${hifzEsc(pillLabel)}</span>
+              </div>
+              <div class="consolidation-spinner" aria-hidden="true"></div>
+              <h3 class="studio-ready-title">${hifzEsc(hifzT('page_mic_requesting', {}, 'جارٍ تجهيز الميكروفون…'))}</h3>
+              <p class="hint studio-ready-hint">${hifzEsc(isEn ? 'Allow microphone permission in your browser prompt to start recording.' : 'اسمح بإذن الميكروفون في نافذة المتصفح لبدء التسجيل.')}</p>
+              <div class="consolidation-actions studio-ready-actions">
+                <button type="button" class="btn btn-ghost studio-reveal-btn" id="btn-reveal-direct">
+                  📖 ${hifzEsc(hifzT('page_reveal_without_record', {}, 'كشف الآيات مباشرة بدون تسجيل'))}
+                </button>
+              </div>
+            </div>
+          </div>`;
       }
 
       if (this.state.substage === 'recording' || this.state.substage === 'final_recording') {
+        const title = isFinal ? (isEn ? 'Final Page Recitation' : 'التسجيل الختامي للصفحة') : (isEn ? 'Recite From Memory' : 'تسميع التلاوة غيباً');
+        const hint = hifzT('hifz_record_hint', {}, 'اقرأ من ذاكرتك أثناء التسجيل، ثم أوقف التسجيل لتستمع لتلاوتك وتقارنها بالمصحف.');
+        const startBtnHtml = `
+          <button type="button" class="btn btn-primary btn-record-main" id="btn-start-record">
+            🎙️ ${hifzEsc(hifzT('page_start_recording', {}, 'ابدأ تسجيل التلاوة الآن'))}
+          </button>`;
+        const revealBtnHtml = `
+          <button type="button" class="btn btn-ghost studio-reveal-btn" id="btn-reveal-direct">
+            📖 ${hifzEsc(hifzT('page_reveal_without_record', {}, 'كشف الآيات مباشرة بدون تسجيل'))}
+          </button>`;
+
         if (window.StudioRecorderUI && typeof StudioRecorderUI.renderIdleConsole === 'function') {
           return StudioRecorderUI.renderIdleConsole({
             topPillsHtml: `<span class="studio-page-pill">${hifzEsc(pillLabel)}</span>`,
-            title: isFinal ? (isEn ? 'Final Page Recitation' : 'التسجيل الختامي للصفحة') : (isEn ? 'Recite From Memory' : 'تسميع التلاوة غيباً'),
-            hint: hifzT('hifz_record_hint', {}, 'اقرأ من ذاكرتك أثناء التسجيل، ثم أوقف التسجيل لتستمع لتلاوتك وتقارنها بالمصحف.'),
-            startBtnHtml: `
-              <button type="button" class="btn btn-primary btn-record-main" id="btn-start-record"${this.recordingPending ? ' disabled' : ''}>
-                🎙️ ${hifzEsc(hifzT('page_start_recording', {}, 'ابدأ تسجيل التلاوة الآن'))}
-              </button>`,
-            revealBtnHtml: `
-              <button type="button" class="btn btn-ghost studio-reveal-btn" id="btn-reveal-direct">
-                📖 ${hifzEsc(hifzT('page_reveal_without_record', {}, 'كشف الآيات مباشرة بدون تسجيل'))}
-              </button>`,
+            title,
+            hint,
+            startBtnHtml,
+            revealBtnHtml,
           });
         }
+
+        return `
+          <div class="consolidation-recorder-box studio-ready-card">
+            <div class="recorder-state recorder-state-idle" style="align-items:center; text-align:center; width:100%;">
+              <div class="studio-card-top-pills"><span class="studio-page-pill">${hifzEsc(pillLabel)}</span></div>
+              <h3 class="studio-ready-title">${hifzEsc(title)}</h3>
+              <p class="hint studio-ready-hint">${hifzEsc(hint)}</p>
+              <div class="consolidation-actions studio-ready-actions">${startBtnHtml}${revealBtnHtml}</div>
+            </div>
+          </div>`;
       }
 
       // substage === 'review' or 'final_review'
@@ -1507,35 +1643,51 @@
         });
       }
 
-      return '';
+      return `
+        <div class="consolidation-recorder-box">
+          <div class="playback-sub-actions" style="display:flex; gap:0.5rem; flex-wrap:wrap;">${subActionsHtml}</div>
+        </div>`;
     },
 
     mushafRangeHtml(rangeVerses) {
+      const isEn = hifzIsEnglish();
+      const isFinal = this.state.substage === 'final_recording' || this.state.substage === 'final_review';
+      const targetVerse = this.verses[this.state.current];
+
       return `
-        <div id="recitation-page" class="consolidation-page-text" dir="rtl">
+        <div id="recitation-page" class="consolidation-page-text hifz-audit-mushaf" dir="rtl">
           ${rangeVerses.map((v) => {
             const isPrev = !!v.isPrevPage;
+            const isTarget = !isFinal && !isPrev && targetVerse && v.key === targetVerse.key;
             const refTitle = isPrev
               ? `${hifzT('hifz_prev_page_verse_badge', {}, 'آخر آية من الصفحة السابقة')} (ص ${v.page}) • ${v.surahName} ${hifzT('page_ayah_word', {}, 'آية')} ${v.ayah}`
               : `${v.surahName} • ${hifzT('page_ayah_word', {}, 'آية')} ${v.ayah}`;
             return `
-              <div class="consolidation-ayah ${isPrev ? 'is-prev-page-ayah' : ''}" data-ayah-key="${hifzEsc(v.key)}">
-                <div class="consolidation-ayah-ref" style="${isPrev ? 'color: #b45309; font-weight: 700;' : ''}">
-                  ${isPrev ? '🏷️ ' : ''}${hifzEsc(refTitle)}
+              <div class="consolidation-ayah ${isPrev ? 'is-prev-page-ayah' : ''} ${isTarget ? 'is-target-ayah' : ''}" data-ayah-key="${hifzEsc(v.key)}">
+                <div class="hifz-audit-ayah-head">
+                  <div class="consolidation-ayah-ref" style="${isPrev ? 'color: #b45309; font-weight: 700;' : ''}">
+                    ${isPrev ? '🏷️ ' : ''}${hifzEsc(refTitle)}
+                  </div>
+                  ${isTarget ? `<span class="hifz-target-badge">✨ ${hifzEsc(isEn ? 'New Ayah' : 'الآية الجديدة')}</span>` : ''}
                 </div>
-                <p>${hifzEsc(v.text || '…')}</p>
+                <p>${hifzEsc(v.text || '…')} <span class="hifz-ayah-end">﴿${hifzFormatNum(v.ayah)}﴾</span></p>
               </div>`;
           }).join('')}
         </div>`;
     },
 
     actionsHtml() {
+      // During active or pending recording, keep the UI 100% focused on the
+      // single Stop/Pause controls in StudioRecorderUI — zero duplicate red buttons
+      // and no Mushaf-peek temptation mid-recitation.
+      if (this.recording || this.recordingPending) {
+        return '';
+      }
+
       const substage = this.state.substage;
       const total = this.verses.length;
       const current = this.state.current;
 
-      // In recording / final_recording, the StudioRecorderUI card already holds
-      // the single primary Start / Pause / Stop control — never render a duplicate button.
       let primaryBtn = '';
       if (substage === 'memorize') {
         primaryBtn = `
@@ -1575,7 +1727,7 @@
             <button type="button" id="btn-view-mushaf" class="btn-mushaf-view stage-icon-btn" title="${hifzEsc(hifzT('btn_view_mushaf', {}, 'عرض المصحف'))}">
               📖 ${hifzEsc(hifzT('btn_view_mushaf', {}, 'المصحف'))}
             </button>
-            <button type="button" id="btn-open-mistake" class="btn btn-danger stage-icon-btn" title="${hifzEsc(hifzT('btn_open_mistake', {}, 'تسجيل خطأ'))}">
+            <button type="button" id="btn-open-mistake" class="btn hifz-mistake-btn stage-icon-btn" title="${hifzEsc(hifzT('btn_open_mistake', {}, 'تسجيل خطأ'))}">
               🔴 ${hifzEsc(hifzT('btn_open_mistake', {}, 'تسجيل خطأ'))}
             </button>
           </div>
@@ -1583,6 +1735,7 @@
     },
 
     stageMemorizeHtml() {
+      const isEn = hifzIsEnglish();
       const verse = this.verses[this.state.current];
       const isFirst = this.state.current === 0;
       const title = `${verse.surahName} · ${hifzT('page_ayah_word', {}, 'الآية')} ${verse.ayah}`;
@@ -1592,52 +1745,75 @@
 
       const tafsirEntry = this.tafsir && this.tafsir[verse.key];
       const tafsirText = tafsirEntry
-        ? (hifzIsEnglish() ? (tafsirEntry.en || tafsirEntry.ar) : (tafsirEntry.ar || tafsirEntry.en))
+        ? (isEn ? (tafsirEntry.en || tafsirEntry.ar) : (tafsirEntry.ar || tafsirEntry.en))
         : '';
+      const tafsirUnavailable = isEn
+        ? 'Brief tafsir is not available for this ayah right now.'
+        : 'التفسير المختصر غير متاح لهذه الآية حالياً.';
 
-      if (!tafsirText) {
+      if (!tafsirText && this.tafsirLoadedPage !== this.page) {
+        const reqPage = this.page;
+        const reqKey = verse.key;
         setTimeout(() => {
-          this.loadTafsir(this.page).then(() => {
-            const entry = this.tafsir && this.tafsir[verse.key];
+          this.loadTafsir(reqPage).then(() => {
+            if (this.page !== reqPage) return;
+            const entry = this.tafsir && this.tafsir[reqKey];
             const txt = entry ? (hifzIsEnglish() ? (entry.en || entry.ar) : (entry.ar || entry.en)) : '';
             const el = document.getElementById('hifz-tafsir-text');
-            if (el && txt) el.textContent = txt;
-          }).catch(() => {});
+            if (el) el.textContent = txt || (hifzIsEnglish() ? 'Brief tafsir is not available for this ayah right now.' : 'التفسير المختصر غير متاح لهذه الآية حالياً.');
+          }).catch(() => {
+            const el = document.getElementById('hifz-tafsir-text');
+            if (el) el.textContent = hifzIsEnglish() ? 'Brief tafsir is not available for this ayah right now.' : 'التفسير المختصر غير متاح لهذه الآية حالياً.';
+          });
         }, 50);
       }
 
-      const listenLabel = hifzT('hifz_play_verse', {}, 'استماع');
+      const listenLabel = this.playing
+        ? hifzT('page_stop_audio', {}, 'إيقاف الاستماع')
+        : hifzT('hifz_play_verse', {}, 'استماع');
       const toggleLabel = this.textHidden
         ? hifzT('hifz_show_text', {}, 'إظهار النص')
         : hifzT('hifz_hide_text', {}, 'إخفاء للاختبار');
+
+      const linkChainText = !isFirst && this.prevVerse
+        ? (isEn
+          ? `Cumulative link next: recite from p.${this.prevVerse.page} (${this.prevVerse.surahName} ${this.prevVerse.ayah}) through this ayah.`
+          : `الربط التراكمي التالي: ستُسمّع غيباً من آخر آية في ص ${this.prevVerse.page} (${this.prevVerse.surahName} ${this.prevVerse.ayah}) حتى هذه الآية.`)
+        : '';
 
       return `
         <section class="consolidation-stage hifz-studio-stage is-memorize">
           <div class="hifz-stage-banner">
             <div class="hifz-stage-title-wrap">
-              <span class="hifz-stage-kicker">${hifzEsc(hifzIsEnglish() ? 'Ayah Focus' : 'التركيز على الآية')}</span>
+              <span class="hifz-stage-kicker">${hifzEsc(isEn ? 'Ayah Focus' : 'التركيز على الآية')}</span>
               <h2>${hifzEsc(title)}</h2>
               <p class="hint">${hifzEsc(hint)}</p>
             </div>
             <div class="hifz-verse-tools">
-              <button type="button" id="hifz-play-single" class="btn btn-ghost btn-sm hifz-tool-pill" title="${hifzEsc(listenLabel)}">
-                🔊 <span>${hifzEsc(listenLabel)}</span>
+              <button type="button" id="hifz-play-single" class="btn btn-ghost btn-sm hifz-tool-pill${this.playing ? ' is-playing' : ''}" title="${hifzEsc(listenLabel)}">
+                ${this.playing ? '⏹️' : '🔊'} <span>${hifzEsc(listenLabel)}</span>
               </button>
-              <button type="button" id="hifz-toggle-text" class="btn btn-ghost btn-sm hifz-tool-pill">
+              <button type="button" id="hifz-toggle-text" class="btn btn-ghost btn-sm hifz-tool-pill${this.textHidden ? ' is-active' : ''}">
                 👁️ <span>${hifzEsc(toggleLabel)}</span>
               </button>
             </div>
           </div>
 
-          <div class="hifz-ayah-showcase" dir="rtl">
+          <div class="hifz-ayah-showcase${this.playing ? ' is-playing' : ''}" dir="rtl">
             <div class="hifz-ayah-ornament" aria-hidden="true">
-              <span>${hifzEsc(verse.surahName)} · ﴿${verse.ayah}﴾</span>
+              <span>${hifzEsc(verse.surahName)} · ﴿${hifzFormatNum(verse.ayah)}﴾</span>
             </div>
             <p class="hifz-verse-text ${this.textHidden ? 'is-hidden' : ''}" id="hifz-verse-text">
-              ${hifzEsc(verse.text || '…')} <span class="hifz-ayah-end">﴿${verse.ayah}﴾</span>
+              ${hifzEsc(verse.text || '…')} <span class="hifz-ayah-end">﴿${hifzFormatNum(verse.ayah)}﴾</span>
             </p>
             ${this.textHidden ? `
-              <div class="hifz-hidden-cue">${hifzEsc(hifzIsEnglish() ? 'Tap blurred text to reveal' : 'انقر على النص المظلل لإظهار الآية')}</div>
+              <div class="hifz-hidden-cue">${hifzEsc(isEn ? 'Tap blurred text to reveal' : 'انقر على النص المظلل لإظهار الآية')}</div>
+            ` : ''}
+            ${linkChainText ? `
+              <div class="hifz-link-cue" dir="${isEn ? 'ltr' : 'rtl'}">
+                <span aria-hidden="true">🔗</span>
+                <span>${hifzEsc(linkChainText)}</span>
+              </div>
             ` : ''}
           </div>
 
@@ -1648,7 +1824,7 @@
               <span class="hifz-tafsir-ref">${hifzEsc(verse.surahName)} • ${hifzEsc(hifzT('page_ayah_word', {}, 'الآية'))} ${verse.ayah}</span>
             </div>
             <div class="hifz-tafsir-body">
-              <p class="hifz-tafsir-text" id="hifz-tafsir-text">${hifzEsc(tafsirText || hifzT('hifz_tafsir_loading', {}, 'جاري تحميل التفسير…'))}</p>
+              <p class="hifz-tafsir-text" id="hifz-tafsir-text">${hifzEsc(tafsirText || (this.tafsirLoadedPage === this.page ? tafsirUnavailable : hifzT('hifz_tafsir_loading', {}, 'جاري تحميل التفسير…')))}</p>
             </div>
             <div class="hifz-tafsir-footer">
               <span class="hifz-tafsir-source">${hifzEsc(hifzT('hifz_mukhtasar_source', {}, 'مركز تفسير للدراسات القرآنية'))}</span>
@@ -1707,8 +1883,9 @@
 
     completeHtml() {
       const total = this.verses.length;
+      const isEn = hifzIsEnglish();
       const description = this.isSpecialAttention
-        ? (hifzIsEnglish()
+        ? (isEn
           ? `Page ${this.page} mastered and ready to be removed from Special Attention.`
           : `أتممت إتقان صفحة ${this.page} كاملة (${total} آية) وسجلت تلاوتها، وجاهزة للإزالة من صفحات العناية الخاصة.`)
         : hifzT(
@@ -1717,13 +1894,17 @@
             `بارك الله فيك! أتممت حفظ صفحة ${this.page} كاملة (${total} آية) وسجلت تلاوتها بنجاح.`
           );
       return `
-        <section class="consolidation-stage">
-          <div class="consolidation-success" role="status">
-            <div class="consolidation-success-icon" aria-hidden="true">✓</div>
-            <h2>${hifzEsc(this.isSpecialAttention ? (hifzIsEnglish() ? 'Page Mastered' : 'تم إتقان الصفحة') : hifzT('hifz_completed_title', {}, 'تم إتمام الحفظ الجديد'))}</h2>
+        <section class="consolidation-stage hifz-studio-stage is-complete">
+          <div class="consolidation-success hifz-complete-hero" role="status">
+            <div class="consolidation-success-icon hifz-complete-emblem" aria-hidden="true">✓</div>
+            <h2>${hifzEsc(this.isSpecialAttention ? (isEn ? 'Page Mastered' : 'تم إتقان الصفحة') : hifzT('hifz_completed_title', {}, 'تم إتمام الحفظ الجديد'))}</h2>
             <p>${hifzEsc(description)}</p>
+            <div class="hifz-complete-stats">
+              <span>📖 ${hifzEsc(isEn ? `${total} Ayahs` : `${total} آية`)}</span>
+              <span>🎙️ ${hifzEsc(isEn ? 'Final Recitation Complete' : 'التسميع الختامي مكتمل')}</span>
+            </div>
           </div>
-          <div class="consolidation-actions" style="justify-content: center; margin-top: 1.2rem;">
+          <div class="consolidation-actions" style="justify-content: center; margin-top: 1.1rem;">
             ${this.isSpecialAttention ? `
               <button type="button" id="btn-attention-done-back" class="btn btn-primary btn-block">
                 ${hifzEsc(hifzT('back_to_attention', {}, 'العودة لقائمة العناية الخاصة'))}
@@ -1777,13 +1958,17 @@
           );
       container.innerHTML = `
         ${this.heroHtml()}
-        <section class="consolidation-stage">
-          <div class="consolidation-success" role="status">
-            <div class="consolidation-success-icon" aria-hidden="true">✓</div>
+        <section class="consolidation-stage hifz-studio-stage is-complete">
+          <div class="consolidation-success hifz-complete-hero" role="status">
+            <div class="consolidation-success-icon hifz-complete-emblem" aria-hidden="true">✓</div>
             <h2>${hifzEsc(this.isSpecialAttention ? (hifzIsEnglish() ? 'Page Mastered' : 'تم إتقان الصفحة') : hifzT('hifz_completed_title', {}, 'تم إتمام الحفظ الجديد'))}</h2>
             <p>${hifzEsc(description)}</p>
+            <div class="hifz-complete-stats">
+              <span>📖 ${hifzEsc(hifzIsEnglish() ? `${total} Ayahs` : `${total} آية`)}</span>
+              <span>✓ ${hifzEsc(hifzIsEnglish() ? 'Page Completed' : 'صفحة مكتملة')}</span>
+            </div>
           </div>
-          <div class="consolidation-actions" style="justify-content: center; margin-top: 1.2rem;">
+          <div class="consolidation-actions" style="justify-content: center; margin-top: 1.1rem;">
             ${this.isSpecialAttention ? `
               <button type="button" id="btn-attention-done-back" class="btn btn-primary btn-block">
                 ${hifzEsc(hifzT('back_to_attention', {}, 'العودة لقائمة العناية الخاصة'))}
@@ -1866,10 +2051,14 @@
       const stopQariBtn = document.getElementById('btn-stop-qari');
       if (stopQariBtn) stopQariBtn.addEventListener('click', () => this.stopAudio());
 
-      // Play single verse in memorize stage
+      // Play / stop single verse in memorize stage
       const playSingleBtn = document.getElementById('hifz-play-single');
       if (playSingleBtn) {
         playSingleBtn.addEventListener('click', () => {
+          if (this.playing) {
+            this.stopAudio();
+            return;
+          }
           const v = this.verses[this.state.current];
           if (v) this.playQariRange([v]);
         });
@@ -1941,6 +2130,7 @@
         const label = this.textHidden
           ? hifzT('hifz_show_text', {}, 'إظهار النص')
           : hifzT('hifz_hide_text', {}, 'إخفاء للاختبار');
+        toggle.classList.toggle('is-active', this.textHidden);
         toggle.innerHTML = `👁️ <span>${hifzEsc(label)}</span>`;
       }
       const showcase = text ? text.closest('.hifz-ayah-showcase') : null;
@@ -1950,7 +2140,9 @@
           const cue = document.createElement('div');
           cue.className = 'hifz-hidden-cue';
           cue.textContent = hifzIsEnglish() ? 'Tap blurred text to reveal' : 'انقر على النص المظلل لإظهار الآية';
-          showcase.appendChild(cue);
+          const linkCue = showcase.querySelector('.hifz-link-cue');
+          if (linkCue) showcase.insertBefore(cue, linkCue);
+          else showcase.appendChild(cue);
         } else if (!this.textHidden && existingCue) {
           existingCue.remove();
         }
