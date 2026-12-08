@@ -9115,5 +9115,469 @@ html[dir="ltr"] .rub-mic-note {
   padding: 0.55rem 1rem !important;
 }
 
+/* ==========================================================================
+   Hifz Studio Redesign (Modern Memorize -> Recite -> Audit Experience)
+   ========================================================================== */
+
+.hifz-studio-hero {
+  position: relative;
+  overflow: hidden;
+  border-radius: 22px;
+  padding: 1.15rem 1.35rem;
+  background:
+    radial-gradient(circle at 12% 18%, rgba(16, 185, 129, 0.16), transparent 55%),
+    linear-gradient(135deg, rgba(15, 118, 110, 0.11), rgba(217, 119, 6, 0.05) 60%, var(--card));
+  border: 1.5px solid rgba(15, 118, 110, 0.22);
+  box-shadow: 0 10px 30px rgba(15, 118, 110, 0.08);
+  margin: 0.85rem 0 0.75rem;
+}
+
+.hifz-hero-content {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+.hifz-hero-topline {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+}
+
+.hifz-eyebrow-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.22rem 0.65rem;
+  border-radius: 999px;
+  background: rgba(16, 185, 129, 0.14);
+  border: 1px solid rgba(16, 185, 129, 0.28);
+  color: #047857;
+  font-size: 0.76rem;
+  font-weight: 800;
+}
+
+.hifz-eyebrow-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #10b981;
+  box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.22);
+}
+
+.hifz-sync-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.18rem 0.58rem;
+  border-radius: 999px;
+  font-size: 0.71rem;
+  font-weight: 700;
+  background: var(--card);
+  border: 1px solid var(--line);
+  color: var(--ink-secondary);
+}
+
+.hifz-sync-pill[data-state="synced"] {
+  color: #047857;
+  border-color: rgba(16, 185, 129, 0.28);
+  background: rgba(16, 185, 129, 0.08);
+}
+
+.hifz-sync-pill[data-state="pending"] {
+  color: #b45309;
+  border-color: rgba(245, 158, 11, 0.32);
+  background: rgba(245, 158, 11, 0.1);
+}
+
+.hifz-sync-pill[data-state="error"],
+.hifz-sync-pill[data-state="local"] {
+  color: #b91c1c;
+  border-color: rgba(239, 68, 68, 0.28);
+  background: rgba(239, 68, 68, 0.08);
+}
+
+.hifz-hero-title {
+  margin: 0.1rem 0 0 !important;
+  letter-spacing: -0.01em;
+}
+
+.hifz-hero-subrow {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+}
+
+.hifz-hero-ref {
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: var(--ink-secondary);
+}
+
+.hifz-hero-step-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.18rem 0.6rem;
+  border-radius: 8px;
+  background: rgba(15, 118, 110, 0.1);
+  color: var(--accent, #0f766e);
+  font-size: 0.75rem;
+  font-weight: 800;
+}
+
+.hifz-hero-ring {
+  width: 82px;
+  height: 82px;
+}
+
+.hifz-ring-center {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  line-height: 1.05;
+}
+
+.hifz-ring-center strong {
+  font-size: 0.96rem;
+  font-weight: 800;
+  color: var(--accent, #0f766e);
+}
+
+.hifz-ring-center span {
+  font-size: 0.66rem;
+  font-weight: 700;
+  color: var(--muted);
+  margin-top: 0.1rem;
+}
+
+/* 3-Step Flow Stepper */
+.hifz-phase-stepper {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.4rem;
+  padding: 0.55rem 0.85rem;
+  margin-bottom: 0.75rem;
+  border-radius: 16px;
+  background: var(--card);
+  border: 1px solid var(--line);
+  box-shadow: var(--shadow-sm);
+}
+
+.hifz-phase-step {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.42rem;
+  min-width: 0;
+  color: var(--muted);
+  font-size: 0.78rem;
+  font-weight: 700;
+  transition: color 0.18s ease;
+}
+
+.hifz-phase-badge {
+  width: 24px;
+  height: 24px;
+  flex: 0 0 auto;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.74rem;
+  font-weight: 800;
+  background: var(--line-subtle);
+  color: var(--ink-secondary);
+  border: 1px solid var(--line);
+}
+
+.hifz-phase-label {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.hifz-phase-step.is-active {
+  color: var(--accent, #0f766e);
+  font-weight: 800;
+}
+
+.hifz-phase-step.is-active .hifz-phase-badge {
+  background: var(--accent, #0f766e);
+  color: #ffffff;
+  border-color: var(--accent, #0f766e);
+  box-shadow: 0 0 0 4px rgba(15, 118, 110, 0.16);
+}
+
+.hifz-phase-step.is-done {
+  color: #047857;
+}
+
+.hifz-phase-step.is-done .hifz-phase-badge {
+  background: rgba(16, 185, 129, 0.16);
+  color: #047857;
+  border-color: rgba(16, 185, 129, 0.35);
+}
+
+.hifz-phase-sep {
+  flex: 1 1 18px;
+  height: 2px;
+  min-width: 10px;
+  border-radius: 2px;
+  background: var(--line);
+}
+
+/* Verse Rail Polish */
+.hifz-studio-rail {
+  border-radius: 18px;
+  padding: 0.65rem 0.85rem;
+}
+
+.hifz-rail-progress-pill {
+  padding: 0.15rem 0.55rem;
+  border-radius: 999px;
+  background: rgba(15, 118, 110, 0.08);
+  color: var(--accent, #0f766e);
+  font-size: 0.72rem;
+  font-weight: 800;
+}
+
+.hifz-verse-chip.is-final-chip {
+  width: auto;
+  padding: 0 0.75rem;
+  gap: 0.25rem;
+}
+
+/* Stage Cards & Ayah Showcase */
+.hifz-studio-stage {
+  border-radius: 22px;
+  padding: 1.15rem 1.25rem;
+  border: 1px solid var(--line);
+  background: var(--card);
+  box-shadow: 0 8px 26px rgba(15, 23, 42, 0.04);
+  margin-bottom: 0.85rem;
+}
+
+.hifz-stage-banner {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.65rem;
+  margin-bottom: 0.9rem;
+}
+
+.hifz-stage-title-wrap {
+  flex: 1 1 240px;
+  min-width: 0;
+}
+
+.hifz-stage-title-wrap h2 {
+  margin: 0.2rem 0 0.2rem;
+  font-size: 1.12rem;
+  font-weight: 800;
+  color: var(--ink);
+}
+
+.hifz-stage-title-wrap .hint {
+  margin: 0;
+  font-size: 0.84rem;
+  line-height: 1.55;
+}
+
+.hifz-stage-kicker {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  padding: 0.16rem 0.58rem;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 800;
+  background: rgba(15, 118, 110, 0.1);
+  color: var(--accent, #0f766e);
+}
+
+.hifz-stage-kicker.is-record {
+  background: rgba(220, 38, 38, 0.09);
+  color: #b91c1c;
+}
+
+.hifz-stage-kicker.is-review {
+  background: rgba(16, 185, 129, 0.12);
+  color: #047857;
+}
+
+.hifz-tool-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  border-radius: 999px !important;
+  font-weight: 700 !important;
+  padding: 0.36rem 0.78rem !important;
+  font-size: 0.8rem !important;
+}
+
+.hifz-ayah-showcase {
+  position: relative;
+  margin: 0.5rem 0 1rem;
+  padding: 1.35rem 1.2rem 1.45rem;
+  border-radius: 20px;
+  background:
+    radial-gradient(circle at 50% 0%, rgba(217, 119, 6, 0.07), transparent 65%),
+    #fffdf7;
+  border: 1.5px solid rgba(180, 140, 60, 0.26);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.75), 0 6px 20px rgba(15, 23, 42, 0.04);
+}
+
+.hifz-ayah-ornament {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin-bottom: 0.7rem;
+}
+
+.hifz-ayah-ornament span {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.2rem 0.8rem;
+  border-radius: 999px;
+  background: rgba(180, 140, 60, 0.12);
+  color: #92400e;
+  font-size: 0.76rem;
+  font-weight: 800;
+}
+
+.hifz-ayah-showcase .hifz-verse-text {
+  font-size: clamp(1.38rem, 2.8vw, 1.72rem);
+  line-height: 2.2;
+  max-height: 32vh;
+  padding: 0.25rem 0.35rem;
+}
+
+.hifz-ayah-end {
+  display: inline-block;
+  margin-inline-start: 0.2rem;
+  font-size: 0.86em;
+  color: #0f766e;
+  font-weight: 700;
+}
+
+.hifz-hidden-cue {
+  margin-top: 0.55rem;
+  text-align: center;
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: var(--accent, #0f766e);
+}
+
+.hifz-studio-dock {
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  padding: 0.75rem 0.85rem;
+  box-shadow: 0 -4px 20px rgba(15, 23, 42, 0.05);
+}
+
+.hifz-studio-dock .hifz-sub-actions .btn {
+  border-radius: 12px;
+  font-weight: 700;
+}
+
+/* Focus Mode & Dark Mode Hifz Studio Adjustments */
+body.focus-mode .hifz-phase-stepper {
+  display: none !important;
+}
+
+[data-theme="dark"] .hifz-studio-hero {
+  background:
+    radial-gradient(circle at 12% 18%, rgba(16, 185, 129, 0.18), transparent 55%),
+    linear-gradient(135deg, rgba(15, 118, 110, 0.2), rgba(217, 119, 6, 0.08) 60%, var(--card));
+  border-color: rgba(45, 212, 191, 0.22);
+}
+
+[data-theme="dark"] .hifz-eyebrow-pill {
+  background: rgba(16, 185, 129, 0.18);
+  color: #6ee7b7;
+  border-color: rgba(52, 211, 153, 0.3);
+}
+
+[data-theme="dark"] .hifz-sync-pill[data-state="synced"] {
+  color: #6ee7b7;
+}
+
+[data-theme="dark"] .hifz-phase-step.is-done {
+  color: #6ee7b7;
+}
+
+[data-theme="dark"] .hifz-phase-step.is-done .hifz-phase-badge {
+  color: #6ee7b7;
+}
+
+[data-theme="dark"] .hifz-stage-kicker.is-record {
+  background: rgba(239, 68, 68, 0.18);
+  color: #fca5a5;
+}
+
+[data-theme="dark"] .hifz-stage-kicker.is-review {
+  background: rgba(16, 185, 129, 0.2);
+  color: #6ee7b7;
+}
+
+[data-theme="dark"] .hifz-ayah-showcase {
+  background:
+    radial-gradient(circle at 50% 0%, rgba(251, 191, 36, 0.08), transparent 65%),
+    rgba(255, 255, 255, 0.03);
+  border-color: rgba(251, 191, 36, 0.24);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.25);
+}
+
+[data-theme="dark"] .hifz-ayah-ornament span {
+  background: rgba(251, 191, 36, 0.14);
+  color: #fcd34d;
+}
+
+[data-theme="dark"] .hifz-ayah-end {
+  color: #5eead4;
+}
+
+@media (max-width: 640px) {
+  .hifz-studio-hero {
+    padding: 0.95rem 1rem;
+    border-radius: 18px;
+  }
+
+  .hifz-phase-stepper {
+    padding: 0.45rem 0.6rem;
+    gap: 0.25rem;
+  }
+
+  .hifz-phase-step {
+    font-size: 0.71rem;
+    gap: 0.28rem;
+  }
+
+  .hifz-phase-badge {
+    width: 21px;
+    height: 21px;
+    font-size: 0.68rem;
+  }
+
+  .hifz-studio-stage {
+    padding: 0.9rem 0.9rem;
+    border-radius: 18px;
+  }
+
+  .hifz-ayah-showcase {
+    padding: 1rem 0.85rem 1.1rem;
+    border-radius: 16px;
+  }
+}
+
+
 
 
