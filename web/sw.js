@@ -1,6 +1,6 @@
 'use strict';
 
-const CACHE_NAME = 'rafeequl-hifz-v63';
+const CACHE_NAME = 'rafeequl-hifz-v64';
 const AUDIO_CACHE = 'rafeequl-hifz-audio-v1';
 const PRECACHE_TIMEOUT_MS = 12000;
 
@@ -67,7 +67,13 @@ function cacheAssetWithTimeout(cache, asset) {
       resolve(ok);
     };
     const timer = setTimeout(() => finish(false, 'timeout'), PRECACHE_TIMEOUT_MS);
-    cache.add(asset).then(() => finish(true)).catch((err) => finish(false, err));
+    fetch(asset, { cache: 'no-cache' })
+      .then((res) => {
+        if (!res || !res.ok) throw new Error('HTTP ' + (res ? res.status : 'no-response'));
+        return cache.put(asset, res);
+      })
+      .then(() => finish(true))
+      .catch((err) => finish(false, err));
   });
 }
 
@@ -141,12 +147,10 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Network-first with HTTP cache revalidation for HTML & app shell assets
-  const isHtmlNav = req.mode === 'navigate' || url.pathname.endsWith('.html') || url.pathname.endsWith('/');
-  const fetchPromise = isHtmlNav ? fetch(req, { cache: 'no-cache' }) : fetch(req);
-
+  // Network-first with Cache fallback for app shell & static assets.
+  // Never pass a non-empty RequestInit alongside a navigate Request (throws TypeError per Fetch spec).
   event.respondWith(
-    fetchPromise
+    fetch(req)
       .then((networkRes) => {
         if (networkRes && networkRes.status === 200) {
           const resClone = networkRes.clone();
