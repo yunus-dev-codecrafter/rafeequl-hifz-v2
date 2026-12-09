@@ -84,23 +84,34 @@
     'وَهُوَ الْعَزِيزُ الْحَكِيمُ',
   ];
 
+  const QUESTION_TIME_LIMIT_MS = 12000;
+
   const TikrarPage = {
     task: null,
     page: 0,
     verses: [],
-    shuffledBank: [],
-    placed: [],
     quran: null,
     loading: false,
     stage: 'ordering', // 'ordering' | 'backward' | 'drill' | 'reciting' | 'audit' | 'complete'
 
-    // Stage 2: Backwards Recall Test State
+    // Stage 1: Forward Sequencing Challenge ("ما الآية التي بعدها؟")
+    orderingSteps: [],
+    orderingIndex: 0,
+    orderingAttempts: 0,
+    orderingLocked: false,
+    orderingChain: [],
+
+    // Stage 2: Backwards Recall Test State ("ما الآية التي قبلها؟")
     backwardSteps: [],
     backwardIndex: 0,
-    backwardScore: 0,
-    backwardAnswered: false,
+    backwardAttempts: 0,
+    backwardLocked: false,
     backwardChain: [],
-    backwardTimerId: null,
+
+    // Shared 12s per-verse challenge timer
+    questionTimerId: null,
+    questionTransitionId: null,
+    questionDeadline: 0,
 
     // Stage 3: Drill State
     drillQuestions: [],
@@ -137,6 +148,7 @@
       this.page = Number(task.start_page) || 0;
 
       if (task.is_completed) {
+        this.clearChallengeTimers();
         this.stage = 'complete';
         this.loadQuran().then(() => {
           this.verses = this.buildVerses(this.page);
@@ -152,6 +164,7 @@
       const container = document.getElementById('task-content');
       if (!container || !this.task) return;
 
+      this.clearChallengeTimers();
       this.loading = true;
       container.innerHTML = `
         <div class="consolidation-loading">
@@ -166,8 +179,10 @@
           throw new Error(t('hifz_error_no_verses', {}, 'لم يتم العثور على آيات لهذه الصفحة.'));
         }
 
-        // Initialize stage 1
-        this.resetOrdering(false);
+        // Initialize stage 1 (timed "What comes after?" challenge)
+        this.orderingAttempts = 0;
+        this.backwardAttempts = 0;
+        this.startOrderingTest(false);
         this.loading = false;
         this.paint();
       } catch (error) {
@@ -219,207 +234,308 @@
     },
 
     /* ---------------------------------------------------------------------
-     * Stage 1: Ayah Sequencing Logic
+     * Shared 12-Second Countdown Timer Engine
      * ------------------------------------------------------------------ */
 
-    resetOrdering(shouldPaint = true) {
-      this.placed = [];
-      let shuffled = shuffle(this.verses);
-      if (this.verses.length > 2 && shuffled[0].index === 0) {
-        shuffled = shuffle(this.verses);
+    clearChallengeTimers() {
+      if (this.questionTimerId) {
+        clearInterval(this.questionTimerId);
+        this.questionTimerId = null;
       }
-      this.shuffledBank = shuffled;
-      if (shouldPaint) this.paint();
+      if (this.questionTransitionId) {
+        clearTimeout(this.questionTransitionId);
+        this.questionTransitionId = null;
+      }
     },
 
-    undoLastPlaced() {
-      if (!this.placed.length) return;
-      const last = this.placed.pop();
-      this.shuffledBank.push(last);
-      this.shuffledBank = shuffle(this.shuffledBank);
+    startQuestionTimer(stageName) {
+      this.clearChallengeTimers();
+      this.questionDeadline = Date.now() + QUESTION_TIME_LIMIT_MS;
+
+      const updateDom = () => {
+        const pill = document.getElementById('tikrar-timer-pill');
+        const numEl = document.getElementById('tikrar-timer-num');
+        const barEl = document.getElementById('tikrar-timer-bar');
+        if (!pill || !numEl || !barEl) {
+          this.clearChallengeTimers();
+          return;
+        }
+        const remMs = Math.max(0, this.questionDeadline - Date.now());
+        const remSec = Math.ceil(remMs / 1000);
+        const pct = Math.max(0, Math.min(100, (remMs / QUESTION_TIME_LIMIT_MS) * 100));
+
+        numEl.textContent = isEnglish() ? `${remSec}s` : `${remSec} ث`;
+        barEl.style.width = `${pct.toFixed(1)}%`;
+        pill.classList.toggle('is-warn', remSec <= 5 && remSec > 3);
+        pill.classList.toggle('is-danger', remSec <= 3);
+        barEl.classList.toggle('is-warn', remSec <= 5 && remSec > 3);
+        barEl.classList.toggle('is-danger', remSec <= 3);
+
+        if (remMs <= 0) {
+          this.onQuestionTimeout(stageName);
+        }
+      };
+
+      updateDom();
+      this.questionTimerId = setInterval(updateDom, 100);
+    },
+
+    onQuestionTimeout(stageName) {
+      this.clearChallengeTimers();
+      const isEn = isEnglish();
+      if (stageName === 'ordering') {
+        if (this.orderingLocked) return;
+        this.orderingLocked = true;
+        this.orderingAttempts += 1;
+      } else {
+        if (this.backwardLocked) return;
+        this.backwardLocked = true;
+        this.backwardAttempts += 1;
+      }
+
+      document.querySelectorAll('.tikrar-challenge-opt').forEach((b) => {
+        b.disabled = true;
+      });
+
       if (window.AudioEngine && typeof AudioEngine.playUndo === 'function') {
         AudioEngine.playUndo();
       }
-      this.paint();
-    },
 
-    onAyahCardTapped(cardKey, cardEl) {
-      const targetIndex = this.placed.length;
-      const expectedAyah = this.verses[targetIndex];
-      if (!expectedAyah) return;
+      const msg = isEn
+        ? '⏱️ Time is up (12s)! Restarting from the beginning...'
+        : '⏱️ انتهى الوقت (١٢ ثانية)! سيتم إعادة الاختبار من البداية...';
+      showToast(msg, true);
 
-      if (cardKey === expectedAyah.key) {
-        const foundIdx = this.shuffledBank.findIndex((v) => v.key === cardKey);
-        if (foundIdx !== -1) {
-          const [placedAyah] = this.shuffledBank.splice(foundIdx, 1);
-          this.placed.push(placedAyah);
-        }
-
-        if (window.AudioEngine && typeof AudioEngine.playSuccess === 'function') {
-          AudioEngine.playSuccess();
-        }
-
-        if (this.placed.length === this.verses.length) {
-          if (window.AudioEngine && typeof AudioEngine.playCelebration === 'function') {
-            AudioEngine.playCelebration();
-          }
-          showToast(t('tikrar_challenge_done', {}, 'ما شاء الله! رتبت آيات الصفحة كاملة بنجاح ✓'), false);
-        }
-
-        this.paint();
-      } else {
-        if (cardEl) {
-          cardEl.classList.remove('is-wrong');
-          void cardEl.offsetWidth; // reflow
-          cardEl.classList.add('is-wrong');
-        }
-        if (window.AudioEngine && typeof AudioEngine.playUndo === 'function') {
-          AudioEngine.playUndo();
-        }
-        showToast(t('tikrar_wrong_toast', {}, 'ليست هذه الآية التالية، تذكر بداية الآية بعد الآية الحالية...'), true);
+      const feedbackEl = document.getElementById('tikrar-challenge-feedback');
+      if (feedbackEl) {
+        feedbackEl.className = 'tikrar-drill-feedback is-wrong';
+        feedbackEl.innerHTML = `<span>⏱️</span> <span>${escHtml(msg)}</span>`;
+        feedbackEl.classList.remove('hidden');
       }
+
+      this.questionTransitionId = setTimeout(() => {
+        this.questionTransitionId = null;
+        if (stageName === 'ordering') {
+          this.startOrderingTest(true);
+        } else {
+          this.startBackwardTest(true);
+        }
+      }, 750);
     },
 
     /* ---------------------------------------------------------------------
-     * Stage 2: Backwards Recall Test (الاختبار العكسي — معرفة كل آية وما قبلها)
+     * Stage 1: Forward Sequence Challenge ("ما الآية التي بعدها؟")
      * ------------------------------------------------------------------ */
 
-    buildBackwardSteps() {
+    buildSequenceSteps(direction) {
       const verses = this.verses || [];
       if (verses.length < 2) return [];
 
       const steps = [];
-      for (let i = verses.length - 1; i >= 1; i--) {
-        const anchor = verses[i];
-        const expectedPrev = verses[i - 1];
-
-        // Pick up to 3 distractors from the same page (excluding anchor and expectedPrev)
-        const pool = verses.filter((v) => v.key !== anchor.key && v.key !== expectedPrev.key);
-        const distractors = shuffle(pool).slice(0, 3);
-        const options = shuffle([expectedPrev, ...distractors]).map((v) => ({
-          key: v.key,
-          text: v.text,
-          surahName: v.surahName,
-          ayah: v.ayah,
-          isCorrect: v.key === expectedPrev.key,
-        }));
-
-        steps.push({
-          anchor,
-          expectedPrev,
-          options,
-          hadMistake: false,
-          solved: false,
-        });
+      if (direction === 'forward') {
+        for (let i = 0; i < verses.length - 1; i++) {
+          const anchor = verses[i];
+          const expected = verses[i + 1];
+          const pool = verses.filter((v) => v.key !== anchor.key && v.key !== expected.key);
+          const distractors = shuffle(pool).slice(0, 3);
+          const options = shuffle([expected, ...distractors]).map((v) => ({
+            key: v.key,
+            text: v.text,
+            surahName: v.surahName,
+            ayah: v.ayah,
+            isCorrect: v.key === expected.key,
+          }));
+          steps.push({ anchor, expected, options });
+        }
+      } else {
+        for (let i = verses.length - 1; i >= 1; i--) {
+          const anchor = verses[i];
+          const expected = verses[i - 1];
+          const pool = verses.filter((v) => v.key !== anchor.key && v.key !== expected.key);
+          const distractors = shuffle(pool).slice(0, 3);
+          const options = shuffle([expected, ...distractors]).map((v) => ({
+            key: v.key,
+            text: v.text,
+            surahName: v.surahName,
+            ayah: v.ayah,
+            isCorrect: v.key === expected.key,
+          }));
+          steps.push({ anchor, expected, options });
+        }
       }
       return steps;
     },
 
-    startBackwardTest() {
-      if (this.backwardTimerId) {
-        clearTimeout(this.backwardTimerId);
-        this.backwardTimerId = null;
-      }
+    startOrderingTest(shouldPaint = true) {
+      this.clearChallengeTimers();
       this.stopAudio();
       this.cleanupRecording();
-      this.backwardSteps = this.buildBackwardSteps();
-      this.backwardIndex = 0;
-      this.backwardScore = 0;
-      this.backwardAnswered = false;
-      this.backwardChain = this.verses.length ? [this.verses[this.verses.length - 1]] : [];
-      this.stage = 'backward';
-      this.paint();
+      this.orderingSteps = this.buildSequenceSteps('forward');
+      this.orderingIndex = 0;
+      this.orderingLocked = false;
+      this.orderingChain = this.verses.length ? [this.verses[0]] : [];
+      this.stage = 'ordering';
+      if (shouldPaint) this.paint();
     },
 
-    onBackwardOptionTap(optKey, btnEl) {
-      if (this.backwardAnswered) return;
-      const step = this.backwardSteps[this.backwardIndex];
+    onOrderingOptionTap(optKey, btnEl) {
+      if (this.orderingLocked) return;
+      const step = this.orderingSteps[this.orderingIndex];
       if (!step) return;
 
+      this.clearChallengeTimers();
+      this.orderingLocked = true;
       const isEn = isEnglish();
-      if (optKey === step.expectedPrev.key) {
-        this.backwardAnswered = true;
-        step.solved = true;
-        if (!step.hadMistake) {
-          this.backwardScore += 1;
-        }
-        this.backwardChain.push(step.expectedPrev);
 
+      if (optKey === step.expected.key) {
+        this.orderingChain.push(step.expected);
         if (btnEl) btnEl.classList.add('is-correct');
-        document.querySelectorAll('.tikrar-backward-opt').forEach((b) => {
+        document.querySelectorAll('.tikrar-challenge-opt').forEach((b) => {
           b.disabled = true;
-          if (b.dataset.ayahKey === step.expectedPrev.key) b.classList.add('is-correct');
         });
 
         if (window.AudioEngine && typeof AudioEngine.playSuccess === 'function') {
           AudioEngine.playSuccess();
         }
 
-        const feedbackEl = document.getElementById('backward-feedback');
+        const feedbackEl = document.getElementById('tikrar-challenge-feedback');
         if (feedbackEl) {
           feedbackEl.className = 'tikrar-drill-feedback is-correct';
           feedbackEl.innerHTML = `<span>✓</span> <span>${escHtml(isEn
-            ? `Correct! ${step.expectedPrev.surahName} ${step.expectedPrev.ayah} precedes Ayah ${step.anchor.ayah}.`
-            : `أحسنت! (${step.expectedPrev.surahName} آية ${step.expectedPrev.ayah}) تسبق آية ${step.anchor.ayah} مباشرة.`)}</span>`;
+            ? `Correct! ${step.expected.surahName} ${step.expected.ayah} comes next.`
+            : `أحسنت! (${step.expected.surahName} آية ${step.expected.ayah}) تأتي بعدها مباشرة.`)}</span>`;
           feedbackEl.classList.remove('hidden');
         }
 
-        if (this.backwardTimerId) clearTimeout(this.backwardTimerId);
-        this.backwardTimerId = setTimeout(() => {
-          this.backwardTimerId = null;
-          this.backwardIndex += 1;
-          this.backwardAnswered = false;
+        this.questionTransitionId = setTimeout(() => {
+          this.questionTransitionId = null;
+          this.orderingIndex += 1;
+          this.orderingLocked = false;
+          if (this.orderingIndex >= this.orderingSteps.length && window.AudioEngine && typeof AudioEngine.playCelebration === 'function') {
+            AudioEngine.playCelebration();
+          }
           this.paint();
-        }, 950);
+        }, 650);
       } else {
-        step.hadMistake = true;
+        this.orderingAttempts += 1;
         if (btnEl) {
           btnEl.classList.remove('is-wrong');
           void btnEl.offsetWidth;
           btnEl.classList.add('is-wrong');
-          btnEl.disabled = true;
         }
+        document.querySelectorAll('.tikrar-challenge-opt').forEach((b) => {
+          b.disabled = true;
+        });
+
         if (window.AudioEngine && typeof AudioEngine.playUndo === 'function') {
           AudioEngine.playUndo();
         }
-        showToast(isEn
-          ? 'Not the verse before this one — think backwards from the start of the anchor verse.'
-          : 'ليست هذه الآية التي تسبقها مباشرة — تذكّر الآية المنتهية قبل بداية الآية المعروضة.', true);
+
+        const errMsg = isEn
+          ? '❌ Wrong answer! Restarting from the first verse...'
+          : '❌ إجابة خاطئة! سيتم إعادة الاختبار من البداية فوراً...';
+        showToast(errMsg, true);
+
+        const feedbackEl = document.getElementById('tikrar-challenge-feedback');
+        if (feedbackEl) {
+          feedbackEl.className = 'tikrar-drill-feedback is-wrong';
+          feedbackEl.innerHTML = `<span>❌</span> <span>${escHtml(errMsg)}</span>`;
+          feedbackEl.classList.remove('hidden');
+        }
+
+        this.questionTransitionId = setTimeout(() => {
+          this.questionTransitionId = null;
+          this.startOrderingTest(true);
+        }, 700);
       }
     },
 
-    revealBackwardStep() {
-      if (this.backwardAnswered) return;
+    /* ---------------------------------------------------------------------
+     * Stage 2: Backwards Recall Test ("ما الآية التي قبلها؟")
+     * ------------------------------------------------------------------ */
+
+    startBackwardTest(shouldPaint = true) {
+      this.clearChallengeTimers();
+      this.stopAudio();
+      this.cleanupRecording();
+      this.backwardSteps = this.buildSequenceSteps('backward');
+      this.backwardIndex = 0;
+      this.backwardLocked = false;
+      this.backwardChain = this.verses.length ? [this.verses[this.verses.length - 1]] : [];
+      this.stage = 'backward';
+      if (shouldPaint) this.paint();
+    },
+
+    onBackwardOptionTap(optKey, btnEl) {
+      if (this.backwardLocked) return;
       const step = this.backwardSteps[this.backwardIndex];
       if (!step) return;
 
-      step.hadMistake = true;
-      this.backwardAnswered = true;
-      step.solved = true;
-      this.backwardChain.push(step.expectedPrev);
-
-      document.querySelectorAll('.tikrar-backward-opt').forEach((b) => {
-        b.disabled = true;
-        if (b.dataset.ayahKey === step.expectedPrev.key) b.classList.add('is-correct');
-      });
-
+      this.clearChallengeTimers();
+      this.backwardLocked = true;
       const isEn = isEnglish();
-      const feedbackEl = document.getElementById('backward-feedback');
-      if (feedbackEl) {
-        feedbackEl.className = 'tikrar-drill-feedback is-wrong';
-        feedbackEl.innerHTML = `<span>📖</span> <span>${escHtml(isEn
-          ? `Preceding verse (${step.expectedPrev.surahName} ${step.expectedPrev.ayah}):`
-          : `الآية السابقة لها (${step.expectedPrev.surahName} آية ${step.expectedPrev.ayah}):`)}</span>`;
-        feedbackEl.classList.remove('hidden');
-      }
 
-      if (this.backwardTimerId) clearTimeout(this.backwardTimerId);
-      this.backwardTimerId = setTimeout(() => {
-        this.backwardTimerId = null;
-        this.backwardIndex += 1;
-        this.backwardAnswered = false;
-        this.paint();
-      }, 1600);
+      if (optKey === step.expected.key) {
+        this.backwardChain.push(step.expected);
+        if (btnEl) btnEl.classList.add('is-correct');
+        document.querySelectorAll('.tikrar-challenge-opt').forEach((b) => {
+          b.disabled = true;
+        });
+
+        if (window.AudioEngine && typeof AudioEngine.playSuccess === 'function') {
+          AudioEngine.playSuccess();
+        }
+
+        const feedbackEl = document.getElementById('tikrar-challenge-feedback');
+        if (feedbackEl) {
+          feedbackEl.className = 'tikrar-drill-feedback is-correct';
+          feedbackEl.innerHTML = `<span>✓</span> <span>${escHtml(isEn
+            ? `Correct! ${step.expected.surahName} ${step.expected.ayah} comes before Ayah ${step.anchor.ayah}.`
+            : `أحسنت! (${step.expected.surahName} آية ${step.expected.ayah}) تسبق آية ${step.anchor.ayah} مباشرة.`)}</span>`;
+          feedbackEl.classList.remove('hidden');
+        }
+
+        this.questionTransitionId = setTimeout(() => {
+          this.questionTransitionId = null;
+          this.backwardIndex += 1;
+          this.backwardLocked = false;
+          if (this.backwardIndex >= this.backwardSteps.length && window.AudioEngine && typeof AudioEngine.playCelebration === 'function') {
+            AudioEngine.playCelebration();
+          }
+          this.paint();
+        }, 650);
+      } else {
+        this.backwardAttempts += 1;
+        if (btnEl) {
+          btnEl.classList.remove('is-wrong');
+          void btnEl.offsetWidth;
+          btnEl.classList.add('is-wrong');
+        }
+        document.querySelectorAll('.tikrar-challenge-opt').forEach((b) => {
+          b.disabled = true;
+        });
+
+        if (window.AudioEngine && typeof AudioEngine.playUndo === 'function') {
+          AudioEngine.playUndo();
+        }
+
+        const errMsg = isEn
+          ? '❌ Wrong answer! Restarting backwards test from the beginning...'
+          : '❌ إجابة خاطئة! سيتم إعادة الاختبار العكسي من البداية فوراً...';
+        showToast(errMsg, true);
+
+        const feedbackEl = document.getElementById('tikrar-challenge-feedback');
+        if (feedbackEl) {
+          feedbackEl.className = 'tikrar-drill-feedback is-wrong';
+          feedbackEl.innerHTML = `<span>❌</span> <span>${escHtml(errMsg)}</span>`;
+          feedbackEl.classList.remove('hidden');
+        }
+
+        this.questionTransitionId = setTimeout(() => {
+          this.questionTransitionId = null;
+          this.startBackwardTest(true);
+        }, 700);
+      }
     },
 
     /* ---------------------------------------------------------------------
@@ -556,6 +672,7 @@
     },
 
     startDrill() {
+      this.clearChallengeTimers();
       this.drillQuestions = this.buildDrillQuestions();
       this.drillIndex = 0;
       this.drillScore = 0;
@@ -982,6 +1099,10 @@
       if (playBackwardBtn) {
         playBackwardBtn.innerHTML = '🔊 ' + escHtml(isEnglish() ? 'Listen Backwards' : 'استماع للسلسلة عكسياً');
       }
+      const playForwardBtn = document.getElementById('btn-play-forward-chain');
+      if (playForwardBtn) {
+        playForwardBtn.innerHTML = '🔊 ' + escHtml(isEnglish() ? 'Listen Sequence' : 'استماع للتسلسل');
+      }
     },
 
     playQariRange(versesList) {
@@ -1028,6 +1149,7 @@
     },
 
     async confirmConsolidation() {
+      this.clearChallengeTimers();
       this.stopAudio();
       this.cleanupRecording();
       const completeBtn = document.getElementById('btn-confirm-tikrar');
@@ -1067,14 +1189,14 @@
       if (isDone) {
         percent = 100;
       } else if (this.stage === 'ordering') {
-        const total = this.verses.length;
-        percent = total > 0 ? Math.round((this.placed.length / total) * 20) : 0;
+        const oTotal = this.orderingSteps.length || 1;
+        percent = Math.round((this.orderingIndex / oTotal) * 25);
       } else if (this.stage === 'backward') {
         const bTotal = this.backwardSteps.length || 1;
-        percent = 20 + Math.round((this.backwardIndex / bTotal) * 25);
+        percent = 25 + Math.round((this.backwardIndex / bTotal) * 25);
       } else if (this.stage === 'drill') {
         const qTotal = this.drillQuestions.length || 1;
-        percent = 45 + Math.round((this.drillIndex / qTotal) * 20);
+        percent = 50 + Math.round((this.drillIndex / qTotal) * 20);
       } else if (this.stage === 'reciting') {
         percent = 80;
       } else if (this.stage === 'audit') {
@@ -1134,172 +1256,110 @@
         </section>`;
     },
 
-    orderingStageHtml() {
-      const total = this.verses.length;
-      const count = this.placed.length;
-      const isAllPlaced = count === total;
-      const percent = total > 0 ? Math.round((count / total) * 100) : 0;
-
-      return `
-        <section class="consolidation-stage">
-          <div class="consolidation-stage-head">
-            <div>
-              <h2>${escHtml(t('tikrar_challenge_title', {}, 'تحدي تسلسل الآيات والربط'))}</h2>
-              <p class="hint">${escHtml(t('tikrar_challenge_hint', {}, 'رتب آيات صفحة الأمس بالترتيب الصحيح غيباً لاختبار قوة الربط بين الآيات. انقر على الآية التالية في التسلسل:'))}</p>
-            </div>
-          </div>
-
-          <div class="consolidation-progress-line">
-            <span>${escHtml(t('tikrar_placed_count', { count, total }, `${count} من ${total} آية مرتبة`))}</span>
-            <strong>${percent}%</strong>
-          </div>
-          <div class="consolidation-progress" style="margin: 0.45rem 0 1rem;">
-            <span style="width: ${percent}%; background: #d97706;"></span>
-          </div>
-
-          <!-- Placed Target Slots -->
-          <div class="tikrar-slots-container" dir="rtl">
-            <div style="font-size:0.88rem; font-weight:700; color:#b45309; margin-bottom:0.5rem;">
-              ${escHtml(t('tikrar_placed_title', {}, 'الآيات المرتبة بالترتيب الصحيح:'))}
-            </div>
-            ${count === 0 ? `
-              <div class="tikrar-slot-empty">
-                ${escHtml(t('tikrar_slot_empty_hint', {}, 'ابدأ بالنقر على الآية الأولى من الصفحة من البنك أدناه...'))}
-              </div>
-            ` : `
-              <div class="tikrar-slot-list">
-                ${this.placed.map((v, i) => `
-                  <div class="tikrar-slot-item">
-                    <span class="tikrar-slot-order">${i + 1}</span>
-                    <div class="tikrar-slot-content">
-                      <div class="tikrar-slot-ref">${escHtml(v.surahName)} • ${escHtml(t('page_ayah_word', {}, 'آية'))} ${v.ayah}</div>
-                      <p class="tikrar-slot-text">${escHtml(v.text)}</p>
-                    </div>
-                  </div>
-                `).join('')}
-              </div>
-            `}
-          </div>
-
-          ${isAllPlaced ? `
-            <div class="consolidation-success" style="padding:1.2rem 0.5rem; text-align:center;">
-              <div class="consolidation-success-icon" style="background:#166534; color:#fff; width:48px; height:48px; font-size:1.6rem; border-radius:50%; display:inline-grid; place-items:center; margin-bottom:0.5rem;">✓</div>
-              <h3 style="margin:0 0 0.3rem; color:#166534;">${escHtml(t('tikrar_challenge_done', {}, 'ما شاء الله! رتبت آيات الصفحة كاملة بنجاح ✓'))}</h3>
-              <p class="hint" style="margin:0 0 1rem;">${escHtml(isEnglish()
-                ? 'Now test your memorization backwards: identify each verse and what precedes it!'
-                : 'الآن حان وقت التحدي العكسي: اختبر حفظك من آخر آية في الصفحة رجوعاً إلى الأولى!')}</p>
-              <button type="button" class="btn btn-primary btn-record-main" id="btn-proceed-backward" style="background:#d97706; border-color:#d97706;">
-                🔁 ${escHtml(isEnglish() ? 'Proceed to Backwards Memorization Test ←' : 'الانتقال إلى الاختبار العكسي للآيات ←')}
-              </button>
-            </div>
-          ` : `
-            <!-- Shuffled Bank -->
-            <div class="tikrar-bank-head">
-              <span class="tikrar-bank-title">${escHtml(t('tikrar_bank_title', {}, 'بنك الآيات المشوشة (انقر على الآية التالية):'))}</span>
-              <span class="tikrar-bank-hint">${escHtml(t('tikrar_bank_subhint', {}, 'الآية التالية المطلوبة: رقم'))} ${count + 1}</span>
-            </div>
-
-            <div class="tikrar-bank" dir="rtl">
-              ${this.shuffledBank.map((v) => {
-                const words = promptWords(v.text, 6).join(' ');
-                return `
-                  <button type="button" class="tikrar-bank-item" data-ayah-key="${escHtml(v.key)}">
-                    <span class="tikrar-bank-preview">${escHtml(words)} …</span>
-                    <span class="tikrar-bank-badge">${escHtml(v.surahName)}</span>
-                  </button>`;
-              }).join('')}
-            </div>
-
-            <div class="consolidation-actions" style="margin-top:1rem;">
-              <button type="button" class="btn btn-ghost btn-sm" id="btn-undo-order"${count === 0 ? ' disabled' : ''}>
-                ↩ ${escHtml(t('tikrar_undo_btn', {}, 'تراجع عن آخر آية'))}
-              </button>
-              <button type="button" class="btn btn-ghost btn-sm" id="btn-reset-order"${count === 0 ? ' disabled' : ''}>
-                🔄 ${escHtml(t('tikrar_reset_btn', {}, 'إعادة ترتيب الآيات'))}
-              </button>
-              <button type="button" class="btn btn-ghost btn-sm tikrar-backward-shortcut" id="btn-start-backward-now">
-                🔁 ${escHtml(isEnglish() ? 'Test Backwards Now' : 'اختبار الحفظ عكسياً الآن')}
-              </button>
-            </div>
-          `}
-        </section>`;
-    },
-
-    backwardStageHtml() {
+    sequenceChallengeHtml(mode) {
+      const isForward = mode === 'forward';
       const isEn = isEnglish();
-      const totalLinks = this.backwardSteps.length;
+      const steps = isForward ? this.orderingSteps : this.backwardSteps;
+      const idx = isForward ? this.orderingIndex : this.backwardIndex;
+      const attempts = isForward ? this.orderingAttempts : this.backwardAttempts;
+      const chain = isForward ? this.orderingChain : this.backwardChain;
+      const totalLinks = steps.length;
+
+      const title = isForward
+        ? t('tikrar_challenge_title', {}, isEn ? 'Ayah Sequencing Challenge (What Comes Next?)' : 'تحدي تسلسل الآيات (ما الآية التي بعدها؟)')
+        : (isEn ? 'Backwards Recall Challenge (What Comes Before?)' : 'الاختبار العكسي للآيات (ما الآية التي قبلها؟)');
 
       if (totalLinks === 0) {
         return `
           <section class="consolidation-stage">
             <div class="consolidation-stage-head">
               <div>
-                <h2>${escHtml(isEn ? 'Backwards Memorization Test' : 'الاختبار العكسي للآيات')}</h2>
-                <p class="hint">${escHtml(isEn ? 'This page contains a single verse, so there are no preceding-verse links to test.' : 'تحتوي هذه الصفحة على آية واحدة فقط، لذا يمكنك الانتقال مباشرة للتحدي التالي.')}</p>
+                <h2>${escHtml(title)}</h2>
+                <p class="hint">${escHtml(isEn ? 'This page contains a single verse, so you can proceed directly.' : 'تحتوي هذه الصفحة على آية واحدة فقط، لذا يمكنك الانتقال مباشرة للمرحلة التالية.')}</p>
               </div>
             </div>
             <div class="consolidation-actions" style="justify-content:center; margin-top:1rem;">
-              <button type="button" class="btn btn-primary btn-record-main" id="btn-proceed-drill" style="background:#d97706; border-color:#d97706;">
-                🔥 ${escHtml(t('tikrar_to_drill_btn', {}, 'الانتقال إلى تحدي فواصل الآيات والانتقالات ←'))}
-              </button>
+              ${isForward ? `
+                <button type="button" class="btn btn-primary btn-record-main" id="btn-proceed-backward" style="background:#d97706; border-color:#d97706;">
+                  🔁 ${escHtml(isEn ? 'Proceed to Backwards Test ←' : 'الانتقال إلى الاختبار العكسي ←')}
+                </button>
+              ` : `
+                <button type="button" class="btn btn-primary btn-record-main" id="btn-proceed-drill" style="background:#d97706; border-color:#d97706;">
+                  🔥 ${escHtml(t('tikrar_to_drill_btn', {}, 'الانتقال إلى تحدي فواصل الآيات والانتقالات ←'))}
+                </button>
+              `}
             </div>
           </section>`;
       }
 
-      const idx = this.backwardIndex;
       const isDone = idx >= totalLinks;
-
       if (isDone) {
-        const pct = Math.round((this.backwardScore / totalLinks) * 100);
-        const isMaster = pct >= 80;
-
         return `
           <section class="consolidation-stage">
             <div class="consolidation-stage-head">
               <div>
-                <h2>${escHtml(isEn ? 'Backwards Recall Results' : 'نتيجة الاختبار العكسي للآيات')}</h2>
-                <p class="hint">${escHtml(isEn ? 'Testing from the last ayah back to the first cements deep bidirectional recall.' : 'اجتياز الاختبار من آخر آية رجوعاً إلى الأولى يرسخ التمكن العميق من الصفحة.')}</p>
+                <h2>${escHtml(isForward
+                  ? (isEn ? 'Forward Sequencing Mastered!' : 'أتممت تحدي تسلسل الآيات بنجاح!')
+                  : (isEn ? 'Backwards Recall Mastered!' : 'أتممت الاختبار العكسي للآيات بنجاح!'))}</h2>
+                <p class="hint">${escHtml(isForward
+                  ? (isEn ? 'Every forward transition passed within 12s per ayah without errors.' : 'اجتزت جميع انتقالات الآيات من البداية للنهاية في الوقت المحدد دون أخطاء.')
+                  : (isEn ? 'Every backward link passed within 12s per ayah without errors.' : 'اجتزت جميع الروابط العكسية من آخر آية للأولى في الوقت المحدد دون أخطاء.'))}</p>
               </div>
             </div>
 
-            <div class="consolidation-success" style="padding:1.4rem 0.75rem; text-align:center;">
-              <div class="consolidation-success-icon" style="background:${isMaster ? '#166534' : '#d97706'}; color:#fff; width:52px; height:52px; font-size:1.8rem; border-radius:50%; display:inline-grid; place-items:center; margin-bottom:0.75rem;">
-                ${isMaster ? '✓' : '🔁'}
-              </div>
-              <h3 style="margin:0 0 0.35rem; color:${isMaster ? '#166534' : '#b45309'}; font-size:1.25rem;">
-                ${escHtml(isEn
-                  ? `First-try accuracy: ${this.backwardScore} / ${totalLinks} (${pct}%)`
-                  : `الدقة من المحاولة الأولى: ${this.backwardScore} من ${totalLinks} (${pct}%)`)}
+            <div class="consolidation-success" style="padding:1.35rem 0.75rem; text-align:center;">
+              <div class="consolidation-success-icon" style="background:#166534; color:#fff; width:52px; height:52px; font-size:1.8rem; border-radius:50%; display:inline-grid; place-items:center; margin-bottom:0.75rem;">✓</div>
+              <h3 style="margin:0 0 0.35rem; color:#166534; font-size:1.22rem;">
+                ${escHtml(isForward
+                  ? (isEn ? `Completed all ${totalLinks} forward links!` : `ما شاء الله! أتقنت ${totalLinks} انتقالاً متتالياً ✓`)
+                  : (isEn ? `Completed all ${totalLinks} backward links!` : `ما شاء الله! أتقنت ${totalLinks} رابطاً عكسياً ✓`))}
               </h3>
-              <p class="hint" style="margin:0 0 1.15rem; font-size:0.92rem;">
-                ${isMaster
-                  ? escHtml(isEn ? 'Excellent! You know each verse and the verse before it backwards.' : 'ما شاء الله! ربطك العكسي بين كل آية والتي قبلها متقن وقوي 🎉')
-                  : escHtml(isEn ? 'Good effort! Practice the backwards chain again or continue to the next challenge.' : 'أداء جيد! يمكنك إعادة الاختبار العكسي لزيادة التثبيت أو الانتقال للتحدي التالي.')}
-              </p>
+              ${attempts > 0 ? `
+                <p class="hint" style="margin:0 0 0.9rem; font-size:0.86rem;">
+                  ${escHtml(isEn ? `Restarts before mastery: ${attempts}` : `عدد مرات إعادة المحاولة قبل الإتقان: ${attempts}`)}
+                </p>
+              ` : `
+                <p class="hint" style="margin:0 0 0.9rem; font-size:0.88rem;">
+                  ${escHtml(isEn ? 'Flawless run on the very first attempt! 🎉' : 'إنجاز متقن من المحاولة الأولى دون أي خطأ! 🎉')}
+                </p>
+              `}
 
               <div class="consolidation-actions" style="justify-content:center; gap:0.7rem; flex-wrap:wrap;">
-                <button type="button" class="btn btn-primary btn-record-main" id="btn-proceed-drill" style="background:#d97706; border-color:#d97706;">
-                  🔥 ${escHtml(t('tikrar_to_drill_btn', {}, 'الانتقال إلى تحدي فواصل الآيات والانتقالات ←'))}
-                </button>
-                <button type="button" class="btn btn-ghost" id="btn-retry-backward">
-                  🔄 ${escHtml(isEn ? 'Retry Backwards Test' : 'إعادة الاختبار العكسي')}
-                </button>
+                ${isForward ? `
+                  <button type="button" class="btn btn-primary btn-record-main" id="btn-proceed-backward" style="background:#d97706; border-color:#d97706;">
+                    🔁 ${escHtml(isEn ? 'Next: Backwards Challenge (What Comes Before?) ←' : 'الانتقال إلى الاختبار العكسي (ما الآية التي قبلها؟) ←')}
+                  </button>
+                  <button type="button" class="btn btn-ghost" id="btn-retry-ordering">
+                    🔄 ${escHtml(isEn ? 'Retry Forward' : 'إعادة تحدي التسلسل')}
+                  </button>
+                ` : `
+                  <button type="button" class="btn btn-primary btn-record-main" id="btn-proceed-drill" style="background:#d97706; border-color:#d97706;">
+                    🔥 ${escHtml(t('tikrar_to_drill_btn', {}, 'الانتقال إلى تحدي فواصل الآيات والانتقالات ←'))}
+                  </button>
+                  <button type="button" class="btn btn-ghost" id="btn-retry-backward">
+                    🔄 ${escHtml(isEn ? 'Retry Backwards' : 'إعادة الاختبار العكسي')}
+                  </button>
+                `}
               </div>
             </div>
 
             <div class="tikrar-backward-chain" dir="rtl">
               <div class="tikrar-backward-chain-head">
-                <span>🔁 ${escHtml(isEn ? 'Verified Backwards Chain (Last → First)' : 'السلسلة العكسية المكتملة (من الأخيرة إلى الأولى)')}</span>
-                <button type="button" class="btn btn-ghost btn-sm" id="btn-play-backward-chain">
-                  ${this.playing ? '⏹️ ' + escHtml(t('page_stop_audio', {}, 'إيقاف')) : '🔊 ' + escHtml(isEn ? 'Listen Backwards' : 'استماع للسلسلة عكسياً')}
+                <span>${isForward
+                  ? '🔗 ' + escHtml(isEn ? 'Verified Forward Chain (First → Last)' : 'السلسلة المكتملة (من الأولى إلى الأخيرة)')
+                  : '🔁 ' + escHtml(isEn ? 'Verified Backwards Chain (Last → First)' : 'السلسلة العكسية المكتملة (من الأخيرة إلى الأولى)')}</span>
+                <button type="button" class="btn btn-ghost btn-sm" id="${isForward ? 'btn-play-forward-chain' : 'btn-play-backward-chain'}">
+                  ${this.playing
+                    ? '⏹️ ' + escHtml(t('page_stop_audio', {}, 'إيقاف'))
+                    : '🔊 ' + escHtml(isForward ? (isEn ? 'Listen Sequence' : 'استماع للتسلسل') : (isEn ? 'Listen Backwards' : 'استماع للسلسلة عكسياً'))}
                 </button>
               </div>
               <div class="tikrar-backward-chain-list">
-                ${this.backwardChain.map((v, cIdx) => `
+                ${chain.map((v, cIdx) => `
                   <div class="tikrar-backward-chain-item">
                     <span class="tikrar-backward-chain-badge">${escHtml(v.surahName)} · ${escHtml(t('page_ayah_word', {}, 'آية'))} ${v.ayah}</span>
                     <p>${escHtml(v.text)}</p>
-                    ${cIdx < this.backwardChain.length - 1 ? '<div class="tikrar-backward-arrow" aria-hidden="true">↑ يسبقها</div>' : ''}
+                    ${cIdx < chain.length - 1 ? `<div class="tikrar-backward-arrow" aria-hidden="true">${isForward ? '↓ بعدها' : '↑ يسبقها'}</div>` : ''}
                   </div>
                 `).join('')}
               </div>
@@ -1307,32 +1367,58 @@
           </section>`;
       }
 
-      const step = this.backwardSteps[idx];
+      const step = steps[idx];
       const pct = Math.round((idx / totalLinks) * 100);
       const anchor = step.anchor;
+      const hintText = isForward
+        ? (isEn
+          ? 'You have 12 seconds per verse to pick what comes AFTER it. A wrong answer or timeout restarts from the beginning!'
+          : 'لديك ١٢ ثانية لكل آية لاختيار الآية التي بعدها. أي خطأ أو انتهاء للوقت يُعيد الاختبار من البداية تلقائياً!')
+        : (isEn
+          ? 'You have 12 seconds per verse to pick what comes BEFORE it. A wrong answer or timeout restarts from the beginning!'
+          : 'لديك ١٢ ثانية لكل آية لاختيار الآية التي قبلها. أي خطأ أو انتهاء للوقت يُعيد الاختبار العكسي من البداية تلقائياً!');
 
       return `
         <section class="consolidation-stage">
           <div class="consolidation-stage-head">
             <div>
-              <h2>${escHtml(isEn ? 'Backwards Memorization Test' : 'الاختبار العكسي للآيات (من النهاية للبداية)')}</h2>
-              <p class="hint">${escHtml(isEn
-                ? 'Recall the verse that comes immediately BEFORE the highlighted verse. Ayah numbers are hidden until you answer.'
-                : 'تذكّر الآية التي تأتي مباشرة قبل الآية المعروضة. أرقام الآيات مخفية للاختبار الحقيقي حتى تجيب.')}</p>
+              <h2>${escHtml(title)}</h2>
+              <p class="hint">${escHtml(hintText)}</p>
             </div>
           </div>
 
-          <div class="consolidation-progress-line">
-            <span>${escHtml(isEn ? `Step ${idx + 1} of ${totalLinks} (walking backwards)` : `الخطوة ${idx + 1} من ${totalLinks} (نزولاً عكسياً)`)}</span>
+          <div class="tikrar-timer-box">
+            <div class="tikrar-timer-top">
+              <span class="tikrar-timer-label">
+                ${escHtml(isEn ? `Question ${idx + 1} of ${totalLinks}` : `السؤال ${idx + 1} من ${totalLinks}`)}
+                ${attempts > 0 ? `<em class="tikrar-attempt-chip">${escHtml(isEn ? `Attempt ${attempts + 1}` : `المحاولة ${attempts + 1}`)}</em>` : ''}
+              </span>
+              <span class="tikrar-timer-pill" id="tikrar-timer-pill">
+                ⏱️ <strong id="tikrar-timer-num">${isEn ? '12s' : '١٢ ث'}</strong>
+              </span>
+            </div>
+            <div class="tikrar-timer-track" aria-hidden="true">
+              <div class="tikrar-timer-bar" id="tikrar-timer-bar" style="width: 100%;"></div>
+            </div>
+          </div>
+
+          <div class="consolidation-progress-line" style="margin-top:0.55rem;">
+            <span>${escHtml(isForward
+              ? (isEn ? 'Progress (First → Last)' : 'التقدم (من البداية للنهاية)')
+              : (isEn ? 'Progress (Last → First)' : 'التقدم (من النهاية للبداية)'))}</span>
             <strong>${pct}%</strong>
           </div>
-          <div class="consolidation-progress" style="margin: 0.45rem 0 1rem;">
+          <div class="consolidation-progress" style="margin: 0.35rem 0 0.9rem;">
             <span style="width: ${pct}%; background: #d97706;"></span>
           </div>
 
           <div class="tikrar-drill-box" dir="rtl">
             <div class="tikrar-drill-head">
-              <span class="tikrar-drill-pill">🔁 ${escHtml(isEn ? 'What comes BEFORE this ayah?' : 'ما الآية التي قبلها؟')}</span>
+              <span class="tikrar-drill-pill">
+                ${isForward
+                  ? '🔗 ' + escHtml(isEn ? 'What comes AFTER this ayah?' : 'ما الآية التي بعدها؟')
+                  : '🔁 ' + escHtml(isEn ? 'What comes BEFORE this ayah?' : 'ما الآية التي قبلها؟')}
+              </span>
               <span class="tikrar-drill-pill" style="background:rgba(15, 118, 110, 0.09); color:#0f766e; border-color:rgba(15, 118, 110, 0.22);">
                 ${escHtml(anchor.surahName)}
               </span>
@@ -1340,47 +1426,67 @@
 
             <div class="tikrar-drill-card tikrar-backward-card">
               <div class="tikrar-backward-anchor-label">
-                <span>📍 ${escHtml(isEn ? 'Current Anchor Verse' : 'الآية الحالية (المرتكز)')}</span>
-                ${idx === 0 ? `<span class="tikrar-backward-tag">${escHtml(isEn ? 'Last ayah on page' : 'آخر آية في الصفحة')}</span>` : ''}
+                <span>📍 ${escHtml(isEn ? 'Anchor Verse' : 'الآية الحالية')}</span>
+                ${idx === 0 ? `<span class="tikrar-backward-tag">${escHtml(isForward ? (isEn ? 'First ayah on page' : 'أول آية في الصفحة') : (isEn ? 'Last ayah on page' : 'آخر آية في الصفحة'))}</span>` : ''}
               </div>
               <div class="tikrar-drill-prompt-box tikrar-backward-anchor-box">
                 <p class="tikrar-drill-prompt-text">﴿ ${escHtml(anchor.text)} ﴾</p>
               </div>
 
               <div class="tikrar-backward-q-title">
-                ${escHtml(isEn ? 'Select the verse that comes immediately BEFORE this verse:' : 'اختر الآية التي تسبق هذه الآية مباشرة في السورة:')}
+                ${escHtml(isForward
+                  ? (isEn ? 'Select the verse that comes immediately AFTER this verse:' : 'اختر الآية التي تأتي بعدها مباشرة:')
+                  : (isEn ? 'Select the verse that comes immediately BEFORE this verse:' : 'اختر الآية التي تأتي قبلها مباشرة:'))}
               </div>
 
               <div class="tikrar-drill-options">
                 ${step.options.map((opt) => `
-                  <button type="button" class="tikrar-drill-opt tikrar-backward-opt" data-ayah-key="${escHtml(opt.key)}">
+                  <button type="button" class="tikrar-drill-opt tikrar-challenge-opt" data-mode="${mode}" data-ayah-key="${escHtml(opt.key)}">
                     <span class="tikrar-drill-opt-text">${escHtml(opt.text)}</span>
                   </button>
                 `).join('')}
               </div>
 
-              <div id="backward-feedback" class="tikrar-drill-feedback hidden" role="status"></div>
+              <div id="tikrar-challenge-feedback" class="tikrar-drill-feedback hidden" role="status"></div>
 
               <div class="consolidation-actions" style="margin-top:0.85rem; justify-content:space-between;">
-                <button type="button" class="btn btn-ghost btn-sm" id="btn-reveal-backward">
-                  👁️ ${escHtml(isEn ? 'Reveal preceding verse' : 'كشف الآية السابقة')}
+                <button type="button" class="btn btn-ghost btn-sm" id="${isForward ? 'btn-retry-ordering' : 'btn-retry-backward'}">
+                  🔄 ${escHtml(isEn ? 'Restart' : 'إعادة من البداية')}
                 </button>
-                <button type="button" class="btn btn-ghost btn-sm" id="btn-skip-to-drill">
-                  ${escHtml(isEn ? 'Skip to Transitions →' : 'تخطي إلى الفواصل ←')}
-                </button>
+                ${isForward ? `
+                  <button type="button" class="btn btn-ghost btn-sm tikrar-backward-shortcut" id="btn-start-backward-now">
+                    🔁 ${escHtml(isEn ? 'Switch to Backwards Test' : 'الانتقال للاختبار العكسي')}
+                  </button>
+                ` : `
+                  <button type="button" class="btn btn-ghost btn-sm" id="btn-skip-to-drill">
+                    ${escHtml(isEn ? 'Skip to Transitions →' : 'تخطي إلى الفواصل ←')}
+                  </button>
+                `}
               </div>
             </div>
           </div>
 
-          ${this.backwardChain.length > 1 ? `
+          ${chain.length > 1 ? `
             <div class="tikrar-backward-trail" dir="rtl">
-              <div class="tikrar-backward-trail-title">🔗 ${escHtml(isEn ? 'Connected backwards so far:' : 'ما تم ربطه عكسياً حتى الآن:')}</div>
+              <div class="tikrar-backward-trail-title">
+                ${isForward
+                  ? '🔗 ' + escHtml(isEn ? 'Connected forward so far:' : 'ما تم ربطه حتى الآن:')
+                  : '🔁 ' + escHtml(isEn ? 'Connected backwards so far:' : 'ما تم ربطه عكسياً حتى الآن:')}
+              </div>
               <div class="tikrar-backward-trail-chips">
-                ${this.backwardChain.map((v) => `<span>${escHtml(v.surahName)} ${v.ayah}</span>`).join(' <em aria-hidden="true">←</em> ')}
+                ${chain.map((v) => `<span>${escHtml(v.surahName)} ${v.ayah}</span>`).join(` <em aria-hidden="true">${isForward ? '→' : '←'}</em> `)}
               </div>
             </div>
           ` : ''}
         </section>`;
+    },
+
+    orderingStageHtml() {
+      return this.sequenceChallengeHtml('forward');
+    },
+
+    backwardStageHtml() {
+      return this.sequenceChallengeHtml('backward');
     },
 
     drillStageHtml() {
@@ -1627,6 +1733,8 @@
       const container = document.getElementById('task-content');
       if (!container) return;
 
+      this.clearChallengeTimers();
+
       let stageHtml = '';
       if (this.stage === 'ordering') {
         stageHtml = this.orderingStageHtml();
@@ -1651,11 +1759,18 @@
       `;
 
       this.bindEvents();
+
+      if (this.stage === 'ordering' && this.orderingSteps.length > 0 && this.orderingIndex < this.orderingSteps.length) {
+        this.startQuestionTimer('ordering');
+      } else if (this.stage === 'backward' && this.backwardSteps.length > 0 && this.backwardIndex < this.backwardSteps.length) {
+        this.startQuestionTimer('backward');
+      }
     },
 
     paintCompleted() {
       const container = document.getElementById('task-content');
       if (!container) return;
+      this.clearChallengeTimers();
       const total = this.verses.length;
       const isEn = isEnglish();
 
@@ -1714,10 +1829,13 @@
         btn.addEventListener('click', () => {
           const target = btn.dataset.jumpStage;
           if (!target || target === this.stage) return;
+          this.clearChallengeTimers();
           this.stopAudio();
           this.cleanupRecording();
-          if (target === 'backward') {
-            this.startBackwardTest();
+          if (target === 'ordering') {
+            this.startOrderingTest(true);
+          } else if (target === 'backward') {
+            this.startBackwardTest(true);
           } else if (target === 'drill') {
             this.startDrill();
           } else {
@@ -1727,39 +1845,31 @@
         });
       });
 
-      // Stage 1: Ayah bank tap
-      document.querySelectorAll('.tikrar-bank-item[data-ayah-key]').forEach((btn) => {
+      // Stage 1 & 2 Timed Challenge Options
+      document.querySelectorAll('.tikrar-challenge-opt[data-ayah-key]').forEach((btn) => {
         btn.addEventListener('click', () => {
-          this.onAyahCardTapped(btn.dataset.ayahKey, btn);
+          const mode = btn.dataset.mode;
+          if (mode === 'forward') {
+            this.onOrderingOptionTap(btn.dataset.ayahKey, btn);
+          } else {
+            this.onBackwardOptionTap(btn.dataset.ayahKey, btn);
+          }
         });
       });
 
-      const undoBtn = document.getElementById('btn-undo-order');
-      if (undoBtn) undoBtn.addEventListener('click', () => this.undoLastPlaced());
-
-      const resetBtn = document.getElementById('btn-reset-order');
-      if (resetBtn) resetBtn.addEventListener('click', () => this.resetOrdering(true));
+      const retryOrderingBtn = document.getElementById('btn-retry-ordering');
+      if (retryOrderingBtn) {
+        retryOrderingBtn.addEventListener('click', () => this.startOrderingTest(true));
+      }
 
       // Transition to Stage 2: Backwards Test
       const proceedBackwardBtn = document.getElementById('btn-proceed-backward');
       if (proceedBackwardBtn) {
-        proceedBackwardBtn.addEventListener('click', () => this.startBackwardTest());
+        proceedBackwardBtn.addEventListener('click', () => this.startBackwardTest(true));
       }
       const startBackwardNowBtn = document.getElementById('btn-start-backward-now');
       if (startBackwardNowBtn) {
-        startBackwardNowBtn.addEventListener('click', () => this.startBackwardTest());
-      }
-
-      // Stage 2: Backwards Test Events
-      document.querySelectorAll('.tikrar-backward-opt[data-ayah-key]').forEach((btn) => {
-        btn.addEventListener('click', () => {
-          this.onBackwardOptionTap(btn.dataset.ayahKey, btn);
-        });
-      });
-
-      const revealBackwardBtn = document.getElementById('btn-reveal-backward');
-      if (revealBackwardBtn) {
-        revealBackwardBtn.addEventListener('click', () => this.revealBackwardStep());
+        startBackwardNowBtn.addEventListener('click', () => this.startBackwardTest(true));
       }
 
       const skipToDrillBtn = document.getElementById('btn-skip-to-drill');
@@ -1769,7 +1879,20 @@
 
       const retryBackwardBtn = document.getElementById('btn-retry-backward');
       if (retryBackwardBtn) {
-        retryBackwardBtn.addEventListener('click', () => this.startBackwardTest());
+        retryBackwardBtn.addEventListener('click', () => this.startBackwardTest(true));
+      }
+
+      const playForwardChainBtn = document.getElementById('btn-play-forward-chain');
+      if (playForwardChainBtn) {
+        playForwardChainBtn.addEventListener('click', () => {
+          if (this.playing) {
+            this.stopAudio();
+            playForwardChainBtn.innerHTML = '🔊 ' + escHtml(isEnglish() ? 'Listen Sequence' : 'استماع للتسلسل');
+            return;
+          }
+          playForwardChainBtn.innerHTML = '⏹️ ' + escHtml(t('page_stop_audio', {}, 'إيقاف'));
+          this.playQariRange(this.orderingChain);
+        });
       }
 
       const playBackwardChainBtn = document.getElementById('btn-play-backward-chain');

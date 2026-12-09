@@ -10259,6 +10259,116 @@ body.focus-mode .hifz-phase-stepper {
   }
 }
 
+/* Tikrar Ams — 12-Second Strict Countdown Timer */
+.tikrar-timer-box {
+  margin: 0.85rem 0 0.4rem;
+  padding: 0.65rem 0.85rem;
+  border-radius: 14px;
+  background: rgba(15, 118, 110, 0.05);
+  border: 1px solid rgba(15, 118, 110, 0.16);
+}
+
+.tikrar-timer-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin-bottom: 0.45rem;
+}
+
+.tikrar-timer-label {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  font-size: 0.82rem;
+  font-weight: 800;
+  color: var(--ink);
+}
+
+.tikrar-attempt-chip {
+  font-style: normal;
+  font-size: 0.72rem;
+  font-weight: 800;
+  padding: 0.12rem 0.5rem;
+  border-radius: 999px;
+  background: rgba(217, 119, 6, 0.12);
+  color: #b45309;
+  border: 1px solid rgba(217, 119, 6, 0.24);
+}
+
+.tikrar-timer-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.28rem;
+  padding: 0.22rem 0.7rem;
+  border-radius: 999px;
+  background: rgba(15, 118, 110, 0.11);
+  border: 1px solid rgba(15, 118, 110, 0.24);
+  color: var(--accent, #0f766e);
+  font-size: 0.84rem;
+  font-variant-numeric: tabular-nums;
+  transition: all 0.15s ease;
+}
+
+.tikrar-timer-pill.is-warn {
+  background: rgba(217, 119, 6, 0.14);
+  border-color: rgba(217, 119, 6, 0.35);
+  color: #b45309;
+}
+
+.tikrar-timer-pill.is-danger {
+  background: rgba(220, 38, 38, 0.14);
+  border-color: rgba(220, 38, 38, 0.38);
+  color: #dc2626;
+  animation: tikrarTimerPulse 0.6s ease-in-out infinite;
+}
+
+@keyframes tikrarTimerPulse {
+  0%, 100% { transform: scale(1); }
+  50% { transform: scale(1.05); }
+}
+
+.tikrar-timer-track {
+  height: 7px;
+  width: 100%;
+  border-radius: 999px;
+  background: rgba(15, 118, 110, 0.12);
+  overflow: hidden;
+}
+
+.tikrar-timer-bar {
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, #059669, #0f766e);
+  transition: width 0.1s linear, background 0.18s ease;
+}
+
+.tikrar-timer-bar.is-warn {
+  background: linear-gradient(90deg, #f59e0b, #d97706);
+}
+
+.tikrar-timer-bar.is-danger {
+  background: linear-gradient(90deg, #ef4444, #dc2626);
+}
+
+[data-theme="dark"] .tikrar-timer-box {
+  background: rgba(20, 184, 166, 0.08);
+  border-color: rgba(45, 212, 191, 0.2);
+}
+
+[data-theme="dark"] .tikrar-timer-pill {
+  color: #5eead4;
+}
+
+[data-theme="dark"] .tikrar-timer-pill.is-warn {
+  color: #fcd34d;
+}
+
+[data-theme="dark"] .tikrar-timer-pill.is-danger {
+  color: #fca5a5;
+}
+
 
 
 
