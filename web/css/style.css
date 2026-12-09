@@ -9915,6 +9915,350 @@ body.focus-mode .hifz-phase-stepper {
   }
 }
 
+/* ==========================================================================
+   Hifz Previous-Ayah Link Hint ("الربط مع الآية السابقة")
+   ========================================================================== */
+
+.hifz-prev-link-card {
+  margin: 0.15rem 0 0.75rem;
+  border-radius: 16px;
+  border: 1px solid rgba(217, 119, 6, 0.28);
+  background: linear-gradient(135deg, rgba(254, 243, 199, 0.42), rgba(255, 251, 235, 0.65));
+  overflow: hidden;
+  transition: border-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.hifz-prev-link-card.is-open {
+  border-color: rgba(217, 119, 6, 0.48);
+  box-shadow: 0 6px 18px rgba(217, 119, 6, 0.08);
+}
+
+.hifz-prev-link-toggle {
+  width: 100%;
+  appearance: none;
+  border: 0;
+  background: transparent;
+  padding: 0.62rem 0.9rem;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem;
+  flex-wrap: wrap;
+  cursor: pointer;
+  font-family: inherit;
+  text-align: start;
+}
+
+.hifz-prev-link-title-wrap {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+
+.hifz-prev-link-badge {
+  font-size: 0.82rem;
+  font-weight: 800;
+  color: #92400e;
+}
+
+.hifz-prev-link-ref {
+  font-size: 0.73rem;
+  font-weight: 700;
+  padding: 0.12rem 0.52rem;
+  border-radius: 999px;
+  background: rgba(217, 119, 6, 0.12);
+  color: #b45309;
+}
+
+.hifz-prev-link-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.28rem;
+  padding: 0.2rem 0.62rem;
+  border-radius: 999px;
+  background: #ffffff;
+  border: 1px solid rgba(217, 119, 6, 0.28);
+  color: #b45309;
+  font-size: 0.74rem;
+  font-weight: 800;
+}
+
+.hifz-prev-link-chevron {
+  display: inline-block;
+  transition: transform 0.2s ease;
+}
+
+.hifz-prev-link-card.is-open .hifz-prev-link-chevron {
+  transform: rotate(180deg);
+}
+
+.hifz-prev-link-body {
+  padding: 0.65rem 1rem 0.85rem;
+  border-top: 1px dashed rgba(217, 119, 6, 0.26);
+  background: rgba(255, 253, 247, 0.78);
+}
+
+.hifz-prev-link-text {
+  margin: 0;
+  font-family: 'Amiri Quran', 'Traditional Arabic', serif;
+  font-size: clamp(1.22rem, 2.5vw, 1.48rem);
+  line-height: 2.05;
+  color: var(--ink);
+  text-align: center;
+}
+
+.hifz-prev-link-foot {
+  margin-top: 0.6rem;
+  padding-top: 0.5rem;
+  border-top: 1px dashed rgba(217, 119, 6, 0.16);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.hifz-prev-link-note {
+  font-size: 0.75rem;
+  font-weight: 700;
+  color: #92400e;
+}
+
+[data-theme="dark"] .hifz-prev-link-card {
+  background: linear-gradient(135deg, rgba(217, 119, 6, 0.13), rgba(217, 119, 6, 0.05));
+  border-color: rgba(251, 191, 36, 0.28);
+}
+
+[data-theme="dark"] .hifz-prev-link-badge,
+[data-theme="dark"] .hifz-prev-link-note {
+  color: #fde68a;
+}
+
+[data-theme="dark"] .hifz-prev-link-ref {
+  background: rgba(251, 191, 36, 0.16);
+  color: #fcd34d;
+}
+
+[data-theme="dark"] .hifz-prev-link-action {
+  background: rgba(15, 23, 42, 0.7);
+  border-color: rgba(251, 191, 36, 0.3);
+  color: #fcd34d;
+}
+
+[data-theme="dark"] .hifz-prev-link-body {
+  background: rgba(15, 23, 42, 0.35);
+  border-top-color: rgba(251, 191, 36, 0.2);
+}
+
+/* ==========================================================================
+   Tikrar Ams — 5-Step Clickable Nav & Backwards Recall Test
+   ========================================================================== */
+
+.consolidation-steps.tikrar-steps-5 {
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+}
+
+.tikrar-step-btn {
+  appearance: none;
+  font-family: inherit;
+  cursor: pointer;
+  width: 100%;
+  text-align: start;
+  transition: transform 0.15s ease, border-color 0.15s ease, background 0.15s ease;
+}
+
+.tikrar-step-btn:not(:disabled):hover {
+  border-color: rgba(217, 119, 6, 0.4);
+  transform: translateY(-1px);
+}
+
+.tikrar-step-btn:disabled {
+  cursor: default;
+  opacity: 0.72;
+}
+
+.tikrar-step-btn.is-active {
+  border-color: rgba(217, 119, 6, 0.45) !important;
+  background: rgba(217, 119, 6, 0.1) !important;
+  color: #b45309 !important;
+}
+
+.tikrar-step-btn.is-active span {
+  background: #d97706 !important;
+  color: #ffffff !important;
+}
+
+.tikrar-backward-shortcut {
+  border-color: rgba(217, 119, 6, 0.35) !important;
+  color: #b45309 !important;
+  background: rgba(217, 119, 6, 0.08) !important;
+  font-weight: 800 !important;
+}
+
+.tikrar-backward-card {
+  border-color: rgba(217, 119, 6, 0.28);
+}
+
+.tikrar-backward-anchor-label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  font-size: 0.84rem;
+  font-weight: 800;
+  color: #b45309;
+  margin-bottom: 0.45rem;
+}
+
+.tikrar-backward-tag {
+  font-size: 0.72rem;
+  padding: 0.14rem 0.55rem;
+  border-radius: 999px;
+  background: rgba(217, 119, 6, 0.12);
+  color: #92400e;
+}
+
+.tikrar-backward-anchor-box {
+  background: linear-gradient(135deg, rgba(217, 119, 6, 0.07), rgba(15, 118, 110, 0.03));
+  border-color: rgba(217, 119, 6, 0.24);
+}
+
+.tikrar-backward-q-title {
+  font-weight: 800;
+  font-size: 0.94rem;
+  color: var(--ink);
+  margin-bottom: 0.75rem;
+}
+
+.tikrar-backward-trail {
+  margin-top: 1rem;
+  padding: 0.75rem 0.9rem;
+  border-radius: 14px;
+  background: rgba(15, 118, 110, 0.05);
+  border: 1px dashed rgba(15, 118, 110, 0.24);
+}
+
+.tikrar-backward-trail-title {
+  font-size: 0.78rem;
+  font-weight: 800;
+  color: var(--accent, #0f766e);
+  margin-bottom: 0.45rem;
+}
+
+.tikrar-backward-trail-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem;
+  font-size: 0.76rem;
+  font-weight: 700;
+}
+
+.tikrar-backward-trail-chips span {
+  padding: 0.16rem 0.55rem;
+  border-radius: 999px;
+  background: var(--card);
+  border: 1px solid rgba(15, 118, 110, 0.2);
+  color: var(--ink);
+}
+
+.tikrar-backward-trail-chips em {
+  font-style: normal;
+  color: #d97706;
+  font-weight: 800;
+}
+
+.tikrar-backward-chain {
+  margin-top: 1.15rem;
+  padding: 0.9rem 1rem;
+  border-radius: 16px;
+  border: 1px solid rgba(217, 119, 6, 0.22);
+  background: rgba(217, 119, 6, 0.03);
+}
+
+.tikrar-backward-chain-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-bottom: 0.75rem;
+  font-size: 0.86rem;
+  font-weight: 800;
+  color: #b45309;
+}
+
+.tikrar-backward-chain-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+  max-height: 46vh;
+  overflow-y: auto;
+}
+
+.tikrar-backward-chain-item {
+  padding: 0.65rem 0.85rem;
+  border-radius: 12px;
+  background: var(--card);
+  border: 1px solid var(--line);
+}
+
+.tikrar-backward-chain-badge {
+  display: inline-block;
+  font-size: 0.72rem;
+  font-weight: 800;
+  color: #b45309;
+  margin-bottom: 0.2rem;
+}
+
+.tikrar-backward-chain-item p {
+  margin: 0;
+  font-family: 'Amiri Quran', 'Traditional Arabic', serif;
+  font-size: 1.25rem;
+  line-height: 1.95;
+  color: var(--ink);
+}
+
+.tikrar-backward-arrow {
+  margin-top: 0.35rem;
+  font-size: 0.72rem;
+  font-weight: 800;
+  color: var(--accent, #0f766e);
+  text-align: center;
+}
+
+[data-theme="dark"] .tikrar-backward-anchor-label,
+[data-theme="dark"] .tikrar-backward-chain-head,
+[data-theme="dark"] .tikrar-backward-chain-badge {
+  color: #fcd34d;
+}
+
+[data-theme="dark"] .tikrar-backward-tag {
+  background: rgba(251, 191, 36, 0.16);
+  color: #fde68a;
+}
+
+@media (max-width: 640px) {
+  .consolidation-steps.tikrar-steps-5 {
+    display: flex;
+    overflow-x: auto;
+    scrollbar-width: none;
+    padding-bottom: 0.2rem;
+  }
+
+  .consolidation-steps.tikrar-steps-5::-webkit-scrollbar {
+    display: none;
+  }
+
+  .consolidation-steps.tikrar-steps-5 .tikrar-step-btn {
+    flex: 0 0 auto;
+    min-width: 92px;
+    padding: 0.42rem 0.5rem;
+  }
+}
+
 
 
 

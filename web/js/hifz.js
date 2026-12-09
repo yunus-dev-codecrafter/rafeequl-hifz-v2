@@ -173,6 +173,7 @@
     loading: false,
     version: 0,
     textHidden: false,
+    prevHintOpen: false,
     dirty: false,
     saving: false,
     saveQueued: false,
@@ -281,6 +282,7 @@
         }
 
         this.prevVerse = this.getPreviousPageLastVerse(this.page);
+        this.prevHintOpen = false;
         this.restoreState();
         this.loading = false;
         this.paint();
@@ -1103,9 +1105,15 @@
         singleBtn.innerHTML = `🔊 <span>${hifzEsc(listenLabel)}</span>`;
         singleBtn.title = listenLabel;
       }
+      const prevPlayBtn = document.getElementById('hifz-play-prev');
+      if (prevPlayBtn) {
+        prevPlayBtn.classList.remove('is-playing');
+        const prevListenLabel = hifzIsEnglish() ? 'Listen link' : 'استماع للربط';
+        prevPlayBtn.innerHTML = `🔊 <span>${hifzEsc(prevListenLabel)}</span>`;
+      }
     },
 
-    playQariRange(versesList) {
+    playQariRange(versesList, opts = {}) {
       if (!versesList || !versesList.length) return;
       const recPlayer = document.getElementById('recorded-audio');
       if (recPlayer) {
@@ -1119,12 +1127,21 @@
       if (qariBtn) qariBtn.classList.add('hidden');
       const stopQariBtn = document.getElementById('btn-stop-qari');
       if (stopQariBtn) stopQariBtn.classList.remove('hidden');
-      const singleBtn = document.getElementById('hifz-play-single');
-      if (singleBtn) {
-        singleBtn.classList.add('is-playing');
-        const stopLabel = hifzT('page_stop_audio', {}, 'إيقاف الاستماع');
-        singleBtn.innerHTML = `⏹️ <span>${hifzEsc(stopLabel)}</span>`;
-        singleBtn.title = stopLabel;
+      if (opts.source === 'prevLink') {
+        const prevPlayBtn = document.getElementById('hifz-play-prev');
+        if (prevPlayBtn) {
+          prevPlayBtn.classList.add('is-playing');
+          const stopLabel = hifzT('page_stop_audio', {}, 'إيقاف الاستماع');
+          prevPlayBtn.innerHTML = `⏹️ <span>${hifzEsc(stopLabel)}</span>`;
+        }
+      } else {
+        const singleBtn = document.getElementById('hifz-play-single');
+        if (singleBtn) {
+          singleBtn.classList.add('is-playing');
+          const stopLabel = hifzT('page_stop_audio', {}, 'إيقاف الاستماع');
+          singleBtn.innerHTML = `⏹️ <span>${hifzEsc(stopLabel)}</span>`;
+          singleBtn.title = stopLabel;
+        }
       }
       const showcase = document.querySelector('.hifz-ayah-showcase');
       if (showcase) showcase.classList.add('is-playing');
@@ -1171,6 +1188,7 @@
     onNextVerse() {
       this.stopAudio();
       this.cleanupRecording();
+      this.prevHintOpen = false;
       const total = this.verses.length;
       if (this.state.current < total - 1) {
         this.state.current += 1;
@@ -1208,6 +1226,7 @@
       if (index < 0 || index >= this.verses.length) return;
       this.stopAudio();
       this.cleanupRecording();
+      this.prevHintOpen = false;
       this.state.current = index;
       const isDone = this.state.verses[index] === 1;
       this.state.substage = isDone ? 'review' : 'memorize';
@@ -1734,10 +1753,35 @@
         </div>`;
     },
 
+    getPreviousContextVerse() {
+      if (!this.state) return null;
+      if (this.state.current > 0) {
+        return this.verses[this.state.current - 1] || null;
+      }
+      return this.prevVerse || null;
+    },
+
+    togglePrevHint() {
+      this.prevHintOpen = !this.prevHintOpen;
+      const card = document.getElementById('hifz-prev-link-card');
+      const body = document.getElementById('hifz-prev-link-body');
+      const btn = document.getElementById('hifz-prev-link-toggle');
+      const actionLabel = document.getElementById('hifz-prev-link-action-label');
+      if (card) card.classList.toggle('is-open', this.prevHintOpen);
+      if (body) body.classList.toggle('hidden', !this.prevHintOpen);
+      if (btn) btn.setAttribute('aria-expanded', this.prevHintOpen ? 'true' : 'false');
+      if (actionLabel) {
+        actionLabel.textContent = this.prevHintOpen
+          ? (hifzIsEnglish() ? 'Hide' : 'إخفاء')
+          : (hifzIsEnglish() ? 'Show hint' : 'إظهار التلميح');
+      }
+    },
+
     stageMemorizeHtml() {
       const isEn = hifzIsEnglish();
       const verse = this.verses[this.state.current];
       const isFirst = this.state.current === 0;
+      const prevCtx = this.getPreviousContextVerse();
       const title = `${verse.surahName} · ${hifzT('page_ayah_word', {}, 'الآية')} ${verse.ayah}`;
       const hint = isFirst
         ? hifzT('hifz_verse1_hint', {}, 'اقرأ الآية الأولى وتدبر معناها من التفسير المختصر أدناه واحفظها. عند الانتهاء، اضغط على زر التسجيل أسفل الشاشة لتسميعها غيباً.')
@@ -1781,6 +1825,42 @@
           : `الربط التراكمي التالي: ستُسمّع غيباً من آخر آية في ص ${this.prevVerse.page} (${this.prevVerse.surahName} ${this.prevVerse.ayah}) حتى هذه الآية.`)
         : '';
 
+      const prevLinkTitle = isEn ? 'Link with Previous Ayah' : 'الربط مع الآية السابقة';
+      const prevLinkRef = prevCtx
+        ? (prevCtx.isPrevPage
+          ? (isEn ? `Last ayah of p.${prevCtx.page} · ${prevCtx.surahName} ${prevCtx.ayah}` : `آخر آية من ص ${prevCtx.page} · ${prevCtx.surahName} ${prevCtx.ayah}`)
+          : `${prevCtx.surahName} · ${hifzT('page_ayah_word', {}, 'الآية')} ${prevCtx.ayah}`)
+        : '';
+      const prevLinkActionText = this.prevHintOpen
+        ? (isEn ? 'Hide' : 'إخفاء')
+        : (isEn ? 'Show hint' : 'إظهار التلميح');
+      const prevLinkPlayText = isEn ? 'Listen link' : 'استماع للربط';
+
+      const prevLinkCardHtml = prevCtx ? `
+        <div class="hifz-prev-link-card ${this.prevHintOpen ? 'is-open' : ''}" id="hifz-prev-link-card">
+          <button type="button" class="hifz-prev-link-toggle" id="hifz-prev-link-toggle" aria-expanded="${this.prevHintOpen ? 'true' : 'false'}">
+            <div class="hifz-prev-link-title-wrap">
+              <span class="hifz-prev-link-badge">🔗 ${hifzEsc(prevLinkTitle)}</span>
+              <span class="hifz-prev-link-ref">${hifzEsc(prevLinkRef)}</span>
+            </div>
+            <span class="hifz-prev-link-action">
+              <span id="hifz-prev-link-action-label">${hifzEsc(prevLinkActionText)}</span>
+              <span class="hifz-prev-link-chevron" aria-hidden="true">▾</span>
+            </span>
+          </button>
+          <div class="hifz-prev-link-body${this.prevHintOpen ? '' : ' hidden'}" id="hifz-prev-link-body" dir="rtl">
+            <p class="hifz-prev-link-text">
+              ${hifzEsc(prevCtx.text || '…')} <span class="hifz-ayah-end">﴿${hifzFormatNum(prevCtx.ayah)}﴾</span>
+            </p>
+            <div class="hifz-prev-link-foot" dir="${isEn ? 'ltr' : 'rtl'}">
+              <span class="hifz-prev-link-note">${hifzEsc(isEn ? 'Connect the ending of this ayah to the start of your new ayah below.' : 'اربط خاتمة هذه الآية ببداية الآية الجديدة أدناه.')}</span>
+              <button type="button" class="btn btn-ghost btn-sm hifz-tool-pill" id="hifz-play-prev">
+                🔊 <span>${hifzEsc(prevLinkPlayText)}</span>
+              </button>
+            </div>
+          </div>
+        </div>` : '';
+
       return `
         <section class="consolidation-stage hifz-studio-stage is-memorize">
           <div class="hifz-stage-banner">
@@ -1798,6 +1878,8 @@
               </button>
             </div>
           </div>
+
+          ${prevLinkCardHtml}
 
           <div class="hifz-ayah-showcase${this.playing ? ' is-playing' : ''}" dir="rtl">
             <div class="hifz-ayah-ornament" aria-hidden="true">
@@ -2050,6 +2132,28 @@
 
       const stopQariBtn = document.getElementById('btn-stop-qari');
       if (stopQariBtn) stopQariBtn.addEventListener('click', () => this.stopAudio());
+
+      // Previous ayah link hint toggle & audio
+      const prevToggleBtn = document.getElementById('hifz-prev-link-toggle');
+      if (prevToggleBtn) {
+        prevToggleBtn.addEventListener('click', () => this.togglePrevHint());
+      }
+      const prevPlayBtn = document.getElementById('hifz-play-prev');
+      if (prevPlayBtn) {
+        prevPlayBtn.addEventListener('click', () => {
+          if (this.playing) {
+            this.stopAudio();
+            return;
+          }
+          const prevCtx = this.getPreviousContextVerse();
+          const cur = this.verses[this.state.current];
+          if (prevCtx && cur) {
+            this.playQariRange([prevCtx, cur], { source: 'prevLink' });
+          } else if (prevCtx) {
+            this.playQariRange([prevCtx], { source: 'prevLink' });
+          }
+        });
+      }
 
       // Play / stop single verse in memorize stage
       const playSingleBtn = document.getElementById('hifz-play-single');
