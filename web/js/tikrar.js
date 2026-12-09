@@ -84,7 +84,7 @@
     'وَهُوَ الْعَزِيزُ الْحَكِيمُ',
   ];
 
-  const QUESTION_TIME_LIMIT_MS = 12000;
+  const QUESTION_TIME_LIMIT_MS = 30000;
 
   const TikrarPage = {
     task: null,
@@ -108,7 +108,7 @@
     backwardLocked: false,
     backwardChain: [],
 
-    // Shared 12s per-verse challenge timer
+    // Shared 30s per-verse challenge timer
     questionTimerId: null,
     questionTransitionId: null,
     questionDeadline: 0,
@@ -266,10 +266,10 @@
 
         numEl.textContent = isEnglish() ? `${remSec}s` : `${remSec} ث`;
         barEl.style.width = `${pct.toFixed(1)}%`;
-        pill.classList.toggle('is-warn', remSec <= 5 && remSec > 3);
-        pill.classList.toggle('is-danger', remSec <= 3);
-        barEl.classList.toggle('is-warn', remSec <= 5 && remSec > 3);
-        barEl.classList.toggle('is-danger', remSec <= 3);
+        pill.classList.toggle('is-warn', remSec <= 10 && remSec > 5);
+        pill.classList.toggle('is-danger', remSec <= 5);
+        barEl.classList.toggle('is-warn', remSec <= 10 && remSec > 5);
+        barEl.classList.toggle('is-danger', remSec <= 5);
 
         if (remMs <= 0) {
           this.onQuestionTimeout(stageName);
@@ -302,8 +302,8 @@
       }
 
       const msg = isEn
-        ? '⏱️ Time is up (12s)! Restarting from the beginning...'
-        : '⏱️ انتهى الوقت (١٢ ثانية)! سيتم إعادة الاختبار من البداية...';
+        ? '⏱️ Time is up (30s)! Restarting from the beginning...'
+        : '⏱️ انتهى الوقت (٣٠ ثانية)! سيتم إعادة الاختبار من البداية...';
       showToast(msg, true);
 
       const feedbackEl = document.getElementById('tikrar-challenge-feedback');
@@ -1302,8 +1302,8 @@
                   ? (isEn ? 'Forward Sequencing Mastered!' : 'أتممت تحدي تسلسل الآيات بنجاح!')
                   : (isEn ? 'Backwards Recall Mastered!' : 'أتممت الاختبار العكسي للآيات بنجاح!'))}</h2>
                 <p class="hint">${escHtml(isForward
-                  ? (isEn ? 'Every forward transition passed within 12s per ayah without errors.' : 'اجتزت جميع انتقالات الآيات من البداية للنهاية في الوقت المحدد دون أخطاء.')
-                  : (isEn ? 'Every backward link passed within 12s per ayah without errors.' : 'اجتزت جميع الروابط العكسية من آخر آية للأولى في الوقت المحدد دون أخطاء.'))}</p>
+                  ? (isEn ? 'Every forward transition passed within 30s per ayah without errors.' : 'اجتزت جميع انتقالات الآيات من البداية للنهاية في الوقت المحدد دون أخطاء.')
+                  : (isEn ? 'Every backward link passed within 30s per ayah without errors.' : 'اجتزت جميع الروابط العكسية من آخر آية للأولى في الوقت المحدد دون أخطاء.'))}</p>
               </div>
             </div>
 
@@ -1372,11 +1372,11 @@
       const anchor = step.anchor;
       const hintText = isForward
         ? (isEn
-          ? 'You have 12 seconds per verse to pick what comes AFTER it. A wrong answer or timeout restarts from the beginning!'
-          : 'لديك ١٢ ثانية لكل آية لاختيار الآية التي بعدها. أي خطأ أو انتهاء للوقت يُعيد الاختبار من البداية تلقائياً!')
+          ? 'You have 30 seconds per verse to pick what comes AFTER it. A wrong answer or timeout restarts from the beginning!'
+          : 'لديك ٣٠ ثانية لكل آية لاختيار الآية التي بعدها. أي خطأ أو انتهاء للوقت يُعيد الاختبار من البداية تلقائياً!')
         : (isEn
-          ? 'You have 12 seconds per verse to pick what comes BEFORE it. A wrong answer or timeout restarts from the beginning!'
-          : 'لديك ١٢ ثانية لكل آية لاختيار الآية التي قبلها. أي خطأ أو انتهاء للوقت يُعيد الاختبار العكسي من البداية تلقائياً!');
+          ? 'You have 30 seconds per verse to pick what comes BEFORE it. A wrong answer or timeout restarts from the beginning!'
+          : 'لديك ٣٠ ثانية لكل آية لاختيار الآية التي قبلها. أي خطأ أو انتهاء للوقت يُعيد الاختبار العكسي من البداية تلقائياً!');
 
       return `
         <section class="consolidation-stage">
@@ -1394,7 +1394,7 @@
                 ${attempts > 0 ? `<em class="tikrar-attempt-chip">${escHtml(isEn ? `Attempt ${attempts + 1}` : `المحاولة ${attempts + 1}`)}</em>` : ''}
               </span>
               <span class="tikrar-timer-pill" id="tikrar-timer-pill">
-                ⏱️ <strong id="tikrar-timer-num">${isEn ? '12s' : '١٢ ث'}</strong>
+                ⏱️ <strong id="tikrar-timer-num">${isEn ? '30s' : '٣٠ ث'}</strong>
               </span>
             </div>
             <div class="tikrar-timer-track" aria-hidden="true">
