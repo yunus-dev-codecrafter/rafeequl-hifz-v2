@@ -18,6 +18,7 @@
     test: null,
     testResult: null,
     testSession: null,
+    testAsked: [],
     adding: false,
     loading: false,
     searchTimer: null,
@@ -571,9 +572,22 @@
     state.testResult = null;
     body.innerHTML = `<div class="kalimaat-test-empty"><p>${esc(t('kalimaat_loading', 'جارٍ التحميل…'))}</p></div>`;
     try {
-      const { ok, data } = await api('../api/kalimaat/test.php', { method: 'GET' });
+      // Send the words already asked so the server never repeats a question
+      // while other studied words remain, and cache-bust the GET so no stale
+      // response can hand back the same card.
+      const exclude = (state.testAsked || []).join(',');
+      const url = '../api/kalimaat/test.php?t=' + Date.now()
+        + (exclude ? '&exclude=' + encodeURIComponent(exclude) : '');
+      const { ok, data } = await api(url, { method: 'GET', cache: 'no-store' });
       if (!ok || !data || !data.success) {
         body.innerHTML = `<div class="kalimaat-test-empty"><strong>${esc(t('kalimaat_test_error_title', 'تعذر تحميل الاختبار'))}</strong><p>${esc((data && data.error) || t('kalimaat_network_error', 'تعذر الاتصال بالخادم.'))}</p></div>`;
+        return;
+      }
+      // Every studied word has been asked once; start a fresh pass instead of
+      // showing an empty pool while words are still available.
+      if ((data.state === 'NO_POOL' || !data.question) && state.testAsked.length) {
+        state.testAsked = [];
+        loadTest();
         return;
       }
       state.test = data;
@@ -725,6 +739,9 @@
         mastery_correct: result.mastery_correct || data.mastery_correct || 3,
       });
       state.test.question.word = result.word || word;
+      state.testAsked = state.testAsked || [];
+      const answeredKey = String(word.key || '');
+      if (answeredKey && state.testAsked.indexOf(answeredKey) === -1) state.testAsked.push(answeredKey);
       if (result.stats && state.entry && state.entry.kalimaat) {
         state.entry.kalimaat.stats = result.stats;
         renderHeader();

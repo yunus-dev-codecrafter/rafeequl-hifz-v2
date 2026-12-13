@@ -21,7 +21,19 @@ try {
     $zone = kal_zone($pdo, $userId);
     $stats = kal_user_stats($pdo, $userId);
 
-    $row = kal_test_random_word($pdo, $userId, $zone);
+    // The client sends the word keys it has already answered in this session so
+    // the same question is never drawn twice while other pool words remain.
+    $exclude = [];
+    if (isset($_GET['exclude'])) {
+        foreach (explode(',', (string) $_GET['exclude']) as $key) {
+            $key = trim($key);
+            if (strlen($key) === 40) {
+                $exclude[] = $key;
+            }
+        }
+    }
+
+    $row = kal_test_random_word($pdo, $userId, $zone, $exclude);
     if (!$row) {
         $noPool = kal_test_no_pool_state($pdo, $userId, $zone);
         kal_json_out(200, [

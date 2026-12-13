@@ -4692,8 +4692,10 @@ function renderActivePageStage(taskType, task, activePage) {
   } else if (!isPageDone) {
     completeActionHtml = `<button type="button" id="btn-complete-page" class="btn btn-success">${completeBtnText}</button>`;
   } else {
-    completeActionHtml = `<button type="button" id="btn-undo-page" class="btn btn-warning-outline" title="${undoBtnTitle}">${undoBtnText}</button>
-       <button type="button" id="btn-complete-page" class="btn btn-ghost" style="font-size:0.85rem;" title="${completeBtnText}">${completeBtnText}</button>`;
+    completeActionHtml = `<div class="stage-done-actions">
+       <button type="button" id="btn-undo-page" class="btn btn-warning-outline" title="${undoBtnTitle}">${undoBtnText}</button>
+       <button type="button" id="btn-complete-page" class="btn btn-ghost" title="${completeBtnText}">${completeBtnText}</button>
+     </div>`;
   }
 
   let apmBannerHtml = '';

@@ -16,7 +16,9 @@ function kal_json_out(int $code, array $payload): void
 {
     http_response_code($code);
     header('Content-Type: application/json; charset=utf-8');
-    header('Cache-Control: no-store, max-age=0');
+    header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
+    header('Pragma: no-cache');
+    header('Expires: 0');
     echo json_encode($payload, JSON_UNESCAPED_UNICODE);
     exit;
 }
@@ -478,28 +480,50 @@ function kal_test_pool_counts(PDO $pdo, int $userId, array $zone): array
  * least one repetition, so the pool never shrinks to a fixed loop and every
  * studied word can appear. MASTERED words drop out.
  *
+ * $exclude lets the caller skip words already answered in the current test
+ * session, so the same question is never repeated back-to-back while other
+ * pool words are still available. When every pool word is excluded this
+ * returns null, which the client shows as "no more questions" instead of
+ * looping on one card.
+ *
+ * @param array<int,string> $exclude word keys to skip
  * @return array<string,mixed>|null
  */
-function kal_test_random_word(PDO $pdo, int $userId, array $zone): ?array
+function kal_test_random_word(PDO $pdo, int $userId, array $zone, array $exclude = []): ?array
 {
     if ((int) $zone['end'] < (int) $zone['start']) {
         return null;
     }
-    $stmt = $pdo->prepare(
-        "SELECT *
-           FROM `kalimaat_progress`
-          WHERE `user_id` = :u
-            AND `status` IN ('LOCKED', 'READY')
-            AND `repeat_count` > 0
-            AND `page_number` BETWEEN :start AND :end
-          ORDER BY RAND()
-          LIMIT 1"
-    );
-    $stmt->execute([
+
+    $exclude = array_values(array_filter(
+        array_map(static fn ($key): string => (string) $key, $exclude),
+        static fn (string $key): bool => strlen($key) === 40
+    ));
+
+    $sql = "SELECT *
+              FROM `kalimaat_progress`
+             WHERE `user_id` = :u
+               AND `status` IN ('LOCKED', 'READY')
+               AND `repeat_count` > 0
+               AND `page_number` BETWEEN :start AND :end";
+    $params = [
         ':u' => $userId,
         ':start' => (int) $zone['start'],
         ':end' => (int) $zone['end'],
-    ]);
+    ];
+    if ($exclude) {
+        $placeholders = [];
+        foreach ($exclude as $index => $key) {
+            $name = ':x' . $index;
+            $placeholders[] = $name;
+            $params[$name] = $key;
+        }
+        $sql .= ' AND `word_key` NOT IN (' . implode(', ', $placeholders) . ')';
+    }
+    $sql .= ' ORDER BY RAND() LIMIT 1';
+
+    $stmt = $pdo->prepare($sql);
+    $stmt->execute($params);
     $row = $stmt->fetch();
     return $row ?: null;
 }

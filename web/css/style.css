@@ -8107,6 +8107,37 @@ html[dir="ltr"] .rub-mic-note {
   padding: 0.45rem 0.65rem;
 }
 
+/* Compact undo / re-confirm buttons once a page is marked done (rabt & muraja'ah) */
+.stage-done-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  width: 100%;
+  min-width: 0;
+}
+
+.stage-nav-complete-row .stage-done-actions .btn,
+.stage-actions .stage-done-actions .btn {
+  flex: 1 1 140px;
+  min-width: 0;
+  min-height: 38px;
+  padding: 0.35rem 0.55rem;
+  font-size: 0.8rem;
+  line-height: 1.2;
+  white-space: normal;
+  text-align: center;
+  justify-content: center;
+}
+
+@media (max-width: 640px) {
+  .stage-done-actions .btn {
+    flex: 1 1 100%;
+    min-height: 36px;
+    padding: 0.32rem 0.5rem;
+    font-size: 0.78rem;
+  }
+}
+
 .stage-stepper-btn {
   flex: 0 0 auto;
   min-width: 60px;
@@ -10052,11 +10083,11 @@ body.focus-mode .hifz-phase-stepper {
 }
 
 /* ==========================================================================
-   Tikrar Ams — 5-Step Clickable Nav & Backwards Recall Test
+   Tikrar Ams — 3-Step Clickable Nav
    ========================================================================== */
 
-.consolidation-steps.tikrar-steps-5 {
-  grid-template-columns: repeat(5, minmax(0, 1fr));
+.consolidation-steps.tikrar-steps-3 {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
 }
 
 .tikrar-step-btn {
@@ -10241,25 +10272,25 @@ body.focus-mode .hifz-phase-stepper {
 }
 
 @media (max-width: 640px) {
-  .consolidation-steps.tikrar-steps-5 {
+  .consolidation-steps.tikrar-steps-3 {
     display: flex;
     overflow-x: auto;
     scrollbar-width: none;
     padding-bottom: 0.2rem;
   }
 
-  .consolidation-steps.tikrar-steps-5::-webkit-scrollbar {
+  .consolidation-steps.tikrar-steps-3::-webkit-scrollbar {
     display: none;
   }
 
-  .consolidation-steps.tikrar-steps-5 .tikrar-step-btn {
+  .consolidation-steps.tikrar-steps-3 .tikrar-step-btn {
     flex: 0 0 auto;
     min-width: 92px;
     padding: 0.42rem 0.5rem;
   }
 }
 
-/* Tikrar Ams — 12-Second Strict Countdown Timer */
+/* Tikrar Ams — 30-Second Strict Countdown Timer */
 .tikrar-timer-box {
   margin: 0.85rem 0 0.4rem;
   padding: 0.65rem 0.85rem;

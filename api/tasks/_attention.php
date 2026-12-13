@@ -130,8 +130,9 @@ if (!function_exists('rh_attention_range_pages')) {
 if (!function_exists('rh_attention_payload_is_complete')) {
     /**
      * Check whether a Special Attention progress payload satisfies graduation.
-     * Supports the hybrid protocol (targeted repair + 5-run consolidation ladder +
-     * boundary bridge check) as well as legacy completed payloads.
+     * Ladder-only protocol: the page is mastered after 5 off-head consolidation
+     * runs (targeted repair + boundary bridge stages were removed). Legacy
+     * completed payloads are still accepted.
      *
      * @param mixed $prog
      */
@@ -143,11 +144,10 @@ if (!function_exists('rh_attention_payload_is_complete')) {
 
         if (array_key_exists('attn_reps', $prog)) {
             $reps = (int) ($prog['attn_reps'] ?? 0);
-            $bridgeDone = !empty($prog['attn_bridge_done']);
             $flaggedDone = !empty($prog['complete'])
                 || (($prog['substage'] ?? '') === 'complete')
                 || !empty($prog['whole_page_completed']);
-            if ($reps < 5 || !$bridgeDone || !$flaggedDone) {
+            if ($reps < 5 || !$flaggedDone) {
                 return false;
             }
             if (!empty($prog['verses']) && is_array($prog['verses'])) {

@@ -106,11 +106,9 @@
       const prog = item.hifz_progress || {};
       const attnReps = Math.max(0, Math.min(5, Number(prog.attn_reps) || 0));
       const mistakeCount = Number(item.mistake_count) || (Array.isArray(item.mistakes) ? item.mistakes.length : 0);
-      const stageBadge = prog.substage === 'attention_bridge'
-        ? (isEnglish() ? '🔗 Boundary Check' : '🔗 فحص وصل الحدود')
-        : (attnReps > 0
-          ? (isEnglish() ? `🪜 Ladder ${attnReps}/5` : `🪜 التثبيت ${attnReps}/٥`)
-          : (isEnglish() ? '⏳ Targeted Repair' : '⏳ إصلاح الآيات'));
+      const stageBadge = attnReps > 0
+        ? (isEnglish() ? `🪜 Ladder ${attnReps}/5` : `🪜 التثبيت ${attnReps}/٥`)
+        : (isEnglish() ? '🪜 Not started' : '🪜 لم يبدأ');
 
       return `
         <div class="attention-card" data-page="${pageNum}">

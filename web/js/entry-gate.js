@@ -3,9 +3,9 @@
 /* ==========================================================================
    Rafeequl Hifz - entry gate
    A single blocking overlay with three sequential steps:
-     1. تثبيت صفحة واحدة (سماع البداية، تسميع، كشف الصفحة والاستماع)
-     2. معاني كلمات القرآن (25 repetitions per entry, 500 lifetime)
-     3. بطاقة خطأ واحدة (15 repetitions per entry, 15 lifetime)
+     1. اختبار الكلمات (answer at least 10 studied words correctly)
+     2. معاني كلمات القرآن (repetitions for the currently locked word)
+     3. بطاقة خطأ واحدة (mistake card practice)
    The gate is re-armed once per browser app-session. It fails open only when
    the API or the optional catalog is unavailable, so a server problem never
    locks the user out of the app.
@@ -24,33 +24,24 @@
   try { alreadyDone = sessionStorage.getItem(SESSION_KEY) === '1'; } catch (e) {}
   if (alreadyDone) return;
 
+  const KALIMAAT_TEST_ENTRY_MIN = 10;
+
   const state = {
     data: null,
     quran: null,
     quranPromise: null,
-    step: 'consolidation',
+    step: 'kalimaat_test',
     steps: null,
-    consolidation: null,
-    consolidationAudio: null,
-    consolidationPlaying: false,
-    consolidationAudioUrl: null,
-    consolidationRecording: false,
-    consolidationPending: false,
-    consolidationMediaRecorder: null,
-    consolidationStream: null,
-    consolidationChunks: [],
-    consolidationSession: 0,
-    consolidationTimerId: null,
-    consolidationStartTime: 0,
+    kalimaatTest: null,
     kalimaat: null,
     mistake: null,
     overlay: null,
     busy: false,
   };
 
-  const STEP_ORDER = ['consolidation', 'kalimaat', 'mistake'];
+  const STEP_ORDER = ['kalimaat_test', 'kalimaat', 'mistake'];
   const STEP_LABELS = {
-    consolidation: ['entry_gate_step_page', 'تثبيت الصفحة'],
+    kalimaat_test: ['entry_gate_step_kalimaat_test', 'اختبار الكلمات'],
     kalimaat: ['entry_gate_step_kalimaat', 'معاني الكلمات'],
     mistake: ['entry_gate_step_mistake', 'بطاقة الخطأ'],
   };
@@ -103,6 +94,47 @@
     return 'is-ayah';
   }
 
+  /** Normalise just enough to highlight the same option the server graded. */
+  function kalSame(a, b) {
+    const norm = (value) => String(value == null ? '' : value)
+      .replace(/[\u0610-\u061A\u064B-\u065F\u0670\u06D6-\u06ED\u0640]/g, '')
+      .replace(/[أإآٱ]/g, 'ا')
+      .replace(/ى/g, 'ي')
+      .replace(/ة/g, 'ه')
+      .replace(/[\u060C\u061B\u061F\u066A-\u066D\u06D4]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+    return norm(a) === norm(b);
+  }
+
+  /**
+   * One test session per browser app-session. The API counts only the first
+   * correct answer per word per session, so mastery needs three separate app
+   * sessions rather than three clicks in one sitting.
+   */
+  function appTestSession() {
+    const key = 'rh_kalimaat_test_session';
+    let session = '';
+    try {
+      session = sessionStorage.getItem(key) || '';
+    } catch (e) {}
+    if (/^[a-f0-9]{32}$/i.test(session)) return session;
+
+    const bytes = new Uint8Array(16);
+    try {
+      if (window.crypto && typeof window.crypto.getRandomValues === 'function') {
+        window.crypto.getRandomValues(bytes);
+      } else {
+        for (let i = 0; i < bytes.length; i++) bytes[i] = Math.floor(Math.random() * 256);
+      }
+    } catch (e) {
+      for (let i = 0; i < bytes.length; i++) bytes[i] = Math.floor(Math.random() * 256);
+    }
+    session = Array.prototype.map.call(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+    try { sessionStorage.setItem(key, session); } catch (e) {}
+    return session;
+  }
+
   async function api(path, options) {
     const opts = Object.assign({ credentials: 'same-origin', headers: { Accept: 'application/json' } }, options || {});
     if (opts.body && typeof opts.body !== 'string') {
@@ -120,9 +152,6 @@
   }
 
   function markDone() {
-    stopGateAudio();
-    state.consolidationPending = false;
-    cleanupGateRecording();
     try { sessionStorage.setItem(SESSION_KEY, '1'); } catch (e) {}
     if (state.overlay && state.overlay.parentNode) {
       state.overlay.parentNode.removeChild(state.overlay);
@@ -138,7 +167,7 @@
       const step = el.dataset.entryStep;
       const active = step === state.step;
       el.classList.toggle('is-active', active);
-      const done = (step === 'consolidation' && state.consolidation && state.consolidation.done)
+      const done = (step === 'kalimaat_test' && state.kalimaatTest && state.kalimaatTest.done)
         || (step === 'kalimaat' && state.kalimaat && state.kalimaat.done)
         || (step === 'mistake' && state.mistake && state.mistake.done);
       el.classList.toggle('is-done', !!done);
@@ -199,534 +228,208 @@
       </div>`;
   }
 
-  function formatRef(ref) {
-    if (!ref) return '';
-    const parts = String(ref).split(':');
-    const surah = Number(parts[0]) || 0;
-    const ayah = parts[1] || '';
-    return surahName(surah) + ' ' + ayah;
-  }
+  /* ------------------------------------------------------------------------
+     Step 1: kalimat test (>= 10 correct answers)
+     ------------------------------------------------------------------------ */
 
-  function gateAudioUrl(surah, ayah) {
-    const pad = (n) => String(n).padStart(3, '0');
-    return 'https://everyayah.com/data/Alafasy_128kbps/' + pad(Number(surah)) + pad(Number(ayah)) + '.mp3';
-  }
-
-  function cleanupGateRecording() {
-    state.consolidationSession += 1;
-    if (state.consolidationTimerId) {
-      clearInterval(state.consolidationTimerId);
-      state.consolidationTimerId = null;
-    }
-    const recorder = state.consolidationMediaRecorder;
-    state.consolidationMediaRecorder = null;
-    if (recorder) {
-      recorder.ondataavailable = null;
-      recorder.onstop = null;
-      recorder.onerror = null;
-      if (recorder.state !== 'inactive') {
-        try { recorder.stop(); } catch (e) {}
-      }
-    }
-    if (state.consolidationStream) {
-      state.consolidationStream.getTracks().forEach((track) => track.stop());
-      state.consolidationStream = null;
-    }
-    if (state.consolidationAudioUrl) {
-      URL.revokeObjectURL(state.consolidationAudioUrl);
-      state.consolidationAudioUrl = null;
-    }
-    state.consolidationRecording = false;
-    state.consolidationChunks = [];
-  }
-
-  function stopGateAudio() {
-    state.consolidationPlaying = false;
-    if (state.consolidationAudio) {
-      state.consolidationAudio.onended = null;
-      state.consolidationAudio.onerror = null;
-      try { state.consolidationAudio.pause(); } catch (e) {}
-    }
-    const recPlayer = document.getElementById('entry-gate-recorded-audio');
-    if (recPlayer) {
-      try { recPlayer.pause(); } catch (e) {}
-    }
-    document.querySelectorAll('.entry-gate-ayah-block.is-playing').forEach((el) => {
-      el.classList.remove('is-playing');
-    });
-    const stop = document.getElementById('entry-gate-qari-stop');
-    if (stop) stop.classList.add('hidden');
-    const play = document.getElementById('entry-gate-qari-play');
-    if (play) play.classList.remove('hidden');
-  }
-
-  async function requestGateMic() {
-    try {
-      return await navigator.mediaDevices.getUserMedia({
-        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
-      });
-    } catch (err) {
-      if (err && (err.name === 'NotAllowedError' || err.name === 'SecurityError')) throw err;
-      return navigator.mediaDevices.getUserMedia({ audio: true });
-    }
-  }
-
-  async function startGateRecording() {
-    const c = state.consolidation;
-    if (!c || c.busy) return;
-    if (state.consolidationRecording || state.consolidationPending) return;
-    if (typeof navigator === 'undefined' || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || typeof MediaRecorder === 'undefined') {
-      const status = document.getElementById('entry-gate-consolidation-status');
-      if (status) status.textContent = t('page_mic_unsupported', 'التسجيل الصوتي غير مدعوم في هذا المتصفح.');
+  function startKalimaatTest() {
+    const payload = state.data && state.data.kalimaat;
+    if (!payload || !payload.available || !payload.test_available) {
+      nextAfterTest();
       return;
     }
-    stopGateAudio();
-    cleanupGateRecording();
-    const session = state.consolidationSession;
-    state.consolidationPending = true;
-    c.revealed = false;
-    const pendingStatus = document.getElementById('entry-gate-consolidation-status');
-    if (pendingStatus) pendingStatus.textContent = t('page_mic_requesting', 'جارٍ تجهيز الميكروفون…');
+    state.step = 'kalimaat_test';
+    state.kalimaatTest = {
+      done: 0,
+      target: KALIMAAT_TEST_ENTRY_MIN,
+      question: null,
+      result: null,
+      asked: [],
+      session: appTestSession(),
+    };
+    renderKalimaatTest();
+    loadKalimaatTestQuestion();
+  }
 
-    let stream;
+  async function loadKalimaatTestQuestion() {
+    const kt = state.kalimaatTest;
+    if (!kt) return;
+    kt.asked = kt.asked || [];
+    kt.result = null;
+    kt.question = null;
+    renderKalimaatTest();
     try {
-      stream = await requestGateMic();
-    } catch (err) {
-      if (session === state.consolidationSession) {
-        state.consolidationPending = false;
-        renderConsolidation();
-        const status = document.getElementById('entry-gate-consolidation-status');
-        if (status) status.textContent = t('page_mic_permission_denied', 'تعذر الوصول إلى الميكروفون. يرجى السماح بالإذن أو كشف الصفحة مباشرة.');
-      }
-      return;
-    }
-
-    state.consolidationPending = false;
-    if (session !== state.consolidationSession || c.revealed || !state.consolidation || state.step !== 'consolidation') {
-      stream.getTracks().forEach((track) => track.stop());
-      return;
-    }
-
-    state.consolidationStream = stream;
-    const chunks = state.consolidationChunks = [];
-    let mimeType = '';
-    const candidates = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg'];
-    if (MediaRecorder.isTypeSupported) {
-      for (const cand of candidates) {
-        if (MediaRecorder.isTypeSupported(cand)) {
-          mimeType = cand;
-          break;
-        }
-      }
-    }
-    let recorder;
-    try {
-      recorder = new MediaRecorder(stream, mimeType ? { mimeType } : {});
-    } catch (e) {
-      try {
-        recorder = new MediaRecorder(stream);
-      } catch (err) {
-        stream.getTracks().forEach((track) => track.stop());
-        state.consolidationStream = null;
-        state.consolidationRecording = false;
-        renderConsolidation();
-        const status = document.getElementById('entry-gate-consolidation-status');
-        if (status) status.textContent = t('page_recording_failed', 'تعذر بدء التسجيل. يمكنك إعادة المحاولة أو كشف الصفحة مباشرة.');
+      // Send the words already asked so the server never repeats a question
+      // while other studied words remain, and cache-bust the GET so no stale
+      // response can hand back the same card.
+      const exclude = kt.asked.join(',');
+      const url = '../api/kalimaat/test.php?t=' + Date.now()
+        + (exclude ? '&exclude=' + encodeURIComponent(exclude) : '');
+      const { ok, data } = await api(url, { method: 'GET', cache: 'no-store' });
+      if (state.kalimaatTest !== kt) return;
+      if (!ok || !data || !data.success) {
+        const status = document.getElementById('entry-gate-status');
+        if (status) status.textContent = (data && data.error) || t('entry_gate_network_error', 'تعذر الاتصال بالخادم. أعد المحاولة.');
         return;
       }
-    }
-    state.consolidationMediaRecorder = recorder;
-
-    recorder.ondataavailable = (e) => {
-      if (session !== state.consolidationSession) return;
-      if (e.data && e.data.size > 0) chunks.push(e.data);
-    };
-
-    recorder.onerror = () => {
-      if (session !== state.consolidationSession) return;
-      cleanupGateRecording();
-      renderConsolidation();
-      const status = document.getElementById('entry-gate-consolidation-status');
-      if (status) status.textContent = t('page_recording_failed', 'تعذر بدء التسجيل. يمكنك إعادة المحاولة أو كشف الصفحة مباشرة.');
-    };
-
-    recorder.onstop = () => {
-      stream.getTracks().forEach((track) => track.stop());
-      if (state.consolidationStream === stream) state.consolidationStream = null;
-      if (session !== state.consolidationSession) return;
-
-      if (state.consolidationMediaRecorder === recorder) state.consolidationMediaRecorder = null;
-      const finalMime = recorder.mimeType || mimeType || 'audio/webm';
-      const blob = new Blob(chunks, { type: finalMime });
-      if (blob.size > 0) {
-        state.consolidationAudioUrl = URL.createObjectURL(blob);
-      }
-      // Reveal the page regardless so the user is never trapped in recording.
-      state.consolidationRecording = false;
-      c.revealed = true;
-      renderConsolidation();
-      scrollGateReveal();
-      const player = document.getElementById('entry-gate-recorded-audio');
-      if (state.consolidationAudioUrl && player) {
-        player.src = state.consolidationAudioUrl;
-        try {
-          const p = player.play();
-          if (p && typeof p.catch === 'function') p.catch(() => {});
-        } catch (e) {}
-      }
-    };
-
-    state.consolidationStartTime = Date.now();
-    c.revealed = false;
-    state.consolidationRecording = true;
-    try {
-      recorder.start(250);
-    } catch (e) {
-      recorder.onstop = null;
-      stream.getTracks().forEach((track) => track.stop());
-      state.consolidationStream = null;
-      state.consolidationMediaRecorder = null;
-      state.consolidationRecording = false;
-      renderConsolidation();
-      const status = document.getElementById('entry-gate-consolidation-status');
-      if (status) status.textContent = t('page_recording_failed', 'تعذر بدء التسجيل. يمكنك إعادة المحاولة أو كشف الصفحة مباشرة.');
-      return;
-    }
-    renderConsolidation();
-
-    if (state.consolidationTimerId) clearInterval(state.consolidationTimerId);
-    state.consolidationTimerId = setInterval(() => {
-      const elapsed = Math.floor((Date.now() - state.consolidationStartTime) / 1000);
-      const m = Math.floor(elapsed / 60);
-      const s = elapsed % 60;
-      const timerEl = document.getElementById('entry-gate-rec-timer');
-      if (timerEl) {
-        timerEl.textContent = String(m).padStart(2, '0') + ':' + String(s).padStart(2, '0');
-      }
-    }, 500);
-  }
-
-  function stopGateRecording() {
-    if (state.consolidationTimerId) {
-      clearInterval(state.consolidationTimerId);
-      state.consolidationTimerId = null;
-    }
-    state.consolidationRecording = false;
-    const recorder = state.consolidationMediaRecorder;
-    if (recorder && recorder.state !== 'inactive') {
-      const status = document.getElementById('entry-gate-consolidation-status');
-      if (status) status.textContent = t('page_recording_finishing', 'جارٍ تجهيز التسجيل…');
-      try {
-        recorder.stop();
-      } catch (e) {
-        try { recorder.onstop(); } catch (err) {}
-      }
-      const stopSession = state.consolidationSession;
-      setTimeout(() => {
-        if (state.consolidationSession === stopSession && state.step === 'consolidation' && state.consolidation && !state.consolidation.revealed) {
-          state.consolidation.revealed = true;
-          renderConsolidation();
+      if (data.state === 'NO_POOL' || !data.question) {
+        // Every studied word has been asked once. Start a fresh pass so the
+        // user can still reach the required number of correct answers instead
+        // of ending early, then stop only when there is truly no pool.
+        if (kt.asked.length && kt.done < kt.target) {
+          kt.asked = [];
+          loadKalimaatTestQuestion();
+          return;
         }
-      }, 4000);
-      return;
-    }
-    if (state.consolidationStream) {
-      state.consolidationStream.getTracks().forEach((track) => track.stop());
-      state.consolidationStream = null;
-    }
-    const c = state.consolidation;
-    if (c) {
-      c.revealed = true;
-      renderConsolidation();
-      scrollGateReveal();
-    }
-  }
-
-  function playGateAudio() {
-    const c = state.consolidation;
-    if (!c || !c.task) return;
-    const verses = Array.isArray(c.task.verses) ? c.task.verses : [];
-    if (!verses.length) return;
-    stopGateAudio();
-    state.consolidationPlaying = true;
-    const audio = state.consolidationAudio || new Audio();
-    state.consolidationAudio = audio;
-    audio.preload = 'none';
-
-    const play = document.getElementById('entry-gate-qari-play');
-    if (play) play.classList.add('hidden');
-    const stop = document.getElementById('entry-gate-qari-stop');
-    if (stop) stop.classList.remove('hidden');
-
-    const playAt = (index) => {
-      if (!state.consolidationPlaying || index >= verses.length) {
-        stopGateAudio();
+        showKalimaatTestDone();
         return;
       }
-      const verse = verses[index];
-      document.querySelectorAll('.entry-gate-ayah-block.is-playing').forEach((el) => {
-        el.classList.remove('is-playing');
-      });
-      const current = document.querySelector(`.entry-gate-ayah-block[data-gate-ayah="${esc(String(verse.key))}"]`);
-      if (current) current.classList.add('is-playing');
-
-      audio.onended = () => playAt(index + 1);
-      audio.onerror = () => {
-        stopGateAudio();
-        const status = document.getElementById('entry-gate-consolidation-status');
-        if (status) status.textContent = t('entry_gate_page_audio_error', 'تعذر تشغيل التلاوة. تأكد من الاتصال ثم أعد المحاولة.');
-      };
-      audio.src = gateAudioUrl(verse.surah, verse.ayah);
-      const promise = audio.play();
-      if (promise && typeof promise.catch === 'function') {
-        promise.catch(() => {
-          stopGateAudio();
-          const status = document.getElementById('entry-gate-consolidation-status');
-          if (status) status.textContent = t('entry_gate_page_audio_error', 'تعذر تشغيل التلاوة. تأكد من الاتصال ثم أعد المحاولة.');
-        });
-      }
-    };
-
-    playAt(0);
-  }
-
-  function startConsolidation() {
-    const payload = state.data && state.data.consolidation;
-    const task = payload && payload.task;
-    if (!payload || !payload.available || !task) {
-      nextAfterConsolidation();
-      return;
+      kt.question = data.question;
+      renderKalimaatTest();
+    } catch (e) {
+      const status = document.getElementById('entry-gate-status');
+      if (status) status.textContent = t('entry_gate_network_error', 'تعذر الاتصال بالخادم. أعد المحاولة.');
     }
-    cleanupGateRecording();
-    state.step = 'consolidation';
-    state.consolidation = {
-      done: false,
-      task,
-      revealed: false,
-      busy: false,
-    };
-    renderConsolidation();
   }
 
-  function scrollGateReveal() {
-    const target = document.getElementById('entry-gate-page-scroll');
-    if (!target || typeof target.scrollIntoView !== 'function') return;
-    try { target.scrollIntoView({ block: 'start', behavior: 'smooth' }); } catch (e) {}
-  }
+  function renderKalimaatTest() {
+    const kt = state.kalimaatTest;
+    if (!kt) return;
+    const q = kt.question;
+    const word = (q && q.word) || null;
+    const options = (q && q.options) || [];
+    const result = kt.result;
 
-  function renderConsolidation() {
-    const c = state.consolidation;
-    if (!c || !c.task) return;
-    const task = c.task;
-    const page = Number(task.page_number) || Number(task.start_page) || 0;
-    const intro = Array.isArray(task.intro_words) ? task.intro_words : [];
-    const from = formatRef(task.start_ref);
-    const to = formatRef(task.end_ref);
-    const versesHtml = c.revealed
-      ? `<div class="entry-gate-page-scroll" id="entry-gate-page-scroll">
-          ${(task.verses || []).map((verse) => `
-            <div class="entry-gate-ayah-block" data-gate-ayah="${esc(String(verse.key))}">
-              <div class="entry-gate-ayah-label">${esc(surahName(verse.surah))} • ${esc(t('entry_gate_ayah', 'الآية'))} ${Number(verse.ayah) || ''}</div>
-              <div class="entry-gate-ayah">${esc(verse.text)}</div>
-            </div>`).join('')}
-        </div>`
-      : '';
+    const optionsHtml = options.length ? `
+      <div class="kalimaat-options">
+        ${options.map((option, index) => {
+          let cls = '';
+          if (result) {
+            if (kalSame(option.text, result.correct_meaning)) cls = 'is-correct';
+            else if (kalSame(option.text, result.selected_meaning)) cls = 'is-wrong';
+          }
+          return `
+            <button type="button" class="kalimaat-option ${cls}" data-test-option="${esc(option.id)}" data-test-meaning="${esc(option.text)}" ${result ? 'disabled' : ''}>
+              <span class="kalimaat-option-index">${Number(index) + 1}</span>
+              <span>${esc(option.text)}</span>
+            </button>`;
+        }).join('')}
+      </div>` : '';
 
-    let actionsHtml = '';
-    if (state.consolidationRecording) {
-      actionsHtml = `
-        <div class="recording-pulse-badge" style="margin: 0.6rem auto; display: inline-flex;">
-          <span class="recording-dot"></span>
-          <span>${esc(t('page_recording_active', 'جارٍ التسجيل... سمّع الصفحة غيبًا'))}</span>
-          <span class="recording-timer" id="entry-gate-rec-timer">00:00</span>
-        </div>
-        <div class="entry-gate-actions">
-          <button type="button" class="btn btn-danger entry-gate-main-btn" id="entry-gate-record-stop">
-            ⏹️ ${esc(t('page_stop_recording', 'إيقاف التسجيل وعرض الصفحة'))}
-          </button>
-        </div>`;
-    } else if (!c.revealed) {
-      actionsHtml = `
-        <div class="entry-gate-actions entry-gate-actions-split">
-          <button type="button" class="btn btn-primary entry-gate-main-btn" id="entry-gate-record-start">
-            🎙️ ${esc(t('page_start_recording', 'ابدأ تسجيل التلاوة'))}
-          </button>
-          <button type="button" class="btn btn-ghost entry-gate-main-btn" id="entry-gate-page-reveal">
-            ${esc(t('page_reveal_without_record', 'كشف الصفحة مباشرة'))}
-          </button>
-        </div>`;
-    } else {
-      actionsHtml = `
-        <div class="playback-card" style="margin: 0.6rem 0; padding: 0.65rem; border-radius: 12px; background: rgba(15, 118, 110, 0.05); border: 1px solid rgba(15, 118, 110, 0.15);">
-          ${state.consolidationAudioUrl ? `
-            <div style="font-size: 0.88rem; font-weight: 700; color: var(--primary, #0f766e); margin-bottom: 0.4rem;">
-              🎙️ ${esc(t('page_my_recording_label', 'تسجيل تلاوتك:'))}
-            </div>
-            <audio controls class="recorded-audio-player" id="entry-gate-recorded-audio" src="${state.consolidationAudioUrl}" style="width: 100%; height: 40px;"></audio>
-            <div class="playback-sub-actions" style="margin-top: 0.4rem; display: flex; gap: 0.5rem; flex-wrap: wrap;">
-              <button type="button" class="btn btn-ghost btn-sm" id="entry-gate-record-rerecord">
-                🔄 ${esc(t('page_rerecord', 'إعادة التسجيل'))}
-              </button>
-              <button type="button" class="btn btn-ghost btn-sm" id="entry-gate-qari-play">
-                🔊 ${esc(t('page_listen_qari', 'استمع للقارئ'))}
-              </button>
-              <button type="button" class="btn btn-ghost btn-sm hidden" id="entry-gate-qari-stop">
-                ⏹️ ${esc(t('page_stop_qari', 'إيقاف تلاوة القارئ'))}
-              </button>
-            </div>
-          ` : `
-            <div class="entry-gate-actions entry-gate-actions-split">
-              <button type="button" class="btn btn-ghost entry-gate-main-btn" id="entry-gate-record-rerecord">
-                🎙️ ${esc(t('page_start_recording', 'ابدأ تسجيل التلاوة'))}
-              </button>
-              <button type="button" class="btn btn-ghost entry-gate-main-btn" id="entry-gate-qari-play">
-                🔊 ${esc(t('page_listen_qari', 'استمع للقارئ'))}
-              </button>
-              <button type="button" class="btn btn-ghost entry-gate-main-btn hidden" id="entry-gate-qari-stop">
-                ⏹️ ${esc(t('page_stop_qari', 'إيقاف تلاوة القارئ'))}
-              </button>
-            </div>
-          `}
-        </div>
-        <p class="consolidation-review-notice" style="margin: 0.5rem 0;" data-i18n="page_review_check_hint">
-          ${esc(t('page_review_check_hint', 'استمع لتسجيلك وقارنه بنص المصحف أدناه لرصد أي سقط أو خطأ:'))}
-        </p>`;
+    let feedbackHtml = '';
+    if (result) {
+      feedbackHtml = result.correct
+        ? `<div class="kalimaat-test-feedback is-correct">✓ ${esc(t('entry_gate_test_correct', 'إجابة صحيحة!'))}</div>`
+        : `<div class="kalimaat-test-feedback is-wrong">${esc(t('kalimaat_test_wrong', 'الإجابة الصحيحة: {meaning}', { meaning: result.correct_meaning || '' }))}</div>`;
     }
 
     const body = `
-      <div class="entry-gate-page-head">
-        <span class="entry-gate-page-badge">${esc(t('entry_gate_page_badge', 'صفحة {page}').replace('{page}', page))}</span>
-        <span class="entry-gate-page-ref">${esc(from)} — ${esc(to)}</span>
-      </div>
-      <div class="entry-gate-page-prompt">
-        <span class="entry-gate-page-prompt-label">${esc(t('entry_gate_page_start', 'ابدأ من هنا'))}</span>
-        <div class="entry-gate-page-prompt-words" dir="rtl">
-          ${intro.map((word) => `<span>${esc(word)}</span>`).join('') || `<span class="entry-gate-loading">${esc(t('entry_gate_page_loading', 'جارٍ تحميل الصفحة...'))}</span>`}
-        </div>
-      </div>
-      <p class="entry-gate-hint">${esc(t('page_recitation_hint', 'اقرأ الصفحة غيبًا من الكلمات الظاهرة أثناء التسجيل، ثم أوقف التسجيل لتستمع إلى تلاوتك وأنت تنظر في المصحف لكشف أي خطأ.'))}</p>
-      ${actionsHtml}
-      ${versesHtml}
-      <div class="entry-gate-actions entry-gate-actions-split ${c.revealed ? '' : 'hidden'}" id="entry-gate-page-result">
-        <button type="button" class="btn btn-success entry-gate-main-btn" id="entry-gate-page-done">
-          ${esc(t('entry_gate_page_done', 'تم، ثبّتها'))} ✓
-        </button>
-        <button type="button" class="btn btn-ghost entry-gate-main-btn" id="entry-gate-page-improve">
-          ${esc(t('entry_gate_page_improve', 'أحتاج تحسينًا'))}
-        </button>
-      </div>
-      <p class="entry-gate-hint" id="entry-gate-consolidation-status" role="status"></p>`;
+      ${progressHtml(kt.done, kt.target, t('entry_gate_test_progress', 'الإجابات الصحيحة'))}
+      ${word ? wordCardHtml(word, false) : `<div class="entry-gate-loading">${esc(t('entry_gate_test_loading', 'جارٍ تحضير السؤال...'))}</div>`}
+      ${optionsHtml}
+      ${feedbackHtml}
+      ${result ? `
+        <div class="entry-gate-actions">
+          <button type="button" class="btn btn-primary entry-gate-main-btn" id="entry-gate-test-next">
+            ${esc(t('kalimaat_test_next', 'سؤال جديد'))}
+          </button>
+        </div>` : ''}
+      <p class="entry-gate-hint" id="entry-gate-status">
+        ${esc(t('entry_gate_test_hint', 'اختر المعنى الصحيح للكلمة. تُحسب الإجابة الصحيحة فقط.'))}
+      </p>`;
 
     render(shell(
       t('entry_gate_kicker', 'بوابة الدخول'),
-      t('entry_gate_page_title', 'تثبيت صفحة من حفظك'),
-      t('entry_gate_page_sub', 'صفحة واحدة كل دخول: تسميع وتسجيل ثم كشف واستماع'),
+      t('entry_gate_test_title', 'اختبار معاني الكلمات'),
+      t('entry_gate_test_sub', 'أجب صحيحًا عن ١٠ كلمات قبل المتابعة'),
       body
     ));
 
-    const startRec = document.getElementById('entry-gate-record-start');
-    if (startRec) startRec.addEventListener('click', startGateRecording);
-    const stopRec = document.getElementById('entry-gate-record-stop');
-    if (stopRec) stopRec.addEventListener('click', stopGateRecording);
-    const rerecord = document.getElementById('entry-gate-record-rerecord');
-    if (rerecord) {
-      rerecord.addEventListener('click', () => {
-        state.consolidationPending = false;
-        cleanupGateRecording();
-        startGateRecording();
-      });
-    }
-    const reveal = document.getElementById('entry-gate-page-reveal');
-    if (reveal) {
-      reveal.addEventListener('click', () => {
-        stopGateAudio();
-        state.consolidationPending = false;
-        cleanupGateRecording();
-        c.revealed = true;
-        renderConsolidation();
-        scrollGateReveal();
-      });
-    }
-    const qariPlay = document.getElementById('entry-gate-qari-play');
-    if (qariPlay) qariPlay.addEventListener('click', playGateAudio);
-    const qariStop = document.getElementById('entry-gate-qari-stop');
-    if (qariStop) qariStop.addEventListener('click', stopGateAudio);
-
-    const done = document.getElementById('entry-gate-page-done');
-    if (done) done.addEventListener('click', () => reviewConsolidation('DONE'));
-    const improve = document.getElementById('entry-gate-page-improve');
-    if (improve) improve.addEventListener('click', () => reviewConsolidation('IMPROVE'));
+    document.querySelectorAll('[data-test-option]').forEach((btn) => {
+      btn.addEventListener('click', () => answerKalimaatTest(btn.getAttribute('data-test-meaning')));
+    });
+    const next = document.getElementById('entry-gate-test-next');
+    if (next) next.addEventListener('click', loadKalimaatTestQuestion);
   }
 
-  async function reviewConsolidation(result) {
-    const c = state.consolidation;
-    if (state.busy || !c || !c.task) return;
+  async function answerKalimaatTest(selectedMeaning) {
+    const kt = state.kalimaatTest;
+    if (state.busy || !kt || !kt.question || kt.result) return;
+    const word = kt.question.word || {};
     state.busy = true;
-    c.busy = true;
-    stopGateAudio();
-    cleanupGateRecording();
-    const done = document.getElementById('entry-gate-page-done');
-    const improve = document.getElementById('entry-gate-page-improve');
-    if (done) done.disabled = true;
-    if (improve) improve.disabled = true;
-    const status = document.getElementById('entry-gate-consolidation-status');
+    const optBtns = document.querySelectorAll('[data-test-option]');
+    optBtns.forEach((btn) => { btn.disabled = true; });
+    const status = document.getElementById('entry-gate-status');
     if (status) status.textContent = t('entry_gate_saving', 'جارٍ الحفظ...');
 
     try {
-      const { ok, data } = await api('../api/tasks/consolidation.php', {
+      const { ok, data } = await api('../api/kalimaat/test_answer.php', {
         method: 'POST',
-        body: { action: 'result', task_id: c.task.id, result },
+        body: {
+          word_key: word.key,
+          selected_meaning: selectedMeaning,
+          test_session: kt.session || appTestSession(),
+        },
       });
+
       if (!ok || !data || !data.success) {
+        // A 409 means the question is stale (the word was mastered or left the
+        // pool). Reload a fresh question instead of leaving a dead card.
+        if (data && data.code) {
+          loadKalimaatTestQuestion();
+          return;
+        }
         if (status) status.textContent = (data && (data.exception || data.error)) || t('entry_gate_error', 'تعذر الحفظ. أعد المحاولة.');
-        if (done) done.disabled = false;
-        if (improve) improve.disabled = false;
+        optBtns.forEach((btn) => { btn.disabled = false; });
         return;
       }
-      c.done = true;
-      c.lastResult = result;
-      showConsolidationDone(result === 'IMPROVE');
+
+      kt.result = Object.assign({}, data, { selected_meaning: selectedMeaning });
+      kt.asked = kt.asked || [];
+      const answeredKey = String(word.key || '');
+      if (answeredKey && kt.asked.indexOf(answeredKey) === -1) kt.asked.push(answeredKey);
+      if (data.correct) kt.done += 1;
+      if (kt.done >= kt.target) {
+        showKalimaatTestDone();
+        return;
+      }
+      renderKalimaatTest();
     } catch (e) {
       if (status) status.textContent = t('entry_gate_network_error', 'تعذر الاتصال بالخادم. أعد المحاولة.');
-      if (done) done.disabled = false;
-      if (improve) improve.disabled = false;
+      optBtns.forEach((btn) => { btn.disabled = false; });
     } finally {
       state.busy = false;
-      c.busy = false;
     }
   }
 
-  function showConsolidationDone(improve) {
-    const c = state.consolidation;
-    if (!c) return;
+  function showKalimaatTestDone() {
+    const kt = state.kalimaatTest;
+    if (!kt) return;
+    kt.done = true;
     const body = `
       <div class="entry-gate-success" role="status">
-        <span class="entry-gate-success-icon" aria-hidden="true">${improve ? '↻' : '✓'}</span>
+        <span class="entry-gate-success-icon" aria-hidden="true">✓</span>
         <div>
-          <strong>${esc(improve
-            ? t('entry_gate_page_improve_title', 'سُجّلت الصفحة للمزيد من التثبيت')
-            : t('entry_gate_page_done_title', 'أتممت تثبيت الصفحة'))}</strong>
-          <p>${esc(improve
-            ? t('entry_gate_page_improve_desc', 'ستستمر هذه الصفحة في التثبيت حتى تتقنها وتثبتها بإذن الله.')
-            : t('entry_gate_page_done_desc', 'أحسنت! يمكنك تثبيت المزيد من الصفحات في أي وقت من دفتر المهام.'))}</p>
+          <strong>${esc(t('entry_gate_test_done_title', 'أتممت اختبار الكلمات'))}</strong>
+          <p>${esc(t('entry_gate_test_done_desc', 'أجبت صحيحًا عن العدد المطلوب. تابع الآن إلى تكرار الكلمات.'))}</p>
         </div>
       </div>
       <div class="entry-gate-actions">
-        <button type="button" class="btn btn-primary entry-gate-main-btn" id="entry-gate-page-next">
+        <button type="button" class="btn btn-primary entry-gate-main-btn" id="entry-gate-test-next">
           ${esc(t('entry_gate_next', 'التالي'))} ←
         </button>
       </div>`;
     render(shell(
       t('entry_gate_kicker', 'بوابة الدخول'),
-      t('entry_gate_page_title', 'تثبيت صفحة من حفظك'),
+      t('entry_gate_test_title', 'اختبار معاني الكلمات'),
       t('entry_gate_step_done', 'تمت الخطوة'),
       body
     ));
-    const next = document.getElementById('entry-gate-page-next');
-    if (next) next.addEventListener('click', nextAfterConsolidation);
+    const next = document.getElementById('entry-gate-test-next');
+    if (next) next.addEventListener('click', nextAfterTest);
   }
 
-  function nextAfterConsolidation() {
+  function nextAfterTest() {
     const kalimaat = state.data && state.data.kalimaat;
     if (kalimaat && kalimaat.available && kalimaat.locked) {
       startKalimaat();
@@ -735,10 +438,13 @@
     startMistake();
   }
 
+  /* ------------------------------------------------------------------------
+     Step 2: kalimat repetition
+     ------------------------------------------------------------------------ */
+
   function startKalimaat() {
     const payload = state.data && state.data.kalimaat;
     if (!payload || !payload.available || !payload.locked) {
-      state.step = 'mistake';
       startMistake();
       return;
     }
@@ -852,8 +558,12 @@
       body
     ));
     const next = document.getElementById('entry-gate-next');
-    if (next) next.addEventListener('click', () => { state.step = 'mistake'; startMistake(); });
+    if (next) next.addEventListener('click', startMistake);
   }
+
+  /* ------------------------------------------------------------------------
+     Step 3: mistake card
+     ------------------------------------------------------------------------ */
 
   async function loadQuran() {
     if (state.quran) return state.quran;
@@ -1070,10 +780,10 @@
     } finally {
       state.busy = false;
       if (state.step === 'mistake' && state.mistake && !state.mistake.done) {
-        const correctBtn = document.getElementById('entry-gate-correct');
-        const slipBtn = document.getElementById('entry-gate-slip');
-        if (correctBtn) correctBtn.disabled = false;
-        if (slipBtn) slipBtn.disabled = false;
+        const cBtn = document.getElementById('entry-gate-correct');
+        const sBtn = document.getElementById('entry-gate-slip');
+        if (cBtn) cBtn.disabled = false;
+        if (sBtn) sBtn.disabled = false;
       }
     }
   }
@@ -1128,7 +838,7 @@
       <div class="entry-gate-summary">
         ${visibleSteps().map((key) => {
           const label = STEP_LABELS[key];
-          const doneFlag = key === 'consolidation' ? state.consolidation : (key === 'kalimaat' ? state.kalimaat : state.mistake);
+          const doneFlag = key === 'kalimaat_test' ? state.kalimaatTest : (key === 'kalimaat' ? state.kalimaat : state.mistake);
           return `<div><span>${esc(t(label[0], label[1]))}</span><strong>${doneFlag ? '✓' : '—'}</strong></div>`;
         }).join('')}
       </div>
@@ -1173,21 +883,6 @@
     });
   }
 
-  async function resolveConsolidation(payload) {
-    if (payload && payload.available && payload.task) return payload;
-    // Older deployments of api/kalimaat/get_entry.php predate page
-    // consolidation and omit the `consolidation` block entirely. Ask the page
-    // API directly so the gate still opens with page consolidation first
-    // instead of silently skipping it.
-    try {
-      const { ok, data } = await api('../api/tasks/consolidation.php', { method: 'GET' });
-      if (ok && data && data.success && data.task && !data.task.is_completed) {
-        return { available: true, task: data.task };
-      }
-    } catch (e) {}
-    return payload || { available: false, reason: 'UNAVAILABLE' };
-  }
-
   async function boot() {
     let done = false;
     try { done = sessionStorage.getItem(SESSION_KEY) === '1'; } catch (e) {}
@@ -1205,23 +900,24 @@
       }
 
       state.data = data;
-      data.consolidation = await resolveConsolidation(data.consolidation);
-      const hasConsolidation = !!(data.consolidation && data.consolidation.available && data.consolidation.task);
-      const hasKalimaat = !!(data.kalimaat && data.kalimaat.available);
-      const hasMistake = !!(data.mistake && data.mistake.available);
-      if (!hasConsolidation && !hasKalimaat && !hasMistake) {
+      const kalimaat = data.kalimaat || {};
+      const mistake = data.mistake || {};
+      const hasTest = !!(kalimaat.available && kalimaat.test_available);
+      const hasKalimaat = !!(kalimaat.available && kalimaat.locked);
+      const hasMistake = !!(mistake.available && mistake.card);
+      if (!hasTest && !hasKalimaat && !hasMistake) {
         markDone();
         return;
       }
 
       state.steps = {
-        consolidation: hasConsolidation,
+        kalimaat_test: hasTest,
         kalimaat: hasKalimaat,
         mistake: hasMistake,
       };
 
       showOverlay();
-      if (hasConsolidation) startConsolidation();
+      if (hasTest) startKalimaatTest();
       else if (hasKalimaat) startKalimaat();
       else startMistake();
     } catch (e) {
