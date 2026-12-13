@@ -3,12 +3,13 @@ declare(strict_types=1);
 
 /**
  * Rafeequl Hifz - Grade one kalimaat test answer.
- * POST JSON: word_key, selected_meaning
+ * POST JSON: word_key, selected_meaning, test_session
  *
- * `test_session` is still accepted from older clients but ignored: cycles are
- * server-owned now. A word is asked at most once per cycle, and only a correct
- * answer for a word that was READY when the cycle started counts toward the
- * three-cycle mastery target. LOCKED words are practice inside the same cycle.
+ * The client generates one 32-hex `test_session` per app session. Three correct
+ * answers in three separate app sessions master a READY word. A LOCKED practice
+ * word (still under 500 repetitions) can be answered for practice, but it does
+ * not count toward mastery. A wrong answer is recorded as an attempt and does
+ * not remove the word from the pool.
  */
 
 require __DIR__ . '/../../config/database.php';
@@ -22,67 +23,23 @@ try {
 
     $key = trim((string) ($input['word_key'] ?? ''));
     $selected = trim((string) ($input['selected_meaning'] ?? ''));
-    if (strlen($key) !== 40 || $selected === '' || mb_strlen($selected) > 500) {
-        kal_json_out(400, ['success' => false, 'error' => 'Invalid word_key or selected_meaning.']);
+    $session = strtolower(trim((string) ($input['test_session'] ?? '')));
+    if (strlen($key) !== 40 || $selected === '' || mb_strlen($selected) > 500 || !preg_match('/^[a-f0-9]{32}$/i', $session)) {
+        kal_json_out(400, ['success' => false, 'error' => 'Invalid word_key, selected_meaning, or test_session.']);
     }
 
     $pdo->beginTransaction();
     try {
-        $stmt = $pdo->prepare(
-            'SELECT * FROM `kalimaat_test_cycles`
-              WHERE `user_id` = :u AND `completed_at` IS NULL
-              ORDER BY `cycle_no` DESC LIMIT 1 FOR UPDATE'
-        );
-        $stmt->execute([':u' => $userId]);
-        $cycle = $stmt->fetch();
-        if (!$cycle) {
-            $pdo->rollBack();
-            kal_json_out(409, [
-                'success' => false,
-                'code' => 'NO_ACTIVE_CYCLE',
-                'error' => 'There is no active test cycle. Start a new cycle.',
-            ]);
-        }
-
-        // Idempotency: a word is answered once per cycle.
-        $stmt = $pdo->prepare(
-            'SELECT * FROM `kalimaat_test_attempts`
-              WHERE `cycle_id` = :c AND `word_key` = :k LIMIT 1 FOR UPDATE'
-        );
-        $stmt->execute([':c' => (int) $cycle['id'], ':k' => $key]);
-        $attempt = $stmt->fetch();
-
         $stmt = $pdo->prepare(
             'SELECT * FROM `kalimaat_progress` WHERE `user_id` = :u AND `word_key` = :k FOR UPDATE'
         );
         $stmt->execute([':u' => $userId, ':k' => $key]);
         $row = $stmt->fetch();
 
-        if (!$row || (int) $row['repeat_count'] <= 0) {
+        if (!$row) {
             $pdo->rollBack();
-            kal_json_out(409, [
-                'success' => false,
-                'code' => 'NOT_STARTED',
-                'error' => 'This word has not been started yet.',
-            ]);
+            kal_json_out(404, ['success' => false, 'error' => 'Word not found.']);
         }
-
-        if ($attempt) {
-            $pdo->rollBack();
-            kal_json_out(409, [
-                'success' => false,
-                'code' => 'ALREADY_ANSWERED',
-                'error' => 'This word was already answered in the current cycle.',
-                'attempt' => [
-                    'correct' => (bool) $attempt['correct'],
-                    'counted' => (bool) $attempt['counted'],
-                    'created_at' => $attempt['created_at'] ?? null,
-                ],
-                'word' => kal_word_payload([], $row),
-                'cycle' => kal_test_cycle_payload($pdo, $cycle),
-            ]);
-        }
-
         if ((string) $row['status'] === 'MASTERED') {
             $pdo->rollBack();
             kal_json_out(409, [
@@ -92,81 +49,53 @@ try {
                 'word' => kal_word_payload([], $row),
             ]);
         }
-
-        $inCycle = in_array((string) $row['status'], ['LOCKED', 'READY'], true)
-            && (int) $row['page_number'] >= (int) ($cycle['zone_start'] ?? 1)
-            && (int) $row['page_number'] <= (int) ($cycle['zone_end'] ?? 604)
-            && (string) $row['created_at'] <= (string) $cycle['started_at'];
-
-        if (!$inCycle) {
+        if ((int) $row['repeat_count'] <= 0 || !in_array((string) $row['status'], ['LOCKED', 'READY'], true)) {
             $pdo->rollBack();
             kal_json_out(409, [
                 'success' => false,
-                'code' => 'NOT_IN_CYCLE',
-                'error' => 'This word is not part of the current test cycle.',
+                'code' => 'NOT_STARTED',
+                'error' => 'This word has not been started yet.',
                 'word' => kal_word_payload([], $row),
-                'cycle' => kal_test_cycle_payload($pdo, $cycle),
             ]);
         }
 
         $correctMeaning = (string) $row['meaning'];
         $correct = kal_norm_key($selected) === kal_norm_key($correctMeaning);
-
-        // READY at cycle start = still READY and not repeated during the cycle.
-        // A LOCKED word that reaches 500 mid-cycle is practice-only this round.
-        $wasReady = (string) $row['status'] === 'READY'
-            && (empty($row['last_repeated_at']) || (string) $row['last_repeated_at'] <= (string) $cycle['started_at']);
-        $counted = $correct && $wasReady;
-
-        $stmt = $pdo->prepare(
-            "INSERT INTO `kalimaat_test_attempts`
-                (`user_id`, `cycle_id`, `word_key`, `was_ready`, `correct`, `counted`, `selected_meaning`)
-             VALUES (:u, :c, :k, :ready, :correct, :counted, :selected)"
-        );
-        $stmt->execute([
-            ':u' => $userId,
-            ':c' => (int) $cycle['id'],
-            ':k' => $key,
-            ':ready' => $wasReady ? 1 : 0,
-            ':correct' => $correct ? 1 : 0,
-            ':counted' => $counted ? 1 : 0,
-            ':selected' => $selected,
-        ]);
-
-        $correctCount = kal_test_correct_count($pdo, $userId, $key);
-        $mastered = $correct && $wasReady
-            && (string) $row['status'] === 'READY'
-            && $correctCount >= KALIMAAT_TEST_MASTERY_CORRECT;
-        $status = $mastered ? 'MASTERED' : (string) $row['status'];
         $attempts = (int) $row['test_attempts'] + 1;
+
+        // Only READY words count toward mastery, and only the first correct
+        // answer in a test session counts. This enforces "three correct answers
+        // across separate sessions" even if the same option is clicked again.
+        $step = kal_test_mastery_step($row, $correct, $session);
+        $wasReady = $step['was_ready'];
+        $counted = $step['counted'];
+        $correctCount = $step['correct_count'];
+        $mastered = $step['mastered'];
+        $status = $mastered ? 'MASTERED' : (string) $row['status'];
 
         $stmt = $pdo->prepare(
             "UPDATE `kalimaat_progress`
-                SET `test_attempts` = :attempts,
-                    `test_correct` = :correct_count,
-                    `last_tested_at` = NOW(),
-                    `status` = :status,
-                    `mastered_at` = :mastered_at
-              WHERE `id` = :id AND `user_id` = :u"
+             SET `test_attempts` = :attempts,
+                 `test_correct` = :correct_count,
+                 `last_test_session` = :session,
+                 `last_tested_at` = NOW(),
+                 `status` = :status,
+                 `mastered_at` = :mastered_at
+             WHERE `id` = :id AND `user_id` = :u"
         );
         $stmt->execute([
             ':attempts' => $attempts,
             ':correct_count' => $correctCount,
+            ':session' => $counted ? $session : ($row['last_test_session'] ?? null),
             ':status' => $status,
-            ':mastered_at' => $mastered
-                ? date('Y-m-d H:i:s')
-                : ($row['mastered_at'] ?? null),
+            ':mastered_at' => $mastered ? date('Y-m-d H:i:s') : ($row['mastered_at'] ?? null),
             ':id' => (int) $row['id'],
             ':u' => $userId,
         ]);
 
-        $cycle = kal_test_finish_if_done($pdo, $cycle);
-
         $stmt = $pdo->prepare('SELECT * FROM `kalimaat_progress` WHERE `id` = :id LIMIT 1');
         $stmt->execute([':id' => (int) $row['id']]);
         $fresh = $stmt->fetch() ?: $row;
-
-        $cyclePayload = kal_test_cycle_payload($pdo, $cycle);
         $pdo->commit();
     } catch (Throwable $e) {
         if ($pdo->inTransaction()) $pdo->rollBack();
@@ -182,8 +111,6 @@ try {
         'mastered' => $mastered,
         'mastery_correct' => KALIMAAT_TEST_MASTERY_CORRECT,
         'word' => kal_word_payload([], $fresh),
-        'cycle' => $cyclePayload,
-        'cycle_completed' => empty($cyclePayload['completed_at']) ? false : true,
         'stats' => kal_user_stats($pdo, $userId),
     ]);
 } catch (Throwable $e) {

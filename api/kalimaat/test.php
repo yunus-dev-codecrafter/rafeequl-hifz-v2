@@ -2,16 +2,13 @@
 declare(strict_types=1);
 
 /**
- * Rafeequl Hifz - Kalimaat test cycle endpoint.
+ * Rafeequl Hifz - Draw a random kalimaat test question.
  * GET only.
  *
- *   /test.php           resume the active cycle; if the last cycle is complete,
- *                       return its summary without starting a new one
- *   /test.php?start=1   start the next cycle after a completed one
- *
- * The server owns the queue. Every started word in the user's zone
- * (LOCKED practice words + READY words) is asked once per cycle, so the round
- * always advances and no word is silently skipped.
+ * Every question is drawn at random from all studied, non-mastered words in
+ * the user's zone (LOCKED practice words + READY words with at least one
+ * repetition), so the pool never shrinks to a fixed loop and every studied
+ * word can appear. MASTERED words drop out automatically.
  */
 
 require __DIR__ . '/../../config/database.php';
@@ -22,68 +19,18 @@ try {
     $authUser = rh_require_login($pdo);
     $userId = (int) $authUser['id'];
     $zone = kal_zone($pdo, $userId);
-    $start = (int) ($_GET['start'] ?? 0) === 1;
     $stats = kal_user_stats($pdo, $userId);
 
-    $cycle = kal_test_active_cycle($pdo, $userId);
-
-    if (!$cycle) {
-        $last = kal_test_last_cycle($pdo, $userId);
-        if ($last && !empty($last['completed_at']) && !$start) {
-            kal_json_out(200, [
-                'success' => true,
-                'state' => 'CYCLE_COMPLETE',
-                'reason' => '',
-                'zone' => $zone,
-                'cycle' => kal_test_cycle_payload($pdo, $last),
-                'question' => null,
-                'stats' => $stats,
-                'mastery_correct' => KALIMAAT_TEST_MASTERY_CORRECT,
-            ]);
-        }
-
-        $cycle = kal_test_create_cycle($pdo, $userId, $zone);
-        if (!$cycle) {
-            $noPool = kal_test_no_pool_state($pdo, $userId, $zone);
-            kal_json_out(200, [
-                'success' => true,
-                'state' => 'NO_POOL',
-                'reason' => $noPool['reason'],
-                'zone' => $zone,
-                'cycle' => null,
-                'question' => null,
-                'pool' => $noPool['pool'],
-                'stats' => $stats,
-                'mastery_correct' => KALIMAAT_TEST_MASTERY_CORRECT,
-            ]);
-        }
-    }
-
-    $cycle = kal_test_finish_if_done($pdo, $cycle);
-    if (!empty($cycle['completed_at'])) {
-        kal_json_out(200, [
-            'success' => true,
-            'state' => 'CYCLE_COMPLETE',
-            'reason' => '',
-            'zone' => $zone,
-            'cycle' => kal_test_cycle_payload($pdo, $cycle),
-            'question' => null,
-            'stats' => $stats,
-            'mastery_correct' => KALIMAAT_TEST_MASTERY_CORRECT,
-        ]);
-    }
-
-    $row = kal_test_next_word($pdo, $userId, $cycle);
+    $row = kal_test_random_word($pdo, $userId, $zone);
     if (!$row) {
-        // No drawable word: close the cycle instead of returning a dead queue.
-        $cycle = kal_test_close_cycle($pdo, $cycle);
+        $noPool = kal_test_no_pool_state($pdo, $userId, $zone);
         kal_json_out(200, [
             'success' => true,
-            'state' => 'CYCLE_COMPLETE',
-            'reason' => '',
+            'state' => 'NO_POOL',
+            'reason' => $noPool['reason'],
             'zone' => $zone,
-            'cycle' => kal_test_cycle_payload($pdo, $cycle),
             'question' => null,
+            'pool' => $noPool['pool'],
             'stats' => $stats,
             'mastery_correct' => KALIMAAT_TEST_MASTERY_CORRECT,
         ]);
@@ -94,8 +41,7 @@ try {
         'state' => 'OK',
         'reason' => '',
         'zone' => $zone,
-        'cycle' => kal_test_cycle_payload($pdo, $cycle),
-        'question' => kal_test_question_payload($row, $cycle),
+        'question' => kal_test_question_payload($row),
         'stats' => $stats,
         'mastery_correct' => KALIMAAT_TEST_MASTERY_CORRECT,
     ]);
