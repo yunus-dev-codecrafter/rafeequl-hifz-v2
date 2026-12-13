@@ -2006,10 +2006,10 @@
                 <span class="focus-exit-label">✅ ${hifzEsc(hifzT('focus_exit', {}, 'خروج'))}</span>
               </button>
               <button type="button" id="btn-view-mushaf" class="btn-mushaf-view stage-icon-btn" title="${hifzEsc(hifzT('btn_view_mushaf', {}, 'عرض المصحف'))}">
-                📖 ${hifzEsc(hifzT('btn_view_mushaf', {}, 'المصحف'))}
+                ${hifzEsc(hifzT('btn_view_mushaf', {}, '📖 المصحف'))}
               </button>
               <button type="button" id="btn-open-mistake" class="btn hifz-mistake-btn stage-icon-btn" title="${hifzEsc(hifzT('btn_open_mistake', {}, 'تسجيل خطأ'))}">
-                🔴 ${hifzEsc(hifzT('btn_open_mistake', {}, 'تسجيل خطأ'))}
+                ${hifzEsc(hifzT('btn_open_mistake', {}, '🔴 تسجيل خطأ'))}
               </button>
             </div>
           </div>`;
@@ -2106,10 +2106,10 @@
               <span class="focus-exit-label">✅ ${hifzEsc(hifzT('focus_exit', {}, 'خروج'))}</span>
             </button>
             <button type="button" id="btn-view-mushaf" class="btn-mushaf-view stage-icon-btn" title="${hifzEsc(hifzT('btn_view_mushaf', {}, 'عرض المصحف'))}">
-              📖 ${hifzEsc(hifzT('btn_view_mushaf', {}, 'المصحف'))}
+              ${hifzEsc(hifzT('btn_view_mushaf', {}, '📖 المصحف'))}
             </button>
             <button type="button" id="btn-open-mistake" class="btn hifz-mistake-btn stage-icon-btn" title="${hifzEsc(hifzT('btn_open_mistake', {}, 'تسجيل خطأ'))}">
-              🔴 ${hifzEsc(hifzT('btn_open_mistake', {}, 'تسجيل خطأ'))}
+              ${hifzEsc(hifzT('btn_open_mistake', {}, '🔴 تسجيل خطأ'))}
             </button>
           </div>
         </div>`;
