@@ -27,7 +27,7 @@ const RH_HIFZ_TARGET_REPS = 20;
 const RH_HIFZ_PAIR_REPS = 20;
 const RH_HIFZ_PAGE_PASS_TARGET = 1;
 const RH_HIFZ_MAX_VERSES = 200;
-const RH_HIFZ_PHASES = ['repeat', 'link', 'page', 'complete', 'memorize', 'record', 'review', 'final_record', 'final_review'];
+const RH_HIFZ_PHASES = ['repeat', 'link', 'page', 'complete', 'memorize', 'record', 'review', 'final_record', 'final_review', 'final_tafsir', 'attention_ladder', 'attention_bridge'];
 
 if (!function_exists('rh_hifz_decode')) {
     /** Decode the stored JSON without trusting its contents. */
@@ -219,7 +219,20 @@ if (!function_exists('rh_hifz_sanitize')) {
             }
 
             $allVersesDone = (count($verses) > 0 && array_sum($verses) === count($verses));
-            $complete = ($allVersesDone && $finalPass >= 1);
+            // Open closing gates do not mark a page complete until confirmed.
+            $openGates = ['final_tafsir', 'attention_ladder', 'attention_bridge'];
+            $complete = ($allVersesDone && $finalPass >= 1 && !in_array($phase, $openGates, true));
+
+            $attnReps = max(0, min(5, (int) ($input['attn_reps'] ?? 0)));
+            $attnBridgeDone = !empty($input['attn_bridge_done']);
+
+            $lessonsValue = $input['lessons'] ?? '';
+            $lessons = is_string($lessonsValue) ? trim($lessonsValue) : '';
+            if (function_exists('mb_substr')) {
+                $lessons = mb_substr($lessons, 0, 4000, 'UTF-8');
+            } else {
+                $lessons = substr($lessons, 0, 4000);
+            }
 
             $claimedComplete = (bool) ($input['complete'] ?? false);
             if ($claimedComplete && !$complete) {
@@ -240,18 +253,21 @@ if (!function_exists('rh_hifz_sanitize')) {
             }
 
             return [
-                'v'          => 3,
-                'page'       => $page,
-                'verses'     => $verses,
-                'final_pass' => $finalPass,
-                'reps'       => $reps,
-                'links'      => $links,
-                'page_pass'  => $finalPass,
-                'current'    => $current,
-                'substage'   => $phase,
-                'phase'      => $phase,
-                'complete'   => $complete,
-                'updated_at' => gmdate('c'),
+                'v'                => 3,
+                'page'             => $page,
+                'verses'           => $verses,
+                'final_pass'       => $finalPass,
+                'reps'             => $reps,
+                'links'            => $links,
+                'page_pass'        => $finalPass,
+                'current'          => $current,
+                'substage'         => $phase,
+                'phase'            => $phase,
+                'complete'         => $complete,
+                'lessons'          => $lessons,
+                'attn_reps'        => $attnReps,
+                'attn_bridge_done' => $attnBridgeDone,
+                'updated_at'       => gmdate('c'),
             ];
         }
 
@@ -309,7 +325,7 @@ if (!function_exists('rh_hifz_sanitize')) {
             }
         }
         $allPairs = rh_hifz_pairs_done($links);
-        $complete = $allReps && $allPairs && $pagePass >= RH_HIFZ_PAGE_PASS_TARGET;
+        $complete = $allReps && $allPairs && $pagePass >= RH_HIFZ_PAGE_PASS_TARGET && $phase !== 'final_tafsir';
 
         $claimedComplete = (bool) ($input['complete'] ?? false);
         if ($claimedComplete && !$complete) {
@@ -320,6 +336,14 @@ if (!function_exists('rh_hifz_sanitize')) {
             $phase = 'complete';
             $current = $total - 1;
             $pagePass = RH_HIFZ_PAGE_PASS_TARGET;
+        }
+
+        $lessonsValue = $input['lessons'] ?? '';
+        $lessons = is_string($lessonsValue) ? trim($lessonsValue) : '';
+        if (function_exists('mb_substr')) {
+            $lessons = mb_substr($lessons, 0, 4000, 'UTF-8');
+        } else {
+            $lessons = substr($lessons, 0, 4000);
         }
 
         return [
@@ -334,6 +358,7 @@ if (!function_exists('rh_hifz_sanitize')) {
             'substage'   => $phase,
             'phase'      => $phase,
             'complete'   => $complete,
+            'lessons'    => $lessons,
             'updated_at' => gmdate('c'),
         ];
     }
@@ -416,6 +441,10 @@ if (!function_exists('rh_hifz_state_score')) {
         }
         $finalPass = (int) ($state['final_pass'] ?? ($state['page_pass'] ?? 0));
         $score += $finalPass * 100;
+        $score += max(0, min(5, (int) ($state['attn_reps'] ?? 0))) * 60;
+        if (!empty($state['attn_bridge_done'])) {
+            $score += 120;
+        }
         if (!empty($state['complete'])) {
             $score += 1000;
         }

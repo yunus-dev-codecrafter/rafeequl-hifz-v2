@@ -150,8 +150,20 @@ try {
 
         $start = (int) $taskRow['start_page'];
         $end = (int) $taskRow['end_page'];
-        $totalNeeded = max(1, $end - $start + 1);
-        $isTaskDone = (count($completedList) >= $totalNeeded) ? 1 : (int) $taskRow['is_completed'];
+
+        // The newly escalated page (and any other page already in attention)
+        // is excluded from the day's required work so the student can continue
+        // without incurring Tafreet. It remains visible in the task list.
+        $attentionLockedSet = rh_attention_locked_set($pdo, $userId);
+        $attentionInRange = rh_attention_range_pages($attentionLockedSet, $start, $end);
+        $requiredPages = max(0, ($end - $start + 1) - count($attentionInRange));
+        $effectiveDone = 0;
+        foreach ($completedList as $cp) {
+            if ($cp >= $start && $cp <= $end && empty($attentionLockedSet[$cp])) {
+                $effectiveDone++;
+            }
+        }
+        $isTaskDone = ($requiredPages <= 0 || $effectiveDone >= $requiredPages) ? 1 : 0;
 
         // Check if escalated_pages column exists
         $hasEscCol = false;

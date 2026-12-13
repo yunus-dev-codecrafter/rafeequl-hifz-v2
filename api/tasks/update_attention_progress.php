@@ -66,11 +66,7 @@ if (!is_array($hifzProgress)) {
     json_out(400, ['success' => false, 'error' => 'hifz_progress must be an object.']);
 }
 
-$isWholePageCompleted = !empty($hifzProgress['whole_page_completed'])
-    || !empty($hifzProgress['page_completed'])
-    || !empty($hifzProgress['complete'])
-    || (isset($hifzProgress['substage']) && $hifzProgress['substage'] === 'complete')
-    || rh_hifz_is_complete($hifzProgress);
+$isWholePageCompleted = rh_attention_payload_is_complete($hifzProgress);
 
 try {
     rh_attention_ensure_schema($pdo);

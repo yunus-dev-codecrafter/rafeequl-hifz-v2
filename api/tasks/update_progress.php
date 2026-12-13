@@ -451,6 +451,19 @@ try {
         // RABT / MURAJAAH - Anti-Procrastination lock check
         $clientTime = isset($input['client_time']) ? (string) $input['client_time'] : null;
 
+        // A page currently inside Special Attention is locked for Rabt/Muraja'ah.
+        // It must be mastered from attention.html before it can be recited here.
+        $attentionLockedSet = rh_attention_locked_set($pdo, $userId);
+        if (!empty($attentionLockedSet[$completedPage])) {
+            $pdo->rollBack();
+            json_out(409, [
+                'success'  => false,
+                'code'     => 'PAGE_IN_ATTENTION',
+                'error'    => 'هذه الصفحة موجودة حالياً في صفحة العناية ولا يمكن تسجيلها أو مطابقتها من الربط أو المراجعة حتى تُتقن وتخرج من العناية.',
+                'error_en' => 'This page is currently in Special Attention and cannot be recited or audited from Rabt/Muraja\'ah until it is mastered.',
+            ]);
+        }
+
         // RABT / MURAJAAH - page-by-page completion
         if ($row === null) {
             if ($taskType === 'RABT') {
@@ -478,7 +491,9 @@ try {
                         'error'   => "completed_page is outside today's Rabt window ({$rabtStart}-{$rabtEnd}).",
                     ]);
                 }
-                $isTaskDone = ($rabtStart === $rabtEnd);
+                $attentionInRange = rh_attention_range_pages($attentionLockedSet, $rabtStart, $rabtEnd);
+                $requiredPages = max(0, ($rabtEnd - $rabtStart + 1) - count($attentionInRange));
+                $isTaskDone = ($requiredPages <= 1);
                 $affectedTask = insertLogRow($pdo, $userId, 'RABT', $rabtStart, $rabtEnd, $today, $isTaskDone, [$completedPage]);
             } else {
                 // Muraja'ah
@@ -552,9 +567,22 @@ try {
             }
 
             $currentList = array_values(array_unique($currentList));
-            $totalNeeded = max(1, $end - $start + 1);
-            $totalDone   = count($currentList);
-            $isTaskDone  = ($totalDone >= $totalNeeded) ? 1 : (int) $row['is_completed'];
+
+            // Pages locked in Special Attention are excluded from the day's
+            // required work: they stay visible as "hospitalised" pages but
+            // cannot cause Tafreet while they are being mastered.
+            $attentionInRange = rh_attention_range_pages($attentionLockedSet, $start, $end);
+            $totalNeeded = max(0, ($end - $start + 1) - count($attentionInRange));
+            $totalDone = 0;
+            foreach ($currentList as $cp) {
+                if (!empty($attentionLockedSet[$cp])) {
+                    continue;
+                }
+                if ($cp >= $start && $cp <= $end) {
+                    $totalDone++;
+                }
+            }
+            $isTaskDone  = ($totalNeeded <= 0 || $totalDone >= $totalNeeded) ? 1 : 0;
 
             $compJson = json_encode($currentList);
             $hasRolloverCol = rh_task_has_rollover($pdo);

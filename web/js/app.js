@@ -1529,6 +1529,7 @@ function buildPrayerSessions(task, completedList) {
   const base = Math.floor(totalPages / PRAYER_SESSIONS.length);
   const remainder = totalPages % PRAYER_SESSIONS.length;
   const doneSet = new Set((Array.isArray(completedList) ? completedList : []).map((p) => parseInt(p, 10)));
+  const attentionSet = new Set((Array.isArray(task && task.attention_pages) ? task.attention_pages : []).map((p) => parseInt(p, 10)));
 
   let cursor = start;
   return PRAYER_SESSIONS.map((prayer, index) => {
@@ -1545,11 +1546,18 @@ function buildPrayerSessions(task, completedList) {
     const afterEnd = afterCount > 0 ? sessionEnd : null;
 
     let completed = 0;
+    let activeTotal = 0;
+    let attentionCount = 0;
     let beforeCompleted = 0;
     let afterCompleted = 0;
     let firstUncompleted = null;
 
     for (let p = sessionStart; p <= sessionEnd; p++) {
+      if (attentionSet.has(p)) {
+        attentionCount++;
+        continue;
+      }
+      activeTotal++;
       const isDone = doneSet.has(p);
       if (isDone) {
         completed++;
@@ -1568,7 +1576,9 @@ function buildPrayerSessions(task, completedList) {
       ...prayer,
       start: sessionStart,
       end: sessionEnd,
-      total: size,
+      total: activeTotal,
+      rawTotal: size,
+      attentionCount,
       completed,
       beforeCount,
       afterCount,
@@ -1578,9 +1588,9 @@ function buildPrayerSessions(task, completedList) {
       afterEnd,
       beforeCompleted,
       afterCompleted,
-      done: !isEmpty && completed >= size,
+      done: !isEmpty && (activeTotal === 0 || completed >= activeTotal),
       isEmpty,
-      percent: isEmpty ? 0 : Math.round((completed / size) * 100),
+      percent: isEmpty ? 0 : (activeTotal === 0 ? 100 : Math.round((completed / activeTotal) * 100)),
       firstUncompleted: firstUncompleted !== null ? firstUncompleted : (isEmpty ? null : sessionStart),
     };
   });
@@ -2153,9 +2163,13 @@ function renderDashboardUI() {
             <div class="progress-bar"><div class="progress-fill fill-teal" style="width:${percent}%"></div></div>
           </div>`;
       } else {
-        statusPill = task.is_completed
+        const attnPages = Array.isArray(task.attention_pages) ? task.attention_pages : [];
+        const attnBadge = attnPages.length > 0
+          ? `<span class="task-flag" style="background:#fff7ed; color:#c2410c; border-color:#fdba74;">🏥 ${attnPages.length}</span>`
+          : '';
+        statusPill = (task.is_completed
           ? `<span class="task-status done">✓ ${isEn ? 'Done' : 'مكتمل'}</span>`
-          : `<span class="task-status">${count}/${total}</span>`;
+          : `<span class="task-status">${count}/${total}</span>`) + attnBadge;
 
         const fillClass = type === 'HIFZ_JADID' ? 'fill-green' : (type === 'RABT' ? 'fill-blue' : 'fill-purple');
         progressHtml = `
@@ -2683,9 +2697,14 @@ function scrollToStage() {
 }
 
 function selectTaskPage(taskType, page, isDone, shouldScroll = true) {
-  if (typeof AntiProcrastination !== 'undefined') {
-    const task = sharedState.tasks.find((t) => t.task_type === taskType);
-    const lock = AntiProcrastination.checkPageLock(taskType, page, task);
+  const taskForLock = sharedState.tasks.find((t) => t.task_type === taskType);
+  const attentionSet = new Set(((taskForLock && taskForLock.attention_pages) || []).map(Number));
+  const isAttentionPage = attentionSet.has(Number(page));
+
+  // Attention pages may be opened even inside a closed time slot: the stage
+  // only shows an explanation + a link to attention.html (no recording).
+  if (typeof AntiProcrastination !== 'undefined' && !isAttentionPage) {
+    const lock = AntiProcrastination.checkPageLock(taskType, page, taskForLock);
     if (lock.isLocked) {
       showToast(window.I18N && window.I18N.lang === 'en'
         ? `🔒 This slot (${lock.name}) has closed for today and is locked.`
@@ -2787,9 +2806,17 @@ function renderTaskPage(taskType) {
   const start = task.start_page;
   const end = task.end_page;
   const completedList = task.completed_pages || [];
-  const completedCount = completedList.length;
-  const totalPages = Math.max(1, end - start + 1);
-  const percent = Math.min(100, Math.round((completedCount / totalPages) * 100));
+  const attentionPages = Array.isArray(task.attention_pages) ? task.attention_pages.map(Number) : [];
+  const attentionSet = new Set(attentionPages);
+  const rangeTotal = Math.max(0, end - start + 1);
+  // Required pages = range minus pages currently locked in Special Attention.
+  const totalPages = Number.isFinite(Number(task.total_pages))
+    ? Math.max(0, Number(task.total_pages))
+    : Math.max(0, rangeTotal - attentionSet.size);
+  const completedCount = completedList.filter((p) => !attentionSet.has(Number(p))).length;
+  const percent = totalPages > 0
+    ? Math.min(100, Math.round((completedCount / totalPages) * 100))
+    : 100;
 
   // Determine active selected page
   let activePage = start;
@@ -2797,33 +2824,44 @@ function renderTaskPage(taskType) {
   const isValidStored = !isNaN(storedSelection) && storedSelection >= start && storedSelection <= end;
   const allowCompletedView = sessionStorage.getItem('view_completed_' + taskType) === '1';
 
-  if (isValidStored && (!completedList.includes(storedSelection) || allowCompletedView || completedList.length >= totalPages)) {
+  if (isValidStored && (attentionSet.has(storedSelection) || !completedList.includes(storedSelection) || allowCompletedView || totalPages <= 0)) {
     activePage = storedSelection;
   } else {
     let firstUncompleted = null;
+    let firstAttention = null;
     for (let p = start; p <= end; p++) {
+      if (attentionSet.has(p)) {
+        if (firstAttention === null) firstAttention = p;
+        continue;
+      }
       if (!completedList.includes(p)) {
         firstUncompleted = p;
         break;
       }
     }
-    activePage = firstUncompleted !== null ? firstUncompleted : (isValidStored ? storedSelection : start);
+    activePage = firstUncompleted !== null
+      ? firstUncompleted
+      : (firstAttention !== null ? firstAttention : (isValidStored ? storedSelection : start));
   }
 
   // Anti-Procrastination safeguard: Never default to or open a page from an expired/locked slot
   if (typeof AntiProcrastination !== 'undefined') {
     const isLockedP = (p) => AntiProcrastination.checkPageLock(taskType, p, task).isLocked;
 
-    // Check if ALL pages in this task are locked
+    // Check if ALL normal pages in this task are locked. Attention pages are
+    // not time-bound (they are handled in attention.html), so they are skipped.
     let allLocked = true;
+    let hasNormalPage = false;
     for (let p = start; p <= end; p++) {
+      if (attentionSet.has(p)) continue;
+      hasNormalPage = true;
       if (!isLockedP(p)) {
         allLocked = false;
         break;
       }
     }
 
-    if (allLocked && (taskType === 'MURAJAAH' || taskType === 'RABT')) {
+    if (hasNormalPage && allLocked && (taskType === 'MURAJAAH' || taskType === 'RABT')) {
       const isEn = window.I18N && window.I18N.lang === 'en';
       container.innerHTML = `
         <div class="task-page-head" style="text-align:center; padding: 2.8rem 1.5rem; background:white; border-radius:18px; margin:1.5rem 0; border:1px solid #fee2e2; box-shadow:0 6px 18px rgba(0,0,0,0.04);">
@@ -2845,10 +2883,12 @@ function renderTaskPage(taskType) {
       return;
     }
 
-    // If activePage belongs to a locked slot, pick the first page in an available (unlocked) slot
-    if (isLockedP(activePage)) {
+    // If activePage belongs to a locked slot, pick the first page in an available (unlocked) slot.
+    // Attention pages are exempt: they may be viewed so the user can jump to attention.html.
+    if (isLockedP(activePage) && !attentionSet.has(activePage)) {
       let candidate = null;
       for (let p = start; p <= end; p++) {
+        if (attentionSet.has(p)) continue;
         if (!isLockedP(p) && !completedList.includes(p)) {
           candidate = p;
           break;
@@ -2856,6 +2896,7 @@ function renderTaskPage(taskType) {
       }
       if (candidate === null) {
         for (let p = start; p <= end; p++) {
+          if (attentionSet.has(p)) continue;
           if (!isLockedP(p)) {
             candidate = p;
             break;
@@ -2865,12 +2906,19 @@ function renderTaskPage(taskType) {
       if (candidate !== null) {
         activePage = candidate;
         sessionStorage.setItem('selected_page_' + taskType, activePage);
+      } else {
+        // Only attention pages remain reachable.
+        const firstAttention = attentionPages.find((p) => p >= start && p <= end);
+        if (firstAttention) {
+          activePage = firstAttention;
+          sessionStorage.setItem('selected_page_' + taskType, activePage);
+        }
       }
     }
   }
 
   // Header and Progress Bar
-  const isAllDone = task.is_completed || completedCount >= totalPages;
+  const isAllDone = !!task.is_completed || totalPages <= 0 || completedCount >= totalPages;
   const taskTitle = (window.I18N && window.I18N.lang === 'en' && task.title_en) ? task.title_en : (task.title_ar || '');
   const fillClass = taskType === 'HIFZ_JADID' ? 'fill-green' : (taskType === 'RABT' ? 'fill-blue' : 'fill-purple');
 
@@ -3017,21 +3065,28 @@ function renderTaskPage(taskType) {
 
 function renderChipsList(taskType, task, activePage, activeSession) {
   const completedList = task.completed_pages || [];
+  const attentionSet = new Set(((task && task.attention_pages) || []).map(Number));
 
   const buildChip = (p) => {
-    const isDone = completedList.includes(p);
+    const isAttention = attentionSet.has(p);
+    const isDone = !isAttention && completedList.includes(p);
     const isActive = p === activePage;
     const mistakeCount = sharedState.badges[p] || 0;
-    const lock = (typeof AntiProcrastination !== 'undefined')
+    const lock = (typeof AntiProcrastination !== 'undefined' && !isAttention)
       ? AntiProcrastination.checkPageLock(taskType, p, task)
       : { isLocked: false };
 
     const lockClass = lock.isLocked ? 'is-locked' : '';
-    const lockTitle = lock.isLocked ? ` title="🔒 فات موعد هذا الورد (${lock.name}) لليوم"` : '';
-    const lockBadge = lock.isLocked ? '<span style="font-size:0.65rem; margin-left:2px;">🔒</span>' : '';
+    const attentionClass = isAttention ? 'is-attention' : '';
+    const lockTitle = isAttention
+      ? ` title="🏥 صفحة في العناية الخاصة — لا تُسمّع هنا حتى تُتقن"`
+      : (lock.isLocked ? ` title="🔒 فات موعد هذا الورد (${lock.name}) لليوم"` : '');
+    const lockBadge = isAttention
+      ? '<span class="attention-chip-badge" aria-hidden="true">🏥</span>'
+      : (lock.isLocked ? '<span style="font-size:0.65rem; margin-left:2px;">🔒</span>' : '');
 
     return `
-      <button type="button" class="page-chip ${isActive ? 'active' : ''} ${isDone ? 'is-done' : ''} ${lockClass}" data-page="${p}" data-locked="${lock.isLocked ? '1' : '0'}"${lockTitle}>
+      <button type="button" class="page-chip ${isActive ? 'active' : ''} ${isDone ? 'is-done' : ''} ${lockClass} ${attentionClass}" data-page="${p}" data-locked="${lock.isLocked ? '1' : '0'}" data-attention="${isAttention ? '1' : '0'}"${lockTitle}>
         ${lockBadge}${p}
         ${mistakeCount > 0 ? `<span class="mistake-badge">${mistakeCount}</span>` : ''}
       </button>`;
@@ -3043,6 +3098,10 @@ function renderChipsList(taskType, task, activePage, activeSession) {
       btn.addEventListener('click', () => {
         const pageNum = parseInt(btn.dataset.page, 10);
         if (!Number.isFinite(pageNum)) return;
+        if (btn.dataset.attention === '1') {
+          selectTaskPage(taskType, pageNum, false, taskType === 'MURAJAAH' || taskType === 'RABT');
+          return;
+        }
         if (btn.dataset.locked === '1') {
           const lock = (typeof AntiProcrastination !== 'undefined')
             ? AntiProcrastination.checkPageLock(taskType, pageNum, task)
@@ -3715,21 +3774,16 @@ const PageAuditor = {
       showToast(res.message_ar || (isEn ? `Page ${page} transferred to Special Care Center 📋` : `تم تحويل صفحة ${page} إلى مركز العناية الخاصة بنجاح 📋`), false);
       await loadSharedData();
 
-      // Find next uncompleted page in the task to navigate to
+      // Find next active non-attention uncompleted page in the task to navigate to
       const task = (sharedState.tasks || []).find((t) => t.task_type === taskType);
       let nextCandidate = null;
       if (task) {
         const completed = task.completed_pages || [];
-        for (let p = page + 1; p <= task.end_page; p++) {
-          if (!completed.includes(p)) { nextCandidate = p; break; }
-        }
+        const attentionSet = new Set((Array.isArray(task.attention_pages) ? task.attention_pages : []).map(Number));
+        attentionSet.add(Number(page));
+        nextCandidate = findNextNonAttentionPage(task, page, attentionSet, completed);
         if (nextCandidate === null) {
-          for (let p = task.start_page; p < page; p++) {
-            if (!completed.includes(p)) { nextCandidate = p; break; }
-          }
-        }
-        if (nextCandidate === null) {
-          nextCandidate = Math.min(task.end_page, page + 1);
+          nextCandidate = page;
         }
       }
       if (nextCandidate !== null) {
@@ -4461,11 +4515,113 @@ const PageAuditor = {
   }
 };
 
+function findNextNonAttentionPage(task, activePage, attentionSet, completedList) {
+  const start = Number(task.start_page);
+  const end = Number(task.end_page);
+  for (let p = activePage + 1; p <= end; p++) {
+    if (!attentionSet.has(p) && !completedList.includes(p)) return p;
+  }
+  for (let p = start; p < activePage; p++) {
+    if (!attentionSet.has(p) && !completedList.includes(p)) return p;
+  }
+  for (let p = start; p <= end; p++) {
+    if (!attentionSet.has(p)) return p;
+  }
+  return null;
+}
+
+function renderAttentionLockedStage(taskType, task, activePage, attentionSet, completedList) {
+  const stage = document.getElementById('recitation-stage');
+  if (!stage) return;
+  const isEn = window.I18N && window.I18N.lang === 'en';
+  const taskTitle = (window.I18N && window.I18N.lang === 'en' && task.title_en)
+    ? task.title_en
+    : (task.title_ar || (taskType === 'RABT' ? 'الربط' : 'المراجعة'));
+  const pageTitle = window.I18N ? I18N.t('stage_page_label', { page: activePage }) : `📖 صفحة ${activePage}`;
+  const nextPage = findNextNonAttentionPage(task, activePage, attentionSet, completedList);
+
+  const renderPreview = (list) => {
+    if (!list || !list.length) {
+      return `<p class="hint" style="text-align:center; padding:1rem 0;">${isEn ? 'Loading page verses…' : 'جاري تحميل آيات الصفحة…'}</p>`;
+    }
+    return list.map((v) => `
+      <div class="consolidation-ayah">
+        <div class="consolidation-ayah-ref">${esc(v.surahName)} • ${esc(isEn ? 'Ayah' : 'آية')} ${v.ayah}</div>
+        <p>${esc(v.text || '…')}</p>
+      </div>`).join('');
+  };
+
+  const verses = PageAuditor.buildVerses(activePage);
+  stage.innerHTML = `
+    <div class="attention-locked-stage">
+      <div class="attention-locked-card">
+        <div class="attention-locked-icon" aria-hidden="true">🏥</div>
+        <div class="attention-locked-copy">
+          <span class="attention-locked-eyebrow">${isEn ? 'Special Attention Page' : 'صفحة في العناية الخاصة'}</span>
+          <h2>${esc(pageTitle)} ${isEn ? 'is in Special Attention' : 'محجوزة الآن لبرنامج الإتقان'}</h2>
+          <p>
+            ${isEn
+              ? 'This page has temporarily left Rabt/Muraja\'ah until it is mastered. Recording and auditing are disabled here. You can open it in Special Attention now, or continue the rest of your daily task.'
+              : 'هذه الصفحة خرجت مؤقتاً من الربط/المراجعة حتى تُتقن. لا يمكنك تسجيل التلاوة أو المطابقة هنا الآن. يمكنك فتحها في صفحة العناية والبدء فوراً، أو متابعة بقية وردك اليومي.'}
+          </p>
+        </div>
+      </div>
+
+      <div class="attention-locked-note">
+        <span aria-hidden="true">✅</span>
+        ${isEn
+          ? 'This page does not count against today\'s Tafreet while it is in Special Attention.'
+          : 'هذه الصفحة لا تُحتسب عليك في تفريط اليوم ما دامت في العناية، حتى تُتقن وتعود.'}
+      </div>
+
+      <div class="attention-locked-actions">
+        <a href="attention.html?page=${activePage}" class="btn btn-primary attention-locked-cta">
+          🏥 ${isEn ? 'Open it in Special Attention' : 'الانتقال إلى الصفحة في العناية'}
+        </a>
+        ${nextPage !== null ? `
+          <button type="button" id="btn-attention-continue" class="btn btn-ghost">
+            ↩ ${isEn ? `Continue ${esc(taskTitle)}` : `متابعة ${esc(taskTitle)}`}
+          </button>` : ''}
+      </div>
+
+      <div class="attention-locked-preview">
+        <div class="attention-locked-preview-head">
+          <span>📖 ${isEn ? `Page ${activePage}` : `صفحة ${activePage}`}</span>
+          <span class="hint">${isEn ? 'Visible for review only — no recording here' : 'للاطلاع فقط — لا تسجيل هنا'}</span>
+        </div>
+        <div class="consolidation-page-text attention-preview-text" dir="rtl" id="attention-preview-text">
+          ${renderPreview(verses)}
+        </div>
+      </div>
+    </div>`;
+
+  if (!verses.length) {
+    PageAuditor.loadQuran().then(() => {
+      const el = document.getElementById('attention-preview-text');
+      if (!el) return;
+      const fresh = PageAuditor.buildVerses(activePage);
+      if (fresh.length) el.innerHTML = renderPreview(fresh);
+    }).catch(() => {});
+  }
+
+  const continueBtn = document.getElementById('btn-attention-continue');
+  if (continueBtn && nextPage !== null) {
+    continueBtn.addEventListener('click', () => {
+      selectTaskPage(taskType, nextPage, completedList.includes(nextPage), true);
+    });
+  }
+}
+
 function renderActivePageStage(taskType, task, activePage) {
   const stage = document.getElementById('recitation-stage');
   if (!stage) return;
 
   const completedList = task.completed_pages || [];
+  const attentionSet = new Set(((task && task.attention_pages) || []).map(Number));
+  if (attentionSet.has(Number(activePage))) {
+    renderAttentionLockedStage(taskType, task, activePage, attentionSet, completedList);
+    return;
+  }
   const isPageDone = completedList.includes(activePage);
   const mistakeCount = sharedState.badges[activePage] || 0;
   const taskTitle = (window.I18N && window.I18N.lang === 'en' && task.title_en) ? task.title_en : (task.title_ar || '');

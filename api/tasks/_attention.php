@@ -69,6 +69,105 @@ if (!function_exists('rh_attention_pending_count')) {
     }
 }
 
+if (!function_exists('rh_attention_locked_pages')) {
+    /**
+     * Page numbers currently locked inside Special Attention (not yet mastered).
+     * While a page is in this list it must not be recited/audited again inside
+     * Rabt or Muraja'ah, and it must not count against the day's required pages.
+     *
+     * @return int[]
+     */
+    function rh_attention_locked_pages(PDO $pdo, int $userId): array
+    {
+        try {
+            $stmt = $pdo->prepare(
+                "SELECT `page_number` FROM `special_attention_pages`
+                 WHERE `user_id` = :u AND `status` != 'COMPLETED'"
+            );
+            $stmt->execute([':u' => $userId]);
+            $pages = array_values(array_unique(array_map('intval', $stmt->fetchAll(PDO::FETCH_COLUMN))));
+            sort($pages);
+            return $pages;
+        } catch (Throwable $t) {
+            return [];
+        }
+    }
+}
+
+if (!function_exists('rh_attention_locked_set')) {
+    /**
+     * @return array<int,bool> page number => true
+     */
+    function rh_attention_locked_set(PDO $pdo, int $userId): array
+    {
+        $set = [];
+        foreach (rh_attention_locked_pages($pdo, $userId) as $page) {
+            $set[(int) $page] = true;
+        }
+        return $set;
+    }
+}
+
+if (!function_exists('rh_attention_range_pages')) {
+    /**
+     * Locked attention pages that fall inside an inclusive page range.
+     *
+     * @param array<int,bool> $lockedSet
+     * @return int[]
+     */
+    function rh_attention_range_pages(array $lockedSet, int $start, int $end): array
+    {
+        $pages = [];
+        for ($p = $start; $p <= $end; $p++) {
+            if (!empty($lockedSet[$p])) {
+                $pages[] = $p;
+            }
+        }
+        return $pages;
+    }
+}
+
+if (!function_exists('rh_attention_payload_is_complete')) {
+    /**
+     * Check whether a Special Attention progress payload satisfies graduation.
+     * Supports the hybrid protocol (targeted repair + 5-run consolidation ladder +
+     * boundary bridge check) as well as legacy completed payloads.
+     *
+     * @param mixed $prog
+     */
+    function rh_attention_payload_is_complete($prog): bool
+    {
+        if (!is_array($prog)) {
+            return false;
+        }
+
+        if (array_key_exists('attn_reps', $prog)) {
+            $reps = (int) ($prog['attn_reps'] ?? 0);
+            $bridgeDone = !empty($prog['attn_bridge_done']);
+            $flaggedDone = !empty($prog['complete'])
+                || (($prog['substage'] ?? '') === 'complete')
+                || !empty($prog['whole_page_completed']);
+            if ($reps < 5 || !$bridgeDone || !$flaggedDone) {
+                return false;
+            }
+            if (!empty($prog['verses']) && is_array($prog['verses'])) {
+                foreach ($prog['verses'] as $v) {
+                    if ((int) $v < 1) {
+                        return false;
+                    }
+                }
+            }
+            return true;
+        }
+
+        return !empty($prog['whole_page_completed'])
+            || !empty($prog['page_completed'])
+            || !empty($prog['complete'])
+            || (($prog['substage'] ?? '') === 'complete')
+            || (function_exists('rh_hifz_is_complete') && rh_hifz_is_complete($prog));
+    }
+}
+
 if (!function_exists('rh_attention_pages_completed_on_date')) {
     /**
      * Count distinct Special Attention pages marked COMPLETED during logical app day $appDate

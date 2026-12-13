@@ -65,13 +65,7 @@ try {
     $reconcileToday = rh_today();
     foreach ($rawPending as $row) {
         $prog = !empty($row['hifz_progress']) ? json_decode((string) $row['hifz_progress'], true) : null;
-        $isDone = is_array($prog) && (
-            !empty($prog['whole_page_completed'])
-            || !empty($prog['page_completed'])
-            || !empty($prog['complete'])
-            || (isset($prog['substage']) && $prog['substage'] === 'complete')
-            || rh_hifz_is_complete($prog)
-        );
+        $isDone = rh_attention_payload_is_complete($prog);
         if ($isDone) {
             if ($reconcileStmt === null) {
                 $reconcileStmt = $pdo->prepare(
@@ -97,16 +91,55 @@ try {
     $stmt->execute([':uid' => $userId]);
     $completedPages = $stmt->fetchAll(PDO::FETCH_ASSOC);
 
+    // Load active logged mistakes for pending attention pages (helps pinpoint weak ayat)
+    $mistakesByPage = [];
+    if (!empty($pendingPages)) {
+        try {
+            $pageNums = array_values(array_unique(array_map(function ($r) {
+                return (int) $r['page_number'];
+            }, $pendingPages)));
+            if (!empty($pageNums)) {
+                $placeholders = implode(',', array_fill(0, count($pageNums), '?'));
+                $mStmt = $pdo->prepare(
+                    "SELECT `id`, `page_number`, `surah_number`, `ayah_number`, `mistake_type`, `severity`, `notes`, `occurrence_count`
+                     FROM `mistakes`
+                     WHERE `user_id` = ? AND `status` = 'ACTIVE' AND `page_number` IN ({$placeholders})
+                     ORDER BY `occurrence_count` DESC, `severity` DESC, `ayah_number` ASC"
+                );
+                $mStmt->execute(array_merge([$userId], $pageNums));
+                foreach ($mStmt->fetchAll(PDO::FETCH_ASSOC) as $mRow) {
+                    $p = (int) $mRow['page_number'];
+                    $mistakesByPage[$p][] = [
+                        'id'               => (int) $mRow['id'],
+                        'page_number'      => $p,
+                        'surah_number'     => (int) $mRow['surah_number'],
+                        'ayah_number'      => (int) $mRow['ayah_number'],
+                        'mistake_type'     => (string) $mRow['mistake_type'],
+                        'severity'         => (int) $mRow['severity'],
+                        'notes'            => (string) ($mRow['notes'] ?? ''),
+                        'occurrence_count' => (int) $mRow['occurrence_count'],
+                    ];
+                }
+            }
+        } catch (Throwable $t) {
+            $mistakesByPage = [];
+        }
+    }
+
     // Format output
-    $formattedPending = array_map(function ($row) {
+    $formattedPending = array_map(function ($row) use ($mistakesByPage) {
+        $pNum = (int) $row['page_number'];
+        $pageMistakes = $mistakesByPage[$pNum] ?? [];
         return [
             'id'             => (int) $row['id'],
-            'page_number'    => (int) $row['page_number'],
+            'page_number'    => $pNum,
             'source_task'    => $row['source_task'],
             'status'         => $row['status'],
             'attempts_count' => (int) $row['attempts_count'],
             'hifz_progress'  => !empty($row['hifz_progress']) ? json_decode((string) $row['hifz_progress'], true) : null,
             'escalated_at'   => $row['escalated_at'],
+            'mistakes'       => $pageMistakes,
+            'mistake_count'  => count($pageMistakes),
         ];
     }, $pendingPages);
 

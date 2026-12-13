@@ -103,6 +103,14 @@
         : '';
       const createdDate = (item.escalated_at || item.created_at) ? (item.escalated_at || item.created_at).split(' ')[0] : '';
       const srcText = sourceLabel(item.source_task);
+      const prog = item.hifz_progress || {};
+      const attnReps = Math.max(0, Math.min(5, Number(prog.attn_reps) || 0));
+      const mistakeCount = Number(item.mistake_count) || (Array.isArray(item.mistakes) ? item.mistakes.length : 0);
+      const stageBadge = prog.substage === 'attention_bridge'
+        ? (isEnglish() ? '🔗 Boundary Check' : '🔗 فحص وصل الحدود')
+        : (attnReps > 0
+          ? (isEnglish() ? `🪜 Ladder ${attnReps}/5` : `🪜 التثبيت ${attnReps}/٥`)
+          : (isEnglish() ? '⏳ Targeted Repair' : '⏳ إصلاح الآيات'));
 
       return `
         <div class="attention-card" data-page="${pageNum}">
@@ -117,12 +125,16 @@
             <div class="attention-surah-title">${esc(verseSummary || (isEnglish() ? `Page ${pageNum}` : `صفحة ${pageNum}`))}</div>
             <div class="attention-meta-row">
               <span>${esc(t('attention_escalated_date', {}, 'تاريخ التحويل:'))} ${esc(createdDate)}</span>
-              <span style="color:#d97706; font-weight:700;">⏳ ${esc(t('status_in_progress', {}, 'قيد الممارسة'))}</span>
+              <span style="color:#d97706; font-weight:700;">${esc(stageBadge)}</span>
             </div>
+            ${mistakeCount > 0 ? `
+              <div class="attention-card-mistakes">
+                ⚠️ ${isEnglish() ? `${mistakeCount} logged mistake(s) highlighted` : `${mistakeCount} أخطاء سابقة مميزة للمعالجة`}
+              </div>` : ''}
           </div>
 
           <button type="button" class="btn btn-primary btn-block btn-start-attention" data-page="${pageNum}" style="padding:0.65rem 1rem; font-weight:700;">
-            🎯 ${esc(t('attention_btn_start', {}, 'بدء الإتقان بالحفظ الجديد'))}
+            🎯 ${esc(t('attention_btn_start', {}, 'متابعة بروتوكول التثبيت والتخرّج'))}
           </button>
         </div>`;
     }).join('');
@@ -219,6 +231,7 @@
       page_count: 1,
       is_completed: false,
       hifz_progress: (pageObj && pageObj.hifz_progress) ? pageObj.hifz_progress : null,
+      attention_mistakes: (pageObj && Array.isArray(pageObj.mistakes)) ? pageObj.mistakes : [],
     };
 
     if (window.HifzPage && typeof HifzPage.render === 'function') {

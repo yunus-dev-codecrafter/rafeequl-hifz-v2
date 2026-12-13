@@ -757,6 +757,60 @@ try {
         break;
     }
 
+    // ---------------------------------------------------------------------
+    // Special Attention lock reconciliation (Rabt / Muraja'ah)
+    //
+    // A page that is currently inside Special Attention is "hospitalised":
+    // it stays visible in the Rabt/Muraja'ah list, but it cannot be recited
+    // or audited there and it must NOT count against the day's required
+    // pages (so leaving it in attention never causes Tafreet).
+    // ---------------------------------------------------------------------
+    $attentionLockedSet = rh_attention_locked_set($pdo, $userId);
+    if (!empty($attentionLockedSet)) {
+        foreach ($tasks as $idx => $taskItem) {
+            $type = (string) ($taskItem['task_type'] ?? '');
+            if ($type !== 'RABT' && $type !== 'MURAJAAH') {
+                continue;
+            }
+            $rangeStart = (int) ($taskItem['start_page'] ?? 0);
+            $rangeEnd   = (int) ($taskItem['end_page'] ?? 0);
+            if ($rangeStart < 1 || $rangeEnd < $rangeStart) {
+                continue;
+            }
+
+            $lockedInRange = rh_attention_range_pages($attentionLockedSet, $rangeStart, $rangeEnd);
+            if (empty($lockedInRange)) {
+                continue;
+            }
+
+            $completedList = array_map('intval', $taskItem['completed_pages'] ?? []);
+            $effectiveDone = 0;
+            foreach ($completedList as $cp) {
+                if ($cp >= $rangeStart && $cp <= $rangeEnd && empty($attentionLockedSet[$cp])) {
+                    $effectiveDone++;
+                }
+            }
+
+            $requiredPages = max(0, ($rangeEnd - $rangeStart + 1) - count($lockedInRange));
+            $isNowDone = ($requiredPages <= 0 || $effectiveDone >= $requiredPages);
+
+            if (!empty($taskItem['id']) && (int) ($taskItem['is_completed'] ?? 0) !== ($isNowDone ? 1 : 0)) {
+                try {
+                    $pdo->prepare('UPDATE `daily_task_logs` SET `is_completed` = :c WHERE `id` = :id')
+                        ->execute([':c' => $isNowDone ? 1 : 0, ':id' => (int) $taskItem['id']]);
+                } catch (Throwable $t) {}
+            }
+
+            $tasks[$idx]['attention_pages']   = $lockedInRange;
+            $tasks[$idx]['total_pages']       = $requiredPages;
+            $tasks[$idx]['completed_count']   = $effectiveDone;
+            $tasks[$idx]['is_completed']      = $isNowDone;
+            $tasks[$idx]['progress_percent']  = $requiredPages > 0
+                ? min(100, (int) round(($effectiveDone / $requiredPages) * 100))
+                : 100;
+        }
+    }
+
     // Task 4 - active mistakes only, response-only (not persisted)
     if ($activeMistakes > 0) {
         $tasks[] = [

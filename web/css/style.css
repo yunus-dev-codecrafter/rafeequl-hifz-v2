@@ -10372,3 +10372,548 @@ body.focus-mode .hifz-phase-stepper {
 
 
 
+
+/* ==========================================================================
+   Special Attention pages inside Rabt / Muraja'ah
+   ========================================================================== */
+.page-chip.is-attention {
+  background: linear-gradient(135deg, #fff7ed, #ffedd5);
+  border-color: #fb923c;
+  color: #9a3412;
+  box-shadow: inset 0 0 0 1px rgba(251, 146, 60, 0.35);
+}
+.page-chip.is-attention:hover {
+  background: #ffedd5;
+  border-color: #f97316;
+}
+.page-chip.is-attention.active {
+  box-shadow: 0 0 0 2px rgba(251, 146, 60, 0.4);
+}
+.page-chip.is-attention .attention-chip-badge {
+  font-size: 0.72rem;
+  line-height: 1;
+}
+.page-chip.is-attention .attention-chip-lock {
+  font-size: 0.7rem;
+  margin-inline-start: 0.15rem;
+}
+
+.attention-locked-stage {
+  display: flex;
+  flex-direction: column;
+  gap: 0.9rem;
+  padding: 0.4rem 0 0.8rem;
+}
+.attention-locked-card {
+  display: flex;
+  gap: 1rem;
+  align-items: flex-start;
+  padding: 1.15rem 1.2rem;
+  border-radius: 18px;
+  border: 1.5px solid #fdba74;
+  background: linear-gradient(135deg, #fff7ed, #fffbeb 65%);
+  box-shadow: 0 8px 24px rgba(154, 52, 18, 0.08);
+}
+.attention-locked-icon {
+  font-size: 2rem;
+  line-height: 1;
+  flex-shrink: 0;
+}
+.attention-locked-copy h2 {
+  margin: 0.1rem 0 0.4rem;
+  font-size: 1.15rem;
+  color: #7c2d12;
+}
+.attention-locked-copy p {
+  margin: 0;
+  color: #9a3412;
+  font-size: 0.92rem;
+  line-height: 1.75;
+}
+.attention-locked-eyebrow {
+  display: inline-block;
+  font-size: 0.72rem;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  color: #c2410c;
+  background: #ffedd5;
+  border: 1px solid #fed7aa;
+  padding: 0.12rem 0.55rem;
+  border-radius: 999px;
+}
+.attention-locked-note {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.7rem 0.95rem;
+  border-radius: 12px;
+  background: #ecfdf5;
+  border: 1px solid #a7f3d0;
+  color: #065f46;
+  font-size: 0.88rem;
+  font-weight: 600;
+}
+.attention-locked-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+}
+.attention-locked-cta {
+  text-decoration: none;
+}
+.attention-locked-preview {
+  border-radius: 16px;
+  border: 1px solid var(--line);
+  background: var(--card);
+  padding: 0.85rem 1rem;
+}
+.attention-locked-preview-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+  font-weight: 700;
+  font-size: 0.88rem;
+  margin-bottom: 0.6rem;
+  color: var(--ink-soft);
+}
+.attention-preview-text {
+  max-height: 340px;
+  overflow-y: auto;
+  opacity: 0.9;
+}
+
+/* ==========================================================================
+   HIFZ closing gate: full-page tafsir + lessons
+   ========================================================================== */
+.hifz-final-tafsir-stage .hifz-stage-banner {
+  border-inline-start: 4px solid #0f766e;
+}
+.hifz-stage-kicker.is-tafsir {
+  background: rgba(15, 118, 110, 0.12);
+  color: #0f766e;
+}
+.hifz-final-ayah-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  margin-top: 0.9rem;
+}
+.hifz-final-ayah-card {
+  padding: 0.85rem 1rem;
+  border-radius: 16px;
+  border: 1px solid var(--line);
+  background: var(--card);
+}
+.hifz-final-ayah-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+  margin-bottom: 0.35rem;
+}
+.hifz-final-ayah-ref {
+  font-size: 0.8rem;
+  font-weight: 800;
+  color: var(--accent, #0f766e);
+}
+.hifz-final-verse-text {
+  margin: 0 0 0.55rem;
+  font-size: 1.08rem;
+  line-height: 2;
+  font-weight: 600;
+}
+.hifz-final-tafsir-text {
+  border-radius: 12px;
+  background: rgba(15, 118, 110, 0.05);
+  border: 1px solid rgba(15, 118, 110, 0.12);
+  padding: 0.65rem 0.8rem;
+}
+.hifz-final-tafsir-label {
+  display: block;
+  font-size: 0.75rem;
+  font-weight: 800;
+  color: var(--accent, #0f766e);
+  margin-bottom: 0.25rem;
+}
+.hifz-final-tafsir-text p {
+  margin: 0;
+  font-size: 0.92rem;
+  line-height: 1.85;
+  color: var(--ink);
+}
+.hifz-final-lessons-card {
+  margin-top: 1rem;
+  padding: 1rem;
+  border-radius: 18px;
+  border: 1.5px solid #a7f3d0;
+  background: linear-gradient(135deg, #ecfdf5, #f0fdfa 70%);
+}
+.hifz-final-lessons-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+  font-weight: 800;
+  color: #065f46;
+  margin-bottom: 0.55rem;
+}
+.hifz-final-lessons-input {
+  width: 100%;
+  min-height: 120px;
+  resize: vertical;
+  border-radius: 12px;
+  border: 1.5px solid #6ee7b7;
+  background: #ffffff;
+  color: var(--ink);
+  padding: 0.7rem 0.85rem;
+  font-family: inherit;
+  font-size: 0.95rem;
+  line-height: 1.8;
+}
+.hifz-final-lessons-input:focus {
+  outline: none;
+  border-color: #0f766e;
+  box-shadow: 0 0 0 3px rgba(15, 118, 110, 0.15);
+}
+.hifz-final-lessons-foot {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.6rem;
+  flex-wrap: wrap;
+  margin-top: 0.65rem;
+}
+
+[data-theme="dark"] .page-chip.is-attention {
+  background: linear-gradient(135deg, rgba(251, 146, 60, 0.18), rgba(251, 146, 60, 0.08));
+  border-color: #fb923c;
+  color: #fdba74;
+}
+[data-theme="dark"] .attention-locked-card {
+  background: linear-gradient(135deg, rgba(251, 146, 60, 0.12), rgba(251, 191, 36, 0.05));
+  border-color: rgba(251, 146, 60, 0.55);
+}
+[data-theme="dark"] .attention-locked-copy h2 {
+  color: #fdba74;
+}
+[data-theme="dark"] .attention-locked-copy p {
+  color: #fed7aa;
+}
+[data-theme="dark"] .attention-locked-note {
+  background: rgba(16, 185, 129, 0.12);
+  border-color: rgba(16, 185, 129, 0.3);
+  color: #6ee7b7;
+}
+[data-theme="dark"] .attention-locked-eyebrow {
+  background: rgba(251, 146, 60, 0.18);
+  border-color: rgba(251, 146, 60, 0.45);
+  color: #fdba74;
+}
+[data-theme="dark"] .hifz-stage-kicker.is-tafsir {
+  background: rgba(20, 184, 166, 0.18);
+  color: #5eead4;
+}
+[data-theme="dark"] .hifz-final-tafsir-text {
+  background: rgba(20, 184, 166, 0.08);
+  border-color: rgba(20, 184, 166, 0.24);
+}
+[data-theme="dark"] .hifz-final-lessons-card {
+  background: rgba(16, 185, 129, 0.08);
+  border-color: rgba(16, 185, 129, 0.3);
+}
+[data-theme="dark"] .hifz-final-lessons-head {
+  color: #6ee7b7;
+}
+[data-theme="dark"] .hifz-final-lessons-input {
+  background: rgba(255, 255, 255, 0.04);
+  border-color: rgba(16, 185, 129, 0.4);
+  color: #e5e7eb;
+}
+
+/* ==========================================================================
+   Special Attention Hybrid Graduation Protocol
+   ========================================================================== */
+.attention-card-mistakes {
+  margin-top: 0.45rem;
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: #b45309;
+  background: rgba(245, 158, 11, 0.12);
+  border: 1px solid rgba(245, 158, 11, 0.28);
+  padding: 0.25rem 0.6rem;
+  border-radius: 8px;
+  display: inline-block;
+}
+.hifz-verse-chip.has-mistake:not(.is-done) {
+  border-color: #f59e0b;
+  background: rgba(245, 158, 11, 0.12);
+  color: #b45309;
+}
+.hifz-chip-warn {
+  font-size: 0.68rem;
+  font-weight: 900;
+  color: #d97706;
+  margin-inline-start: 2px;
+}
+.attn-mistakes-banner {
+  border-radius: 14px;
+  border: 1px solid #fed7aa;
+  background: linear-gradient(135deg, #fffbeb, #fff7ed);
+  padding: 0.75rem 0.95rem;
+  margin-bottom: 0.85rem;
+}
+.attn-mistakes-head {
+  font-size: 0.84rem;
+  font-weight: 800;
+  color: #9a3412;
+  margin-bottom: 0.45rem;
+}
+.attn-mistakes-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+}
+.attn-mistake-pill {
+  border: 1px solid #fdba74;
+  background: #ffffff;
+  color: #9a3412;
+  font-size: 0.78rem;
+  font-weight: 700;
+  border-radius: 999px;
+  padding: 0.25rem 0.65rem;
+  cursor: pointer;
+}
+.attn-mistake-pill:hover {
+  background: #ffedd5;
+}
+.attn-ladder-meter {
+  border-radius: 16px;
+  border: 1px solid var(--line);
+  background: var(--card);
+  padding: 0.9rem 1rem;
+  margin: 0.75rem 0;
+}
+.attn-ladder-meter-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+  font-size: 0.9rem;
+  color: var(--ink);
+  margin-bottom: 0.75rem;
+}
+.attn-ladder-steps {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.3rem;
+  overflow-x: auto;
+  padding-bottom: 0.2rem;
+}
+.attn-ladder-step {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.2rem;
+  min-width: 60px;
+  flex: 1;
+  text-align: center;
+  opacity: 0.65;
+}
+.attn-ladder-step.is-active,
+.attn-ladder-step.is-done {
+  opacity: 1;
+}
+.attn-ladder-badge {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font-weight: 800;
+  font-size: 0.85rem;
+  border: 2px solid var(--line);
+  background: var(--bg);
+  color: var(--ink-soft);
+}
+.attn-ladder-step.is-active .attn-ladder-badge {
+  border-color: #d97706;
+  background: #fef3c7;
+  color: #92400e;
+  box-shadow: 0 0 0 3px rgba(245, 158, 11, 0.2);
+}
+.attn-ladder-step.is-done .attn-ladder-badge {
+  border-color: #10b981;
+  background: #10b981;
+  color: #ffffff;
+}
+.attn-ladder-num {
+  font-size: 0.76rem;
+  font-weight: 700;
+  color: var(--ink);
+}
+.attn-ladder-kind {
+  font-size: 0.68rem;
+  font-weight: 700;
+  color: var(--muted);
+}
+.attn-ladder-step.is-audio .attn-ladder-kind {
+  color: #b45309;
+}
+.attn-ladder-line {
+  height: 2px;
+  flex: 0.4;
+  min-width: 10px;
+  background: var(--line);
+}
+.attn-ladder-caption {
+  margin: 0.65rem 0 0;
+  font-size: 0.84rem;
+  color: var(--ink-soft);
+  line-height: 1.6;
+}
+.attn-ladder-cue-card {
+  border-radius: 16px;
+  border: 1px solid var(--line);
+  background: var(--card);
+  padding: 0.95rem 1rem;
+  margin-top: 0.75rem;
+}
+.attn-ladder-cue-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.6rem;
+  flex-wrap: wrap;
+}
+.attn-ladder-range {
+  font-size: 0.85rem;
+  font-weight: 800;
+  color: var(--accent, #0f766e);
+}
+.attn-ladder-tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+.attn-ladder-start-cue {
+  margin: 0.8rem 0 0;
+  font-family: 'Amiri Quran', serif;
+  font-size: 1.35rem;
+  line-height: 2;
+  color: var(--ink);
+  text-align: center;
+  padding: 0.65rem 0.8rem;
+  border-radius: 12px;
+  background: rgba(15, 118, 110, 0.05);
+}
+.attn-ladder-peek-wrap {
+  margin-top: 0.85rem;
+}
+.attn-audit-decision-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.55rem;
+  width: 100%;
+}
+.attn-audit-decision-row .btn {
+  flex: 1 1 210px;
+}
+.attn-audit-retry-btn {
+  border-color: #fda4af !important;
+  color: #be123c !important;
+  background: rgba(254, 226, 226, 0.55) !important;
+}
+.attn-bridge-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: 0.85rem;
+  margin-top: 0.85rem;
+}
+.attn-bridge-card {
+  border-radius: 16px;
+  border: 1.5px solid var(--line);
+  background: var(--card);
+  padding: 0.95rem 1rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.7rem;
+}
+.attn-bridge-card.is-done {
+  border-color: rgba(16, 185, 129, 0.6);
+  background: rgba(16, 185, 129, 0.04);
+}
+.attn-bridge-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+.attn-bridge-ref {
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: var(--accent, #0f766e);
+  margin-top: 0.2rem;
+}
+.attn-bridge-tools {
+  display: flex;
+  gap: 0.35rem;
+  flex-wrap: wrap;
+}
+.attn-bridge-body {
+  border-radius: 12px;
+  background: rgba(15, 118, 110, 0.04);
+  padding: 0.65rem 0.85rem;
+}
+.attn-bridge-cue {
+  margin: 0;
+  font-family: 'Amiri Quran', serif;
+  font-size: 1.15rem;
+  line-height: 1.9;
+  color: var(--ink-soft);
+}
+.attn-bridge-ayah {
+  margin: 0 0 0.4rem;
+  font-family: 'Amiri Quran', serif;
+  font-size: 1.12rem;
+  line-height: 1.95;
+  color: var(--ink);
+}
+.attn-bridge-ayah.is-next {
+  margin-bottom: 0;
+  color: var(--accent, #0f766e);
+}
+.attn-bridge-pill.is-done {
+  font-size: 0.76rem;
+  font-weight: 700;
+  color: #059669;
+}
+
+[data-theme="dark"] .attn-mistakes-banner {
+  background: linear-gradient(135deg, rgba(251, 146, 60, 0.14), rgba(251, 191, 36, 0.06));
+  border-color: rgba(251, 146, 60, 0.45);
+}
+[data-theme="dark"] .attn-mistakes-head,
+[data-theme="dark"] .attention-card-mistakes {
+  color: #fdba74;
+}
+[data-theme="dark"] .attn-mistake-pill {
+  background: rgba(255, 255, 255, 0.06);
+  border-color: rgba(251, 146, 60, 0.4);
+  color: #fed7aa;
+}
+[data-theme="dark"] .attn-ladder-step.is-active .attn-ladder-badge {
+  background: rgba(245, 158, 11, 0.2);
+  color: #fde68a;
+}
+[data-theme="dark"] .attn-audit-retry-btn {
+  background: rgba(190, 18, 60, 0.18) !important;
+  border-color: rgba(251, 113, 133, 0.45) !important;
+  color: #fda4af !important;
+}

@@ -11,6 +11,7 @@ declare(strict_types=1);
  */
 
 require __DIR__ . '/../../config/database.php';
+require_once __DIR__ . '/_attention.php';
 
 if (!function_exists('json_out')) {
     function json_out(int $code, array $payload): void
@@ -255,6 +256,19 @@ try {
             $start = (int) $row['start_page'];
             $end   = (int) $row['end_page'];
 
+            // Pages inside Special Attention are managed from attention.html;
+            // they cannot be undone from Rabt/Muraja'ah.
+            $attentionLockedSet = rh_attention_locked_set($pdo, $userId);
+            if (!empty($attentionLockedSet[$page])) {
+                $pdo->rollBack();
+                json_out(409, [
+                    'success'  => false,
+                    'code'     => 'PAGE_IN_ATTENTION',
+                    'error'    => 'لا يمكن التراجع عن هذه الصفحة من الربط أو المراجعة لأنها في صفحة العناية.',
+                    'error_en' => 'This page is in Special Attention and cannot be undone from Rabt/Muraja\'ah.',
+                ]);
+            }
+
             // Anti-Procrastination Machine: Never allow unmarking/undoing if the slot is locked
             require_once __DIR__ . '/_anti_procrastination.php';
             $clientTime = isset($input['client_time']) ? (string) $input['client_time'] : null;
@@ -300,12 +314,26 @@ try {
                     return (int) $p !== (int) $page;
                 }));
 
+                // Recompute completion while ignoring pages locked in Special Attention.
+                $attentionInRange = rh_attention_range_pages($attentionLockedSet, $start, $end);
+                $requiredPages = max(0, ($end - $start + 1) - count($attentionInRange));
+                $effectiveDone = 0;
+                foreach ($compList as $cp) {
+                    if (!empty($attentionLockedSet[$cp])) {
+                        continue;
+                    }
+                    if ($cp >= $start && $cp <= $end) {
+                        $effectiveDone++;
+                    }
+                }
+                $newIsDone = ($requiredPages <= 0 || $effectiveDone >= $requiredPages) ? 1 : 0;
+
                 $newCompJson = !empty($compList) ? json_encode($compList) : null;
-                $stmt = $pdo->prepare('UPDATE `daily_task_logs` SET `completed_pages` = :p, `is_completed` = 0 WHERE `id` = :id');
-                $stmt->execute([':p' => $newCompJson, ':id' => $row['id']]);
+                $stmt = $pdo->prepare('UPDATE `daily_task_logs` SET `completed_pages` = :p, `is_completed` = :c WHERE `id` = :id');
+                $stmt->execute([':p' => $newCompJson, ':c' => $newIsDone, ':id' => $row['id']]);
 
                 $row['completed_pages'] = $newCompJson;
-                $row['is_completed'] = 0;
+                $row['is_completed'] = $newIsDone;
                 $affectedTask = $row;
             }
         }

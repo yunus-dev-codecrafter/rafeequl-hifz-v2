@@ -80,8 +80,11 @@
       verses: Array(total).fill(0),
       final_pass: 0,
       current: 0,
-      substage: 'memorize', // 'memorize' | 'recording' | 'review' | 'final_recording' | 'final_review' | 'complete'
+      substage: 'memorize', // 'memorize' | 'recording' | 'review' | 'attention_ladder' | 'final_recording' | 'final_review' | 'attention_bridge' | 'final_tafsir' | 'complete'
       complete: false,
+      lessons: '',
+      attn_reps: 0,
+      attn_bridge_done: false,
       // Backward-compatible fields:
       reps: Array(total).fill(0),
       links: Array(total).fill(0),
@@ -98,11 +101,15 @@
       state.reps.forEach((v) => { score += Math.min(20, Number(v) || 0); });
     }
     score += (Number(state.final_pass || state.page_pass) >= 1 ? 100 : 0);
+    score += Math.max(0, Math.min(5, Number(state.attn_reps) || 0)) * 60;
+    if (state.attn_bridge_done) score += 120;
+    if (state.substage === 'final_tafsir' || state.substage === 'attention_bridge') score += 250;
+    if (state.lessons && String(state.lessons).trim()) score += Math.min(200, String(state.lessons).trim().length);
     if (state.complete) score += 1000;
     return score;
   }
 
-  function hifzNormalizeState(raw, page, total) {
+  function hifzNormalizeState(raw, page, total, isAttention = false) {
     if (!raw || typeof raw !== 'object') return null;
     const version = Number(raw.v) || 0;
     if (Number(raw.page) !== Number(page)) return null;
@@ -113,10 +120,30 @@
       const verses = raw.verses.map((v) => (Number(v) >= 1 ? 1 : 0));
       const finalPass = Number(raw.final_pass || raw.page_pass) >= 1 ? 1 : 0;
       const allVersesDone = verses.length > 0 && verses.every((v) => v === 1);
-      const isComplete = !!raw.complete && allVersesDone && finalPass >= 1;
-      const validSubstages = ['memorize', 'recording', 'review', 'final_recording', 'final_review', 'complete'];
+      const attnReps = Math.max(0, Math.min(5, Number(raw.attn_reps) || 0));
+      const attnBridgeDone = !!raw.attn_bridge_done;
+      const hasHybridFields = raw.attn_reps !== undefined || raw.attn_bridge_done !== undefined;
+      const isComplete = isAttention && hasHybridFields
+        ? (!!raw.complete && allVersesDone && attnReps >= 5 && attnBridgeDone)
+        : (!!raw.complete && allVersesDone && finalPass >= 1);
+      const validSubstages = [
+        'memorize', 'recording', 'review',
+        'attention_ladder', 'final_recording', 'final_review',
+        'attention_bridge', 'final_tafsir', 'complete',
+      ];
       let substage = validSubstages.includes(raw.substage) ? raw.substage : 'memorize';
-      if (isComplete) substage = 'complete';
+      if (isComplete) {
+        substage = 'complete';
+      } else if (isAttention) {
+        if (substage === 'final_tafsir' || substage === 'complete') {
+          substage = attnReps >= 5 ? 'attention_bridge' : 'attention_ladder';
+        } else if (attnReps >= 5 && substage !== 'attention_bridge') {
+          substage = 'attention_bridge';
+        }
+      } else if (allVersesDone && finalPass >= 1 && substage === 'final_review') {
+        // A finished final recitation waits for the tafsir/lessons gate.
+        substage = 'final_tafsir';
+      }
 
       return {
         v: HIFZ_STATE_VERSION,
@@ -126,6 +153,9 @@
         current: Math.max(0, Math.min(total - 1, Number(raw.current) || 0)),
         substage,
         complete: isComplete,
+        lessons: typeof raw.lessons === 'string' ? raw.lessons.slice(0, 4000) : '',
+        attn_reps: attnReps,
+        attn_bridge_done: attnBridgeDone,
         reps: verses.map((v) => (v ? 20 : 0)),
         links: verses.map((v, i) => (i > 0 && v ? 20 : 0)),
         page_pass: finalPass,
@@ -282,7 +312,11 @@
         }
 
         this.prevVerse = this.getPreviousPageLastVerse(this.page);
+        this.nextVerse = this.getNextPageFirstVerse(this.page);
         this.prevHintOpen = false;
+        this.ladderPeekOpen = false;
+        this.bridgeRevealPrev = false;
+        this.bridgeRevealNext = false;
         this.restoreState();
         this.loading = false;
         this.paint();
@@ -332,6 +366,25 @@
         text: this.getVerseText(surah, ayah),
         key: `${surah}:${ayah}`,
         isPrevPage: true,
+      };
+    },
+
+    getNextPageFirstVerse(page) {
+      if (!page || page >= 604) return null;
+      const nextPage = page + 1;
+      const sections = (typeof getPageVerseSections === 'function') ? getPageVerseSections(nextPage) : [];
+      if (!sections || !sections.length) return null;
+      const firstSection = sections[0];
+      const surah = Number(firstSection.surahId);
+      const ayah = Number(firstSection.fromAyah);
+      return {
+        page: nextPage,
+        surah,
+        ayah,
+        surahName: hifzSurahName(surah),
+        text: this.getVerseText(surah, ayah),
+        key: `${surah}:${ayah}`,
+        isNextPage: true,
       };
     },
 
@@ -435,8 +488,8 @@
 
     restoreState() {
       const total = this.verses.length;
-      const serverState = hifzNormalizeState(this.task && this.task.hifz_progress, this.page, total);
-      const localState = hifzNormalizeState(this.readLocal(), this.page, total);
+      const serverState = hifzNormalizeState(this.task && this.task.hifz_progress, this.page, total, this.isSpecialAttention);
+      const localState = hifzNormalizeState(this.readLocal(), this.page, total, this.isSpecialAttention);
 
       if (hifzScore(localState) > hifzScore(serverState)) {
         this.state = localState;
@@ -450,6 +503,11 @@
         this.state = hifzNewState(this.page, total);
         this.dirty = false;
         this.syncState = this.serverReady ? 'synced' : 'local';
+      }
+
+      if (this.isSpecialAttention) {
+        this.bridgePrevOk = !this.prevVerse || !!this.state.attn_bridge_done;
+        this.bridgeNextOk = !this.nextVerse || !!this.state.attn_bridge_done;
       }
 
       this.textHidden = this.readTextHidden();
@@ -823,7 +881,7 @@
 
       const session = this.recordingSession;
       this.recordingPending = true;
-      const isFinal = this.state.substage === 'final_recording' || this.state.substage === 'final_review';
+      const isFinal = this.isFinalStage();
       this.state.substage = isFinal ? 'final_recording' : 'recording';
       this.paint();
 
@@ -899,18 +957,7 @@
         this.pausedAccumulatedMs = 0;
         this.pauseStartedAt = 0;
         // On stop recording: verse pops up immediately and audio auto-plays
-        if (isFinal) {
-          this.state.final_pass = 1;
-          this.state.complete = true;
-          this.state.substage = 'final_review';
-        } else {
-          this.state.verses[this.state.current] = 1;
-          this.state.reps[this.state.current] = 20;
-          if (this.state.current > 0) {
-            this.state.links[this.state.current] = 20;
-          }
-          this.state.substage = 'review';
-        }
+        this.applyRecordingResult(isFinal);
 
         this.persistNow();
         this.paint();
@@ -1012,18 +1059,7 @@
       }
       this.recordingStopping = false;
       const isFinal = this.state.substage === 'final_recording' || this.state.substage === 'final_review';
-      if (isFinal) {
-        this.state.final_pass = 1;
-        this.state.complete = true;
-        this.state.substage = 'final_review';
-      } else {
-        this.state.verses[this.state.current] = 1;
-        this.state.reps[this.state.current] = 20;
-        if (this.state.current > 0) {
-          this.state.links[this.state.current] = 20;
-        }
-        this.state.substage = 'review';
-      }
+      this.applyRecordingResult(isFinal);
       this.persistNow();
       this.paint();
       this.scrollRecitationReveal();
@@ -1035,14 +1071,18 @@
       this.startRecording();
     },
 
-    revealDirectly() {
-      this.stopAudio();
-      this.cleanupRecording();
-      const isFinal = this.state.substage === 'final_recording' || this.state.substage === 'final_review';
+    applyRecordingResult(isFinal) {
       if (isFinal) {
         this.state.final_pass = 1;
-        this.state.complete = true;
-        this.state.substage = 'final_review';
+        this.state.page_pass = 1;
+        // Special Attention moves into audit review (user confirms clean run before advancing ladder).
+        // Regular Hifz Jadid uses final_tafsir as closing gate.
+        if (this.isSpecialAttention) {
+          this.state.complete = false;
+          this.state.substage = 'final_review';
+        } else {
+          this.state.substage = 'final_tafsir';
+        }
       } else {
         this.state.verses[this.state.current] = 1;
         this.state.reps[this.state.current] = 20;
@@ -1051,6 +1091,13 @@
         }
         this.state.substage = 'review';
       }
+    },
+
+    revealDirectly() {
+      this.stopAudio();
+      this.cleanupRecording();
+      const isFinal = this.state.substage === 'final_recording' || this.state.substage === 'final_review';
+      this.applyRecordingResult(isFinal);
       this.persistNow();
       this.paint();
       this.scrollRecitationReveal();
@@ -1185,6 +1232,11 @@
       this.startRecording();
     },
 
+    isFinalStage(substage) {
+      const sub = substage || (this.state && this.state.substage) || '';
+      return sub === 'final_recording' || sub === 'final_review' || sub === 'attention_ladder';
+    },
+
     onNextVerse() {
       this.stopAudio();
       this.cleanupRecording();
@@ -1196,22 +1248,144 @@
         this.persistNow();
         this.paint();
         this.scrollRailToActive();
+      } else if (this.isSpecialAttention) {
+        // Hybrid protocol: enter 5-run off-head consolidation ladder (runs 4-5 recorded & audited)
+        this.enterAttentionLadder();
       } else {
-        // All verses memorized -> move to final page recording
-        this.state.substage = 'final_recording';
-        this.persistNow();
-        this.paint();
-        this.scrollRailToActive();
+        // Regular new memorization moves straight to closing Tafsir + lessons
+        this.enterFinalTafsirGate();
       }
     },
 
-    onGoToFinalPass() {
+    enterAttentionLadder() {
+      if (!this.state) return;
       this.stopAudio();
       this.cleanupRecording();
-      this.state.substage = 'final_recording';
+      this.prevHintOpen = false;
+      this.ladderPeekOpen = false;
+      const reps = Math.max(0, Math.min(5, Number(this.state.attn_reps) || 0));
+      this.state.attn_reps = reps;
+      if (reps >= 5) {
+        this.state.substage = 'attention_bridge';
+      } else if (reps >= 3) {
+        this.state.substage = 'final_recording';
+      } else {
+        this.state.substage = 'attention_ladder';
+      }
       this.persistNow();
       this.paint();
       this.scrollRailToActive();
+    },
+
+    completeAttentionOralRun() {
+      if (!this.state || !this.isSpecialAttention) return;
+      this.stopAudio();
+      this.cleanupRecording();
+      this.ladderPeekOpen = false;
+      const nextReps = Math.min(5, (Number(this.state.attn_reps) || 0) + 1);
+      this.state.attn_reps = nextReps;
+      if (window.AudioEngine && typeof AudioEngine.playSuccess === 'function') {
+        AudioEngine.playSuccess();
+      }
+      if (nextReps >= 5) {
+        this.state.substage = 'attention_bridge';
+      } else if (nextReps >= 3) {
+        this.state.substage = 'final_recording';
+        showToast(hifzIsEnglish()
+          ? '3 off-head runs completed! Now record 2 clean audio audits (Runs 4 & 5).'
+          : 'أحسنت! أتممت ٣ جولات غيبيّة. الآن سجّل جولتي التدقيق الصوتي (٤ و ٥).', false);
+      } else {
+        this.state.substage = 'attention_ladder';
+      }
+      this.persistNow();
+      this.paint();
+      this.scrollRailToActive();
+    },
+
+    confirmAttentionAuditPass() {
+      if (!this.state || !this.isSpecialAttention) return;
+      this.stopAudio();
+      this.cleanupRecording();
+      const nextReps = Math.min(5, (Number(this.state.attn_reps) || 0) + 1);
+      this.state.attn_reps = nextReps;
+      this.state.final_pass = 1;
+      this.state.page_pass = 1;
+      if (window.AudioEngine && typeof AudioEngine.playSuccess === 'function') {
+        AudioEngine.playSuccess();
+      }
+      if (nextReps >= 5) {
+        this.state.substage = 'attention_bridge';
+        showToast(hifzIsEnglish()
+          ? 'All 5 consolidation runs passed! Complete the final boundary bridge check.'
+          : 'ما شاء الله! اجتزتَ الجولات الخمس المتقنة. بقي فحص وصل الحدود للتخرّج.', false);
+      } else if (nextReps >= 3) {
+        this.state.substage = 'final_recording';
+        showToast(hifzIsEnglish()
+          ? `Clean audit ${nextReps}/5 recorded! One final recorded pass to complete the ladder.`
+          : `تم اعتماد الجولة ${hifzFormatNum(nextReps)} من ٥! تبقّى اختبار صوتي أخير.`, false);
+      } else {
+        this.state.substage = 'attention_ladder';
+      }
+      this.persistNow();
+      this.paint();
+      this.scrollRailToActive();
+    },
+
+    finalizeAttentionGraduation() {
+      if (!this.state || !this.isSpecialAttention) return;
+      const pendingVerseIdx = this.state.verses.findIndex((v) => Number(v) < 1);
+      if (pendingVerseIdx !== -1) {
+        showToast(hifzIsEnglish()
+          ? `Finish repairing ayah ${pendingVerseIdx + 1} before graduating this page.`
+          : `أتمم تثبيت الآية رقم ${hifzFormatNum(pendingVerseIdx + 1)} أولاً قبل تخرّج الصفحة.`, true);
+        this.jumpToVerse(pendingVerseIdx);
+        return;
+      }
+      if ((Number(this.state.attn_reps) || 0) < 5) {
+        showToast(hifzIsEnglish()
+          ? 'Complete all 5 consolidation runs first.'
+          : 'أكمل الجولات الخمس (ومنها جولتا التدقيق الصوتي) أولاً.', true);
+        this.enterAttentionLadder();
+        return;
+      }
+      if (!this.bridgePrevOk || !this.bridgeNextOk) {
+        showToast(hifzIsEnglish()
+          ? 'Verify both page boundaries before graduating this page.'
+          : 'تحقق من وصل بداية الصفحة ونهايتها بالصفحتين المجاورتين أولاً.', true);
+        return;
+      }
+      this.state.attn_bridge_done = true;
+      this.state.final_pass = 1;
+      this.state.page_pass = 1;
+      this.state.complete = true;
+      this.state.substage = 'complete';
+      this.writeLocal();
+      void this.completeTask();
+    },
+
+    enterFinalTafsirGate() {
+      if (!this.state) return;
+      this.stopAudio();
+      this.cleanupRecording();
+      this.prevHintOpen = false;
+      this.state.final_pass = 1;
+      this.state.page_pass = 1;
+      this.state.complete = false;
+      this.state.substage = 'final_tafsir';
+      this.persistNow();
+      this.paint();
+      this.scrollRailToActive();
+    },
+
+    onGoToFinalPass() {
+      if (this.state.substage === 'final_tafsir' || this.state.substage === 'attention_bridge') {
+        return;
+      }
+      if (!this.isSpecialAttention) {
+        this.enterFinalTafsirGate();
+        return;
+      }
+      this.enterAttentionLadder();
     },
 
     backToMemorize() {
@@ -1235,6 +1409,34 @@
       this.scrollRailToActive();
     },
 
+    finalizeTafsir() {
+      if (!this.state || this.state.substage !== 'final_tafsir') return;
+      const pendingVerseIdx = this.state.verses.findIndex((v) => Number(v) < 1);
+      if (pendingVerseIdx !== -1) {
+        showToast(hifzIsEnglish()
+          ? `Finish memorizing & reciting ayah ${pendingVerseIdx + 1} before closing the page.`
+          : `أتمم حفظ وتسميع الآية رقم ${hifzFormatNum(pendingVerseIdx + 1)} أولاً قبل إتمام الصفحة.`, true);
+        this.jumpToVerse(pendingVerseIdx);
+        return;
+      }
+      const lessonsEl = document.getElementById('hifz-final-lessons');
+      const lessons = (lessonsEl ? lessonsEl.value : (this.state.lessons || '')).trim();
+      if (lessons.length < 3) {
+        showToast(hifzIsEnglish()
+          ? 'Write at least one lesson you learned from this page before completing.'
+          : 'اكتب درساً واحداً على الأقل استفدته من هذه الصفحة قبل الإتمام.', true);
+        if (lessonsEl) lessonsEl.focus();
+        return;
+      }
+      this.state.final_pass = 1;
+      this.state.page_pass = 1;
+      this.state.lessons = lessons.slice(0, 4000);
+      this.state.complete = true;
+      this.state.substage = 'complete';
+      this.writeLocal();
+      void this.completeTask();
+    },
+
     markPageDoneDirect() {
       if (!this.state) return;
       const confirmed = typeof window.confirm === 'function'
@@ -1249,6 +1451,8 @@
       this.state.links[0] = 0;
       this.state.final_pass = 1;
       this.state.page_pass = 1;
+      this.state.attn_reps = 5;
+      this.state.attn_bridge_done = true;
       this.state.complete = true;
       this.state.substage = 'complete';
       this.state.current = total - 1;
@@ -1329,7 +1533,7 @@
      * ------------------------------------------------------------------ */
 
     getRecitedRange() {
-      const isFinal = this.state.substage === 'final_recording' || this.state.substage === 'final_review';
+      const isFinal = this.isFinalStage();
       if (isFinal) {
         return this.prevVerse ? [this.prevVerse].concat(this.verses) : this.verses.slice();
       }
@@ -1343,6 +1547,28 @@
 
     stats() {
       const totalVerses = this.verses.length;
+      if (this.isSpecialAttention) {
+        const totalSteps = totalVerses + 6; // verses + 5 ladder runs + boundary bridge graduation
+        if (!this.state) {
+          const isTaskDone = !!(this.task && this.task.is_completed);
+          return {
+            totalVerses,
+            doneVerses: isTaskDone ? totalVerses : 0,
+            finalDone: isTaskDone ? 1 : 0,
+            attnReps: isTaskDone ? 5 : 0,
+            totalSteps,
+            doneSteps: isTaskDone ? totalSteps : 0,
+            percent: isTaskDone ? 100 : 0,
+          };
+        }
+        const doneVerses = this.state.verses.filter((v) => Number(v) >= 1).length;
+        const attnReps = Math.max(0, Math.min(5, Number(this.state.attn_reps) || 0));
+        const finalDone = (this.state.complete || (attnReps >= 5 && this.state.attn_bridge_done)) ? 1 : 0;
+        const doneSteps = doneVerses + attnReps + (this.state.complete ? 1 : 0);
+        const percent = this.state.complete ? 100 : Math.min(99, Math.round((doneSteps / totalSteps) * 100));
+        return { totalVerses, doneVerses, finalDone, attnReps, totalSteps, doneSteps, percent };
+      }
+
       const totalSteps = totalVerses + 1;
       if (!this.state) {
         const isTaskDone = !!(this.task && this.task.is_completed);
@@ -1356,9 +1582,9 @@
         };
       }
       const doneVerses = this.state.verses.filter((v) => Number(v) >= 1).length;
-      const finalDone = Number(this.state.final_pass) >= 1 ? 1 : 0;
+      const finalDone = this.state.complete ? 1 : 0;
       const doneSteps = doneVerses + finalDone;
-      const percent = this.state.complete ? 100 : Math.round((doneSteps / totalSteps) * 100);
+      const percent = this.state.complete ? 100 : Math.min(99, Math.round((doneSteps / totalSteps) * 100));
       return { totalVerses, doneVerses, finalDone, totalSteps, doneSteps, percent };
     },
 
@@ -1377,12 +1603,22 @@
       const isDoneAll = !this.state || this.state.complete;
       const substage = this.state ? this.state.substage : 'complete';
       const isFinal = substage === 'final_recording' || substage === 'final_review';
+      const isTafsir = substage === 'final_tafsir';
+      const isLadder = substage === 'attention_ladder';
+      const isBridge = substage === 'attention_bridge';
+      const attnReps = this.state ? Math.max(0, Math.min(5, Number(this.state.attn_reps) || 0)) : 0;
       const currentIdx = this.state ? this.state.current : Math.max(0, stats.totalVerses - 1);
       const stepText = isDoneAll
         ? (isEn ? 'Page Mastered ✓' : 'أُتقنت الصفحة ✓')
-        : (isFinal
-          ? hifzT('hifz_stage_final_record', {}, 'التسجيل الختامي للصفحة')
-          : hifzT('hifz_verse_of', { current: currentIdx + 1, total: stats.totalVerses }, `الآية ${currentIdx + 1} من ${stats.totalVerses}`));
+        : isBridge
+          ? (isEn ? 'Boundary Bridge Check' : 'فحص وصل الحدود للتخرّج')
+          : (isLadder || (this.isSpecialAttention && isFinal))
+            ? (isEn ? `Consolidation Run ${Math.min(5, attnReps + 1)} of 5` : `التثبيت المتدرج: الجولة ${hifzFormatNum(Math.min(5, attnReps + 1))} من ٥`)
+            : isTafsir
+              ? (isEn ? 'Tafsir & Lessons' : 'تفسير الصفحة والدروس المستفادة')
+              : isFinal
+                ? hifzT('hifz_stage_final_record', {}, 'التسجيل الختامي للصفحة')
+                : hifzT('hifz_verse_of', { current: currentIdx + 1, total: stats.totalVerses }, `الآية ${currentIdx + 1} من ${stats.totalVerses}`);
       const circ = 2 * Math.PI * 18;
       const offset = circ * (1 - stats.percent / 100);
 
@@ -1422,26 +1658,55 @@
 
     metaHtml() {
       if (!this.state || this.state.complete) return '';
+      const isEn = hifzIsEnglish();
       const sub = this.state.substage;
       const isFinal = sub === 'final_recording' || sub === 'final_review';
-      const stepIdx = (sub === 'memorize') ? 0
+      const isTafsir = sub === 'final_tafsir';
+
+      if (this.isSpecialAttention) {
+        const attnIdx = (sub === 'memorize' || sub === 'recording' || sub === 'review') ? 0
+          : (sub === 'attention_ladder' || isFinal) ? 1
+          : 2;
+        const attnSteps = [
+          { label: isEn ? 'Targeted Repair' : 'إصلاح الآيات' },
+          { label: isEn ? '5x Consolidation' : 'التثبيت المتدرج ٥×' },
+          { label: isEn ? 'Boundary Check' : 'فحص وصل الحدود' },
+        ];
+        return `
+          <nav class="hifz-phase-stepper is-attention-stepper" aria-label="${hifzEsc(isEn ? 'Graduation steps' : 'مراحل التخرّج')}">
+            ${attnSteps.map((s, idx) => {
+              const isDone = idx < attnIdx;
+              const isActive = idx === attnIdx;
+              const cls = isActive ? 'is-active' : (isDone ? 'is-done' : '');
+              return `
+                <div class="hifz-phase-step ${cls}">
+                  <span class="hifz-phase-badge">${isDone ? '✓' : (idx + 1)}</span>
+                  <span class="hifz-phase-label">${hifzEsc(s.label)}</span>
+                </div>`;
+            }).join('<span class="hifz-phase-sep" aria-hidden="true"></span>')}
+          </nav>`;
+      }
+
+      const stepIdx = sub === 'memorize' ? 0
         : (sub === 'recording' || sub === 'final_recording') ? 1
+        : isTafsir ? 3
         : 2;
 
       const steps = [
         {
-          label: isFinal
-            ? (hifzIsEnglish() ? 'Verses Mastered' : 'إتقان الآيات')
-            : (hifzIsEnglish() ? 'Memorize & Reflect' : 'احفظ وتدبّر'),
+          label: isFinal || isTafsir
+            ? (isEn ? 'Verses Mastered' : 'إتقان الآيات')
+            : (isEn ? 'Memorize & Reflect' : 'احفظ وتدبّر'),
         },
         {
           label: isFinal
-            ? (hifzIsEnglish() ? 'Final Recitation' : 'التسميع الختامي')
-            : (hifzIsEnglish() ? 'Recite From Memory' : 'سمّع غيباً'),
+            ? (isEn ? 'Final Recitation' : 'التسميع الختامي')
+            : (isEn ? 'Recite From Memory' : 'سمّع غيباً'),
         },
         {
-          label: hifzIsEnglish() ? 'Listen & Audit' : 'طابق وراجع',
+          label: isEn ? 'Listen & Audit' : 'طابق وراجع',
         },
+        { label: isEn ? 'Tafsir & Lessons' : 'التفسير والدروس' },
       ];
 
       return `
@@ -1463,35 +1728,60 @@
       const total = this.verses.length;
       const active = this.state.current;
       const stats = this.stats();
-      const isFinal = this.state.substage === 'final_recording' || this.state.substage === 'final_review';
+      const sub = this.state.substage;
+      const isTafsir = sub === 'final_tafsir';
+      const isAttnGate = sub === 'attention_ladder' || sub === 'attention_bridge';
+      const isFinal = isTafsir || isAttnGate || sub === 'final_recording' || sub === 'final_review';
+      const mistakeKeys = new Set(
+        ((this.task && Array.isArray(this.task.attention_mistakes)) ? this.task.attention_mistakes : [])
+          .map((m) => `${Number(m.surah_number)}:${Number(m.ayah_number)}`)
+      );
 
       const chips = this.verses.map((verse, index) => {
         const done = Number(this.state.verses[index]) >= 1;
+        const hasMistake = this.isSpecialAttention && mistakeKeys.has(verse.key);
         const current = index === active && !isFinal && !this.state.complete;
         return `
-          <button type="button" class="hifz-verse-chip ${done ? 'is-done' : ''} ${current ? 'is-active' : ''}"
+          <button type="button" class="hifz-verse-chip ${done ? 'is-done' : ''} ${hasMistake ? 'has-mistake' : ''} ${current ? 'is-active' : ''}"
                   data-verse-idx="${index}"
                   title="${hifzEsc(`${verse.surahName} · ${verse.surah}:${verse.ayah}`)}">
             ${index + 1}
-            ${done ? '<span class="hifz-chip-check" aria-hidden="true">✓</span>' : ''}
+            ${done ? '<span class="hifz-chip-check" aria-hidden="true">✓</span>' : (hasMistake ? '<span class="hifz-chip-warn" aria-hidden="true">!</span>' : '')}
           </button>`;
       }).join('');
 
-      const finalDone = Number(this.state.final_pass) >= 1;
+      const attnReps = Math.max(0, Math.min(5, Number(this.state.attn_reps) || 0));
+      const finalDone = this.isSpecialAttention
+        ? !!(this.state.complete || (attnReps >= 5 && this.state.attn_bridge_done))
+        : (Number(this.state.final_pass) >= 1 && !!this.state.complete);
       const finalActive = isFinal && !this.state.complete;
+      const finalTitle = this.isSpecialAttention
+        ? (hifzIsEnglish() ? '5x Consolidation & Boundary Check' : 'التثبيت ٥× وفحص الوصل')
+        : (hifzIsEnglish() ? 'Tafsir & Lessons (Closing)' : 'التفسير والدروس (الختام)');
+      const finalLabel = this.isSpecialAttention
+        ? (hifzIsEnglish() ? `Mastery (${attnReps}/5)` : `التثبيت (${hifzFormatNum(attnReps)}/٥)`)
+        : hifzT('hifz_final_pass_short', {}, 'الختام');
       const finalChip = `
         <button type="button" class="hifz-verse-chip is-final-chip ${finalDone ? 'is-done' : ''} ${finalActive ? 'is-active' : ''}"
                 id="chip-final-pass"
-                title="${hifzEsc(hifzT('hifz_final_pass_label', {}, 'التسجيل الختامي للصفحة'))}">
-          📖 ${hifzEsc(hifzT('hifz_final_pass_short', {}, 'الختام'))}
+                title="${hifzEsc(finalTitle)}">
+          ${this.isSpecialAttention ? '🎓' : '📖'} ${hifzEsc(finalLabel)}
           ${finalDone ? '<span class="hifz-chip-check" aria-hidden="true">✓</span>' : ''}
         </button>`;
+
+      const pillText = isAttnGate
+        ? (hifzIsEnglish() ? `Ladder ${attnReps}/5` : `التثبيت ${hifzFormatNum(attnReps)}/٥`)
+        : isTafsir
+          ? (hifzIsEnglish() ? 'Tafsir & Lessons' : 'التفسير والدروس')
+          : isFinal
+            ? hifzT('hifz_stage_final_record', {}, 'التسجيل الختامي')
+            : hifzT('hifz_verse_of', { current: active + 1, total }, `${active + 1} من ${total}`);
 
       return `
         <div class="hifz-rail-wrap hifz-studio-rail">
           <div class="hifz-rail-head">
             <span class="hifz-rail-title">${hifzEsc(hifzT('hifz_verse_rail_label', {}, 'آيات الصفحة'))}</span>
-            <span class="hifz-rail-progress-pill">${stats.doneVerses}/${total} · ${isFinal ? hifzEsc(hifzT('hifz_stage_final_record', {}, 'التسجيل الختامي')) : hifzEsc(hifzT('hifz_verse_of', { current: active + 1, total }, `${active + 1} من ${total}`))}</span>
+            <span class="hifz-rail-progress-pill">${stats.doneVerses}/${total} · ${hifzEsc(pillText)}</span>
           </div>
           <div class="hifz-rail-meter" aria-hidden="true"><span style="width: ${stats.percent}%;"></span></div>
           <div class="hifz-rail" id="hifz-verse-rail">${chips}${finalChip}</div>
@@ -1707,6 +1997,24 @@
       const total = this.verses.length;
       const current = this.state.current;
 
+      if (substage === 'final_tafsir') {
+        return `
+          <div class="stage-actions is-sticky hifz-actions hifz-studio-dock">
+            <div class="hifz-sub-actions">
+              <button type="button" id="btn-focus" class="btn btn-ghost btn-focus-toggle stage-icon-btn" title="${hifzEsc(hifzT('focus_mode_title', {}, 'التركيز'))}">
+                <span class="focus-enter-label">🎯 ${hifzEsc(hifzT('focus_mode', {}, 'التركيز'))}</span>
+                <span class="focus-exit-label">✅ ${hifzEsc(hifzT('focus_exit', {}, 'خروج'))}</span>
+              </button>
+              <button type="button" id="btn-view-mushaf" class="btn-mushaf-view stage-icon-btn" title="${hifzEsc(hifzT('btn_view_mushaf', {}, 'عرض المصحف'))}">
+                📖 ${hifzEsc(hifzT('btn_view_mushaf', {}, 'المصحف'))}
+              </button>
+              <button type="button" id="btn-open-mistake" class="btn hifz-mistake-btn stage-icon-btn" title="${hifzEsc(hifzT('btn_open_mistake', {}, 'تسجيل خطأ'))}">
+                🔴 ${hifzEsc(hifzT('btn_open_mistake', {}, 'تسجيل خطأ'))}
+              </button>
+            </div>
+          </div>`;
+      }
+
       let primaryBtn = '';
       if (substage === 'memorize') {
         primaryBtn = `
@@ -1720,12 +2028,66 @@
               ${hifzEsc(hifzT('hifz_btn_next_verse', {}, 'الانتقال إلى الآية التالية ←'))}
             </button>`;
         } else {
+          const toFinalLabel = this.isSpecialAttention
+            ? (hifzIsEnglish() ? 'Proceed to 5x Consolidation Ladder ←' : 'الانتقال إلى التثبيت المتدرج (٥×) ←')
+            : (hifzIsEnglish()
+              ? 'Proceed to Tafsir & Lessons (Closing) ←'
+              : 'الانتقال إلى التفسير والدروس (الختام) ←');
           primaryBtn = `
             <button type="button" id="btn-to-final-pass" class="btn btn-primary hifz-main-action">
-              ${hifzEsc(hifzT('hifz_btn_go_final_recording', {}, 'الانتقال إلى التسجيل الختامي للصفحة ←'))}
+              ${hifzEsc(toFinalLabel)}
             </button>`;
         }
-      } else if (substage === 'final_review' || substage === 'complete') {
+      } else if (substage === 'attention_ladder') {
+        const attnReps = Math.max(0, Math.min(5, Number(this.state.attn_reps) || 0));
+        if (attnReps < 3) {
+          primaryBtn = `
+            <button type="button" id="btn-attn-run-done" class="btn btn-success hifz-main-action">
+              ✓ ${hifzEsc(hifzIsEnglish()
+                ? `Completed Off-Head Run (${attnReps + 1}/5)`
+                : `أتممت تسميع الصفحة غيباً — اعتماد الجولة (${hifzFormatNum(attnReps + 1)}/٥)`)}
+            </button>`;
+        } else {
+          primaryBtn = `
+            <button type="button" id="btn-start-record" class="btn btn-danger hifz-main-action">
+              🎙️ ${hifzEsc(hifzIsEnglish()
+                ? `Record Clean Audio Audit (${attnReps + 1}/5)`
+                : `بدء التسجيل الصوتي للجولة (${hifzFormatNum(attnReps + 1)}/٥)`)}
+            </button>`;
+        }
+      } else if (substage === 'final_review') {
+        if (this.isSpecialAttention) {
+          const attnReps = Math.max(0, Math.min(5, Number(this.state.attn_reps) || 0));
+          const passLabel = hifzIsEnglish()
+            ? `Clean Recitation — Pass Run ${Math.min(5, attnReps + 1)}/5 ✓`
+            : `تلاوة متقنة بلا أخطاء — اعتماد الجولة (${hifzFormatNum(Math.min(5, attnReps + 1))}/٥) ✓`;
+          const retryLabel = hifzIsEnglish()
+            ? 'Needs Correction — Re-record Run 🔄'
+            : 'تحتاج تصحيحاً — إعادة تسجيل الجولة 🔄';
+          primaryBtn = `
+            <div class="attn-audit-decision-row">
+              <button type="button" id="btn-attn-audit-pass" class="btn btn-success hifz-main-action">
+                ${hifzEsc(passLabel)}
+              </button>
+              <button type="button" id="btn-attn-audit-retry" class="btn btn-ghost hifz-main-action attn-audit-retry-btn">
+                ${hifzEsc(retryLabel)}
+              </button>
+            </div>`;
+        } else {
+          primaryBtn = `
+            <button type="button" id="btn-complete-page" class="btn btn-success hifz-main-action">
+              ✓ ${hifzEsc(hifzT('hifz_mark_page_done_btn', {}, 'إتمام حفظ الصفحة وتثبيتها'))}
+            </button>`;
+        }
+      } else if (substage === 'attention_bridge') {
+        const readyToGraduate = !!(this.bridgePrevOk && this.bridgeNextOk);
+        primaryBtn = `
+          <button type="button" id="btn-attn-graduate" class="btn btn-success hifz-main-action" ${readyToGraduate ? '' : 'disabled'}>
+            🎓 ${hifzEsc(hifzIsEnglish()
+              ? 'Graduate Page Out of Special Attention'
+              : 'تخرج الصفحة من العناية الخاصة وإعادتها للورد')}
+          </button>`;
+      } else if (substage === 'complete') {
         primaryBtn = `
           <button type="button" id="btn-complete-page" class="btn btn-success hifz-main-action">
             ✓ ${hifzEsc(hifzT('hifz_mark_page_done_btn', {}, 'إتمام حفظ الصفحة وتثبيتها'))}
@@ -1915,14 +2277,321 @@
         </section>`;
     },
 
+    stageTafsirHtml() {
+      const isEn = hifzIsEnglish();
+      const lessons = this.state.lessons || '';
+      const tafsirReady = this.tafsirLoadedPage === this.page;
+      const unavailable = isEn
+        ? 'Brief tafsir is not available for this ayah right now.'
+        : 'التفسير المختصر غير متاح لهذه الآية حالياً.';
+
+      if (!tafsirReady) {
+        const reqPage = this.page;
+        setTimeout(() => {
+          this.loadTafsir(reqPage).then(() => {
+            if (this.page !== reqPage) return;
+            const en = hifzIsEnglish();
+            const fallbackMsg = en
+              ? 'Brief tafsir is not available for this ayah right now.'
+              : 'التفسير المختصر غير متاح لهذه الآية حالياً.';
+            this.verses.forEach((v, idx) => {
+              const pEl = document.querySelector(`[data-final-tafsir-idx="${idx}"]`);
+              if (!pEl) return;
+              const entry = this.tafsir && this.tafsir[v.key];
+              const txt = entry ? (en ? (entry.en || entry.ar) : (entry.ar || entry.en)) : '';
+              pEl.textContent = txt || fallbackMsg;
+            });
+          }).catch(() => {});
+        }, 50);
+      }
+
+      const rows = this.verses.map((verse, index) => {
+        const entry = this.tafsir && this.tafsir[verse.key];
+        const tafsirText = entry
+          ? (isEn ? (entry.en || entry.ar) : (entry.ar || entry.en))
+          : '';
+        return `
+          <article class="hifz-final-ayah-card" id="hifz-final-ayah-${index}" dir="rtl">
+            <div class="hifz-final-ayah-head">
+              <span class="hifz-final-ayah-ref">${hifzEsc(verse.surahName)} • ${hifzEsc(hifzT('page_ayah_word', {}, 'الآية'))} ${hifzFormatNum(verse.ayah)}</span>
+              <button type="button" class="btn btn-ghost btn-sm hifz-tool-pill" data-final-listen="${index}">
+                🔊 ${hifzEsc(isEn ? 'Listen' : 'استماع')}
+              </button>
+            </div>
+            <p class="hifz-final-verse-text">${hifzEsc(verse.text || '…')} <span class="hifz-ayah-end">﴿${hifzFormatNum(verse.ayah)}﴾</span></p>
+            <div class="hifz-final-tafsir-text">
+              <span class="hifz-final-tafsir-label">📖 ${hifzEsc(hifzT('hifz_mukhtasar_tafsir_title', {}, 'المختصر في التفسير'))}</span>
+              <p data-final-tafsir-idx="${index}">${hifzEsc(tafsirText || (tafsirReady ? unavailable : hifzT('hifz_tafsir_loading', {}, 'جاري تحميل التفسير…')))}</p>
+            </div>
+          </article>`;
+      }).join('');
+
+      return `
+        <section class="consolidation-stage hifz-studio-stage hifz-final-tafsir-stage is-tafsir">
+          <div class="hifz-stage-banner">
+            <div class="hifz-stage-title-wrap">
+              <span class="hifz-stage-kicker is-tafsir">📖 ${hifzEsc(isEn ? 'Closing Gate' : 'مرحلة الختام')}</span>
+              <h2>${hifzEsc(isEn ? 'Read the page tafsir and record your lessons' : 'اقرأ تفسير الصفحة كاملة واكتب الدروس المستفادة')}</h2>
+              <p class="hint">${hifzEsc(isEn
+                ? 'Read the tafsir of every ayah while recalling your memorization, then write what this page taught you. The page is not complete until you finish this gate.'
+                : 'اقرأ تفسير كل آية من آيات الصفحة مع استحضار حفظك، ثم اكتب ما استفدته من الصفحة. لا تُعد الصفحة مكتملة حتى تُنهي هذا الختام.')}</p>
+            </div>
+          </div>
+
+          <div class="hifz-final-ayah-list" dir="rtl">${rows}</div>
+
+          <div class="hifz-final-lessons-card" dir="rtl">
+            <div class="hifz-final-lessons-head">
+              <span>🌱 ${hifzEsc(isEn ? 'Lessons learned from this page' : 'الدروس المستفادة من الصفحة')}</span>
+              <span class="hint">${hifzEsc(isEn ? 'Required' : 'مطلوب')}</span>
+            </div>
+            <textarea id="hifz-final-lessons" class="hifz-final-lessons-input" rows="5"
+              maxlength="4000"
+              placeholder="${hifzEsc(isEn
+                ? 'Write at least one lesson: a meaning, a ruling, a word, or a link between ayat…'
+                : 'اكتب درساً واحداً على الأقل: معنى، حكم، لفظ، أو رابط بين الآيات…')}">${hifzEsc(lessons)}</textarea>
+            <div class="hifz-final-lessons-foot">
+              <span class="hint">${hifzEsc(isEn ? 'Saved automatically on this device and your account.' : 'يُحفظ تلقائياً على جهازك وحسابك.')}</span>
+              <button type="button" id="btn-finalize-tafsir" class="btn btn-success hifz-main-action">
+                ✓ ${hifzEsc(isEn ? 'Finish Tafsir & Complete Page' : 'أتممت التفسير والدروس — إتمام الصفحة')}
+              </button>
+            </div>
+          </div>
+        </section>`;
+    },
+
+    attentionMistakesHtml() {
+      if (!this.isSpecialAttention || !this.task || !Array.isArray(this.task.attention_mistakes) || !this.task.attention_mistakes.length) {
+        return '';
+      }
+      const isEn = hifzIsEnglish();
+      const items = this.task.attention_mistakes;
+      const pills = items.slice(0, 6).map((m) => {
+        const sName = hifzSurahName(m.surah_number);
+        const occ = Number(m.occurrence_count) > 1
+          ? ` ×${hifzFormatNum(m.occurrence_count)}`
+          : '';
+        const verseIdx = this.verses.findIndex((v) => v.surah === Number(m.surah_number) && v.ayah === Number(m.ayah_number));
+        const noteText = m.notes ? ` — ${m.notes}` : '';
+        return `
+          <button type="button" class="attn-mistake-pill" ${verseIdx >= 0 ? `data-jump-mistake="${verseIdx}"` : ''}
+                  title="${hifzEsc(noteText || `${sName} ${m.ayah_number}`)}">
+            <span>⚠️ ${hifzEsc(`${sName} • ${isEn ? 'Ayah' : 'الآية'} ${hifzFormatNum(m.ayah_number)}${occ}`)}</span>
+          </button>`;
+      }).join('');
+      return `
+        <div class="attn-mistakes-banner" dir="rtl">
+          <div class="attn-mistakes-head">
+            <span>🩹 ${hifzEsc(isEn ? 'Logged trouble ayat on this page (click to jump):' : 'آيات سُجّلت عليها أخطاء سابقة في هذه الصفحة (انقر للتركيز عليها):')}</span>
+          </div>
+          <div class="attn-mistakes-pills">${pills}</div>
+        </div>`;
+    },
+
+    attentionLadderMeterHtml() {
+      const isEn = hifzIsEnglish();
+      const attnReps = Math.max(0, Math.min(5, Number(this.state.attn_reps) || 0));
+      const nodes = [1, 2, 3, 4, 5].map((num) => {
+        const done = num <= attnReps;
+        const active = num === attnReps + 1;
+        const isAudio = num >= 4;
+        const cls = done ? 'is-done' : (active ? 'is-active' : '');
+        const subLabel = isAudio
+          ? (isEn ? 'Audio' : 'تسجيل')
+          : (isEn ? 'Oral' : 'غيب');
+        return `
+          <div class="attn-ladder-step ${cls} ${isAudio ? 'is-audio' : ''}">
+            <span class="attn-ladder-badge">${done ? '✓' : (isAudio ? '🎙️' : hifzFormatNum(num))}</span>
+            <span class="attn-ladder-num">${hifzEsc(isEn ? `Run ${num}` : `جولة ${hifzFormatNum(num)}`)}</span>
+            <span class="attn-ladder-kind">${hifzEsc(subLabel)}</span>
+          </div>`;
+      }).join('<span class="attn-ladder-line" aria-hidden="true"></span>');
+
+      return `
+        <div class="attn-ladder-meter" dir="rtl">
+          <div class="attn-ladder-meter-head">
+            <strong>🪜 ${hifzEsc(isEn ? '5-Run Off-Head Consolidation Ladder' : 'سُلّم التثبيت المتدرج (٥ جولات غيبيّة)')}</strong>
+            <span>${hifzEsc(isEn ? `${attnReps}/5 completed` : `أُنجز ${hifzFormatNum(attnReps)} من ٥`)}</span>
+          </div>
+          <div class="attn-ladder-steps">${nodes}</div>
+          <p class="attn-ladder-caption">
+            ${hifzEsc(attnReps < 3
+              ? (isEn
+                ? 'Runs 1–3: Recite the entire page off-head silently or aloud, then confirm each run.'
+                : 'الجولات ١ إلى ٣: سمّع الصفحة كاملة من حفظك غيباً من أولها لآخرها ثم اعتمد كل جولة.')
+              : (isEn
+                ? 'Runs 4–5: Record a clean off-head whole-page recitation and audit it before passing.'
+                : 'الجولتان ٤ و ٥: سجّل الصفحة كاملة صوتياً غيباً وطابقها؛ ولا تُعتمد الجولة إلا إذا كانت متقنة بلا أخطاء.'))}
+          </p>
+        </div>`;
+    },
+
+    stageAttentionLadderHtml() {
+      const isEn = hifzIsEnglish();
+      const first = this.verses[0];
+      const last = this.verses[this.verses.length - 1];
+      const cueWords = promptWords(first ? first.text : '', 6).join(' ');
+      const attnReps = Math.max(0, Math.min(5, Number(this.state.attn_reps) || 0));
+      const runNum = Math.min(5, attnReps + 1);
+      const startRef = this.prevVerse
+        ? (isEn
+          ? `p.${this.prevVerse.page} (${this.prevVerse.surahName} ${this.prevVerse.ayah}) ➔ end of p.${this.page}`
+          : `من آخر ص ${hifzFormatNum(this.prevVerse.page)} (${this.prevVerse.surahName} ${hifzFormatNum(this.prevVerse.ayah)}) ➔ نهاية ص ${hifzFormatNum(this.page)}`)
+        : `${first ? first.surahName : ''} ${first ? hifzFormatNum(first.ayah) : ''} ➔ ${last ? hifzFormatNum(last.ayah) : ''}`;
+
+      return `
+        <section class="consolidation-stage hifz-studio-stage is-attention-ladder">
+          <div class="hifz-stage-banner">
+            <div class="hifz-stage-title-wrap">
+              <span class="hifz-stage-kicker is-tafsir">🪜 ${hifzEsc(isEn ? `Stage 2 · Run ${runNum} of 5` : `المرحلة ٢ · جولة ${hifzFormatNum(runNum)} من ٥`)}</span>
+              <h2>${hifzEsc(isEn ? 'Whole-Page Off-Head Consolidation' : 'التثبيت الغيبي المتواصل للصفحة كاملة')}</h2>
+              <p class="hint">${hifzEsc(isEn
+                ? 'Recite the whole page smoothly off-head from memory without looking. Peek or listen only if stuck.'
+                : 'اقرأ الصفحة كاملة متصلةً من حفظك غيباً دون النظر للنص، واكشف النص أو استمع فقط عند الضرورة.')}</p>
+            </div>
+          </div>
+
+          ${this.attentionLadderMeterHtml()}
+
+          <div class="attn-ladder-cue-card" dir="rtl">
+            <div class="attn-ladder-cue-head">
+              <span class="attn-ladder-range">${hifzEsc(startRef)}</span>
+              <div class="attn-ladder-tools">
+                <button type="button" id="btn-attn-listen-all" class="btn btn-ghost btn-sm hifz-tool-pill">
+                  ${this.playing ? '⏹️' : '🔊'} <span>${hifzEsc(this.playing ? (isEn ? 'Stop Audio' : 'إيقاف القارئ') : (isEn ? 'Listen Page' : 'سماع الصفحة'))}</span>
+                </button>
+                <button type="button" id="btn-attn-peek-text" class="btn btn-ghost btn-sm hifz-tool-pill">
+                  👁️ <span>${hifzEsc(this.ladderPeekOpen ? (isEn ? 'Hide Text' : 'إخفاء المصحف') : (isEn ? 'Quick Peek' : 'كشف للمراجعة'))}</span>
+                </button>
+                <button type="button" id="btn-attn-record-run" class="btn btn-ghost btn-sm hifz-tool-pill">
+                  🎙️ <span>${hifzEsc(isEn ? 'Record This Run' : 'تسجيل هذه الجولة')}</span>
+                </button>
+              </div>
+            </div>
+            <p class="attn-ladder-start-cue" dir="rtl">${hifzEsc(cueWords)} …</p>
+            ${this.ladderPeekOpen ? `<div class="attn-ladder-peek-wrap">${this.mushafRangeHtml(this.verses)}</div>` : ''}
+          </div>
+        </section>`;
+    },
+
+    stageAttentionBridgeHtml() {
+      const isEn = hifzIsEnglish();
+      const firstV = this.verses[0];
+      const lastV = this.verses[this.verses.length - 1];
+      const hasPrev = !!(this.prevVerse && firstV);
+      const hasNext = !!(lastV && this.nextVerse);
+
+      const bridgeCard = (kind, title, fromV, toV, revealed, confirmed, revealBtnId, listenBtnId, okBtnId, skipLabel) => {
+        if (!fromV || !toV) {
+          return `
+            <div class="attn-bridge-card is-skipped is-done" dir="rtl">
+              <div class="attn-bridge-head">
+                <strong>🔗 ${hifzEsc(title)}</strong>
+                <span class="attn-bridge-pill is-done">✓ ${hifzEsc(skipLabel)}</span>
+              </div>
+            </div>`;
+        }
+        const cueFrom = promptWords(fromV.text, 4).join(' ');
+        const cueTo = promptWords(toV.text, 4).join(' ');
+        return `
+          <div class="attn-bridge-card ${confirmed ? 'is-done' : ''}" dir="rtl">
+            <div class="attn-bridge-head">
+              <div>
+                <strong>🔗 ${hifzEsc(title)}</strong>
+                <div class="attn-bridge-ref">
+                  ${hifzEsc(`${fromV.surahName} ${hifzFormatNum(fromV.ayah)} (ص ${hifzFormatNum(fromV.page)}) ➔ ${toV.surahName} ${hifzFormatNum(toV.ayah)} (ص ${hifzFormatNum(toV.page)})`)}
+                </div>
+              </div>
+              <div class="attn-bridge-tools">
+                <button type="button" id="${listenBtnId}" class="btn btn-ghost btn-sm hifz-tool-pill">
+                  🔊 <span>${hifzEsc(isEn ? 'Listen' : 'استماع')}</span>
+                </button>
+                <button type="button" id="${revealBtnId}" class="btn btn-ghost btn-sm hifz-tool-pill">
+                  👁️ <span>${hifzEsc(revealed ? (isEn ? 'Hide' : 'إخفاء') : (isEn ? 'Reveal Check' : 'كشف للتحقق'))}</span>
+                </button>
+              </div>
+            </div>
+            <div class="attn-bridge-body">
+              ${revealed ? `
+                <p class="attn-bridge-ayah"><span>﴿${hifzFormatNum(fromV.ayah)}﴾</span> ${hifzEsc(fromV.text)}</p>
+                <p class="attn-bridge-ayah is-next"><span>﴿${hifzFormatNum(toV.ayah)}﴾</span> ${hifzEsc(toV.text)}</p>
+              ` : `
+                <p class="attn-bridge-cue">${hifzEsc(cueFrom)} … ➔ ${hifzEsc(cueTo)} …</p>
+              `}
+            </div>
+            <button type="button" id="${okBtnId}" class="btn btn-block ${confirmed ? 'btn-success' : 'btn-ghost'} attn-bridge-confirm-btn">
+              ${confirmed
+                ? `✓ ${hifzEsc(isEn ? 'Boundary Link Recited Smoothly' : 'أتممت وصل هذا الموضع غيباً بإتقان ✓')}`
+                : `⬜ ${hifzEsc(isEn ? 'Tap after reciting this boundary off-head' : 'اضغط بعد تسميع هذا الوصل غيباً دون النظر')}`}
+            </button>
+          </div>`;
+      };
+
+      return `
+        <section class="consolidation-stage hifz-studio-stage is-attention-bridge">
+          <div class="hifz-stage-banner">
+            <div class="hifz-stage-title-wrap">
+              <span class="hifz-stage-kicker is-tafsir">🔗 ${hifzEsc(isEn ? 'Stage 3 · Final Graduation Check' : 'المرحلة ٣ · فحص وصل الحدود للتخرّج')}</span>
+              <h2>${hifzEsc(isEn ? 'Verify Page Entry & Exit Transitions' : 'فحص ربط بداية الصفحة ونهايتها بالصفحتين المجاورتين')}</h2>
+              <p class="hint">${hifzEsc(isEn
+                ? 'Most page lapses happen at page turns. Recite the entry and exit bridges off-head, then graduate the page back into your daily Rabt / Murajaah.'
+                : 'معظم التعثّر يحدث عند انتقال الصفحات. سمّع وصل البداية والنهاية غيباً ثم اعتمد تخرّج الصفحة لتعود تلقائياً لوردك اليومي.')}</p>
+            </div>
+          </div>
+
+          ${this.attentionLadderMeterHtml()}
+
+          <div class="attn-bridge-grid">
+            ${bridgeCard(
+              'prev',
+              isEn ? 'Previous Page ➔ Start of This Page' : 'وصل نهاية الصفحة السابقة ببداية هذه الصفحة',
+              hasPrev ? this.prevVerse : null,
+              hasPrev ? firstV : null,
+              this.bridgeRevealPrev,
+              !!this.bridgePrevOk,
+              'btn-bridge-reveal-prev',
+              'btn-bridge-listen-prev',
+              'btn-bridge-prev-ok',
+              isEn ? 'Page 1 (No Previous Page)' : 'صفحة ١ (لا توجد صفحة سابقة)'
+            )}
+            ${bridgeCard(
+              'next',
+              isEn ? 'End of This Page ➔ Next Page' : 'وصل نهاية هذه الصفحة ببداية الصفحة التالية',
+              hasNext ? lastV : null,
+              hasNext ? this.nextVerse : null,
+              this.bridgeRevealNext,
+              !!this.bridgeNextOk,
+              'btn-bridge-reveal-next',
+              'btn-bridge-listen-next',
+              'btn-bridge-next-ok',
+              isEn ? 'Page 604 (Last Page)' : 'صفحة ٦٠٤ (آخر صفحة في المصحف)'
+            )}
+          </div>
+        </section>`;
+    },
+
     stageRecitingOrReviewHtml() {
       const rangeVerses = this.getRecitedRange();
       const isFinal = this.state.substage === 'final_recording' || this.state.substage === 'final_review';
       const isReview = this.state.substage === 'review' || this.state.substage === 'final_review';
+      const attnReps = Math.max(0, Math.min(5, Number(this.state.attn_reps) || 0));
+      const attnRunNum = Math.min(5, attnReps + 1);
 
       let stageTitle = '';
       let stageHint = '';
-      if (isFinal) {
+      if (isFinal && this.isSpecialAttention) {
+        const isEn = hifzIsEnglish();
+        stageTitle = isReview
+          ? (isEn ? `Audit Run ${attnRunNum}/5 — Listen & Verify` : `مراجعة الجولة ${hifzFormatNum(attnRunNum)} من ٥ ومطابقتها`)
+          : (isEn ? `Recorded Consolidation Run ${attnRunNum}/5` : `التسجيل الصوتي المتقن — جولة ${hifzFormatNum(attnRunNum)} من ٥`);
+        stageHint = isReview
+          ? (isEn
+            ? 'Listen carefully while following the Mushaf. Pass only if the entire page was clean without hesitation.'
+            : 'استمع لتسجيلك مع متابعة المصحف بدقة؛ ولا تعتمد الجولة إلا إذا كانت متقنة بلا سقط أو خطأ.')
+          : (isEn
+            ? 'Recite the entire page off-head without pausing or looking, then audit your recording.'
+            : 'سمّع الصفحة كاملة غيباً بتلاوة متصلة متزنة، ثم استمع للتسجيل لتقييم إتقانك.');
+      } else if (isFinal) {
         stageTitle = isReview
           ? hifzT('hifz_final_review_title', {}, 'الاستماع الختامي للصفحة ومراجعتها')
           : hifzT('hifz_stage_final_record', {}, 'التسجيل الختامي للصفحة كاملة');
@@ -1957,6 +2626,7 @@
             ` : ''}
           </div>
 
+          ${(this.isSpecialAttention && isFinal) ? this.attentionLadderMeterHtml() : ''}
           ${this.promptHtml(rangeVerses, isFinal)}
           ${this.recorderBoxHtml(rangeVerses)}
           ${isReview ? this.mushafRangeHtml(rangeVerses) : ''}
@@ -1968,8 +2638,8 @@
       const isEn = hifzIsEnglish();
       const description = this.isSpecialAttention
         ? (isEn
-          ? `Page ${this.page} mastered and ready to be removed from Special Attention.`
-          : `أتممت إتقان صفحة ${this.page} كاملة (${total} آية) وسجلت تلاوتها، وجاهزة للإزالة من صفحات العناية الخاصة.`)
+          ? `Page ${this.page} graduated through targeted repair, 5x consolidation, and boundary checks.`
+          : `أتممت إتقان صفحة ${this.page} كاملة (${hifzFormatNum(total)} آية) عبر الإصلاح، التثبيت ٥×، وفحص الوصل، وجاهزة للخروج من العناية الخاصة.`)
         : hifzT(
             'hifz_completed_desc',
             { page: this.page, total },
@@ -1979,11 +2649,13 @@
         <section class="consolidation-stage hifz-studio-stage is-complete">
           <div class="consolidation-success hifz-complete-hero" role="status">
             <div class="consolidation-success-icon hifz-complete-emblem" aria-hidden="true">✓</div>
-            <h2>${hifzEsc(this.isSpecialAttention ? (isEn ? 'Page Mastered' : 'تم إتقان الصفحة') : hifzT('hifz_completed_title', {}, 'تم إتمام الحفظ الجديد'))}</h2>
+            <h2>${hifzEsc(this.isSpecialAttention ? (isEn ? 'Page Mastered' : 'تم إتقان الصفحة وتخرّجها') : hifzT('hifz_completed_title', {}, 'تم إتمام الحفظ الجديد'))}</h2>
             <p>${hifzEsc(description)}</p>
             <div class="hifz-complete-stats">
-              <span>📖 ${hifzEsc(isEn ? `${total} Ayahs` : `${total} آية`)}</span>
-              <span>🎙️ ${hifzEsc(isEn ? 'Final Recitation Complete' : 'التسميع الختامي مكتمل')}</span>
+              <span>📖 ${hifzEsc(isEn ? `${total} Ayahs` : `${hifzFormatNum(total)} آية`)}</span>
+              <span>${this.isSpecialAttention
+                ? hifzEsc(isEn ? '🪜 5/5 Runs + Boundary Link ✓' : '🪜 ٥/٥ جولات + فحص الوصل ✓')
+                : ('🎙️ ' + hifzEsc(isEn ? 'Final Recitation Complete' : 'التسميع الختامي مكتمل'))}</span>
             </div>
           </div>
           <div class="consolidation-actions" style="justify-content: center; margin-top: 1.1rem;">
@@ -2007,6 +2679,12 @@
       let bodyHtml = '';
       if (this.state.complete) {
         bodyHtml = this.completeHtml();
+      } else if (this.state.substage === 'attention_ladder') {
+        bodyHtml = this.stageAttentionLadderHtml();
+      } else if (this.state.substage === 'attention_bridge') {
+        bodyHtml = this.stageAttentionBridgeHtml();
+      } else if (this.state.substage === 'final_tafsir') {
+        bodyHtml = this.stageTafsirHtml();
       } else if (this.state.substage === 'memorize') {
         bodyHtml = this.stageMemorizeHtml();
       } else {
@@ -2017,6 +2695,7 @@
         ${this.heroHtml()}
         ${this.metaHtml()}
         ${this.railHtml()}
+        ${!this.state.complete ? this.attentionMistakesHtml() : ''}
         ${bodyHtml}
         ${this.actionsHtml()}
         <div class="page-notes-root" id="page-notes-root"></div>`;
@@ -2189,6 +2868,27 @@
       const completeBtn = document.getElementById('btn-complete-page');
       if (completeBtn) completeBtn.addEventListener('click', () => this.completeTask());
 
+      // Closing tafsir + lessons gate
+      const finalizeBtn = document.getElementById('btn-finalize-tafsir');
+      if (finalizeBtn) finalizeBtn.addEventListener('click', () => this.finalizeTafsir());
+
+      const lessonsInput = document.getElementById('hifz-final-lessons');
+      if (lessonsInput) {
+        lessonsInput.addEventListener('input', () => {
+          this.state.lessons = lessonsInput.value.slice(0, 4000);
+          this.scheduleSave(900);
+        });
+      }
+
+      document.querySelectorAll('[data-final-listen]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const verse = this.verses[Number(btn.dataset.finalListen)];
+          if (!verse) return;
+          if (this.playing) this.stopAudio();
+          else this.playQariRange([verse]);
+        });
+      });
+
       const attentionDoneBackBtn = document.getElementById('btn-attention-done-back');
       if (attentionDoneBackBtn) {
         attentionDoneBackBtn.addEventListener('click', () => {
@@ -2213,6 +2913,98 @@
       if (finalChip) {
         finalChip.addEventListener('click', () => this.onGoToFinalPass());
       }
+
+      // Special Attention hybrid graduation bindings
+      document.querySelectorAll('[data-jump-mistake]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const idx = Number(btn.dataset.jumpMistake);
+          if (Number.isFinite(idx)) this.jumpToVerse(idx);
+        });
+      });
+
+      const attnRunBtn = document.getElementById('btn-attn-run-done');
+      if (attnRunBtn) attnRunBtn.addEventListener('click', () => this.completeAttentionOralRun());
+
+      const attnRecordBtn = document.getElementById('btn-attn-record-run');
+      if (attnRecordBtn) attnRecordBtn.addEventListener('click', () => this.startRecording());
+
+      const attnPeekBtn = document.getElementById('btn-attn-peek-text');
+      if (attnPeekBtn) {
+        attnPeekBtn.addEventListener('click', () => {
+          this.ladderPeekOpen = !this.ladderPeekOpen;
+          this.paint();
+        });
+      }
+
+      const attnListenAllBtn = document.getElementById('btn-attn-listen-all');
+      if (attnListenAllBtn) {
+        attnListenAllBtn.addEventListener('click', () => {
+          if (this.playing) this.stopAudio();
+          else this.playQariRange(this.verses.slice());
+        });
+      }
+
+      const attnAuditPassBtn = document.getElementById('btn-attn-audit-pass');
+      if (attnAuditPassBtn) attnAuditPassBtn.addEventListener('click', () => this.confirmAttentionAuditPass());
+
+      const attnAuditRetryBtn = document.getElementById('btn-attn-audit-retry');
+      if (attnAuditRetryBtn) attnAuditRetryBtn.addEventListener('click', () => this.rerecord());
+
+      const bridgePrevBtn = document.getElementById('btn-bridge-prev-ok');
+      if (bridgePrevBtn) {
+        bridgePrevBtn.addEventListener('click', () => {
+          this.bridgePrevOk = !this.bridgePrevOk;
+          this.paint();
+        });
+      }
+
+      const bridgeNextBtn = document.getElementById('btn-bridge-next-ok');
+      if (bridgeNextBtn) {
+        bridgeNextBtn.addEventListener('click', () => {
+          this.bridgeNextOk = !this.bridgeNextOk;
+          this.paint();
+        });
+      }
+
+      const bridgeRevPrev = document.getElementById('btn-bridge-reveal-prev');
+      if (bridgeRevPrev) {
+        bridgeRevPrev.addEventListener('click', () => {
+          this.bridgeRevealPrev = !this.bridgeRevealPrev;
+          this.paint();
+        });
+      }
+
+      const bridgeRevNext = document.getElementById('btn-bridge-reveal-next');
+      if (bridgeRevNext) {
+        bridgeRevNext.addEventListener('click', () => {
+          this.bridgeRevealNext = !this.bridgeRevealNext;
+          this.paint();
+        });
+      }
+
+      const bridgeListenPrev = document.getElementById('btn-bridge-listen-prev');
+      if (bridgeListenPrev) {
+        bridgeListenPrev.addEventListener('click', () => {
+          if (this.playing) { this.stopAudio(); return; }
+          if (this.prevVerse && this.verses[0]) {
+            this.playQariRange([this.prevVerse, this.verses[0]]);
+          }
+        });
+      }
+
+      const bridgeListenNext = document.getElementById('btn-bridge-listen-next');
+      if (bridgeListenNext) {
+        bridgeListenNext.addEventListener('click', () => {
+          if (this.playing) { this.stopAudio(); return; }
+          const lastV = this.verses[this.verses.length - 1];
+          if (lastV && this.nextVerse) {
+            this.playQariRange([lastV, this.nextVerse]);
+          }
+        });
+      }
+
+      const graduateBtn = document.getElementById('btn-attn-graduate');
+      if (graduateBtn) graduateBtn.addEventListener('click', () => this.finalizeAttentionGraduation());
 
       // Modals
       const mushaf = document.getElementById('btn-view-mushaf');
