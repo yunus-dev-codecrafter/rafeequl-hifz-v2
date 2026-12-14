@@ -425,7 +425,7 @@ function kal_user_stats(PDO $pdo, int $userId): array
             SUM(CASE WHEN `status` = 'READY' THEN 1 ELSE 0 END) AS ready_words,
             SUM(CASE WHEN `status` = 'MASTERED' THEN 1 ELSE 0 END) AS mastered_words,
             COALESCE(SUM(`repeat_count`), 0) AS total_repetitions,
-            COALESCE(SUM(CASE WHEN `repeat_count` > 0 AND `status` IN ('LOCKED', 'READY') THEN 1 ELSE 0 END), 0) AS test_pool
+            COALESCE(SUM(CASE WHEN `repeat_count` > 0 THEN 1 ELSE 0 END), 0) AS test_pool
          FROM `kalimaat_progress` WHERE `user_id` = :u"
     );
     $stmt->execute([':u' => $userId]);
@@ -441,9 +441,9 @@ function kal_user_stats(PDO $pdo, int $userId): array
 }
 
 /**
- * Studied words in the user's zone: LOCKED practice words plus READY words
- * with at least one repetition. MASTERED words and words with zero repetitions
- * never enter the test pool.
+ * Studied words in the user's zone: every word with at least one repetition,
+ * including MASTERED words (kept as review so the pool never shrinks to a
+ * single card). This is the size the test draws from.
  *
  * @return array{eligible:int,ready:int}
  */
@@ -459,7 +459,6 @@ function kal_test_pool_counts(PDO $pdo, int $userId, array $zone): array
            FROM `kalimaat_progress`
           WHERE `user_id` = :u
             AND `repeat_count` > 0
-            AND `status` IN ('LOCKED', 'READY')
             AND `page_number` BETWEEN :start AND :end"
     );
     $stmt->execute([
@@ -476,9 +475,10 @@ function kal_test_pool_counts(PDO $pdo, int $userId, array $zone): array
 
 /**
  * Draw a random question from the user's zone. Every question picks from all
- * studied, non-mastered words (LOCKED practice words + READY words) with at
- * least one repetition, so the pool never shrinks to a fixed loop and every
- * studied word can appear. MASTERED words drop out.
+ * studied words with at least one repetition (LOCKED practice words, READY
+ * words and MASTERED words kept for review), so the pool never shrinks to a
+ * fixed loop and every studied word can appear. Answering a MASTERED word is
+ * harmless review: it never changes the word's status.
  *
  * $exclude lets the caller skip words already answered in the current test
  * session, so the same question is never repeated back-to-back while other
@@ -503,7 +503,6 @@ function kal_test_random_word(PDO $pdo, int $userId, array $zone, array $exclude
     $sql = "SELECT *
               FROM `kalimaat_progress`
              WHERE `user_id` = :u
-               AND `status` IN ('LOCKED', 'READY')
                AND `repeat_count` > 0
                AND `page_number` BETWEEN :start AND :end";
     $params = [
@@ -529,7 +528,7 @@ function kal_test_random_word(PDO $pdo, int $userId, array $zone, array $exclude
 }
 
 /**
- * Why the test cannot start, using the three observable states.
+ * Why the test cannot start.
  *
  * @return array{reason:string,pool:array{eligible:int,ready:int}}
  */
@@ -538,28 +537,6 @@ function kal_test_no_pool_state(PDO $pdo, int $userId, array $zone): array
     $pool = kal_test_pool_counts($pdo, $userId, $zone);
     if ((int) $zone['end'] < (int) $zone['start']) {
         return ['reason' => 'ZONE_EMPTY', 'pool' => $pool];
-    }
-
-    $stmt = $pdo->prepare(
-        "SELECT
-            COUNT(*) AS words,
-            COALESCE(SUM(CASE WHEN `status` = 'MASTERED' THEN 1 ELSE 0 END), 0) AS mastered,
-            COALESCE(SUM(CASE WHEN `repeat_count` > 0 AND `status` IN ('LOCKED', 'READY') THEN 1 ELSE 0 END), 0) AS started
-           FROM `kalimaat_progress`
-          WHERE `user_id` = :u AND `page_number` BETWEEN :start AND :end"
-    );
-    $stmt->execute([
-        ':u' => $userId,
-        ':start' => (int) $zone['start'],
-        ':end' => (int) $zone['end'],
-    ]);
-    $row = $stmt->fetch() ?: [];
-    $words = (int) ($row['words'] ?? 0);
-    $mastered = (int) ($row['mastered'] ?? 0);
-    $started = (int) ($row['started'] ?? 0);
-
-    if ($started <= 0 && $mastered > 0 && $mastered >= $words) {
-        return ['reason' => 'ALL_MASTERED', 'pool' => $pool];
     }
     return ['reason' => 'NO_STARTED_WORDS', 'pool' => $pool];
 }

@@ -8,8 +8,9 @@ declare(strict_types=1);
  * The client generates one 32-hex `test_session` per app session. Three correct
  * answers in three separate app sessions master a READY word. A LOCKED practice
  * word (still under 500 repetitions) can be answered for practice, but it does
- * not count toward mastery. A wrong answer is recorded as an attempt and does
- * not remove the word from the pool.
+ * not count toward mastery. A MASTERED word stays in the pool as review: it can
+ * still be answered, but its status never changes. A wrong answer is recorded
+ * as an attempt and does not remove the word from the pool.
  */
 
 require __DIR__ . '/../../config/database.php';
@@ -40,16 +41,7 @@ try {
             $pdo->rollBack();
             kal_json_out(404, ['success' => false, 'error' => 'Word not found.']);
         }
-        if ((string) $row['status'] === 'MASTERED') {
-            $pdo->rollBack();
-            kal_json_out(409, [
-                'success' => false,
-                'code' => 'MASTERED',
-                'error' => 'This word is already mastered.',
-                'word' => kal_word_payload([], $row),
-            ]);
-        }
-        if ((int) $row['repeat_count'] <= 0 || !in_array((string) $row['status'], ['LOCKED', 'READY'], true)) {
+        if ((int) $row['repeat_count'] <= 0 || !in_array((string) $row['status'], ['LOCKED', 'READY', 'MASTERED'], true)) {
             $pdo->rollBack();
             kal_json_out(409, [
                 'success' => false,

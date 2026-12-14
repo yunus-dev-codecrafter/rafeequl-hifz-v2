@@ -238,10 +238,15 @@
       nextAfterTest();
       return;
     }
+    // Never require more questions than the pool actually holds. A user who has
+    // studied, say, 7 words cannot answer 10 *distinct* ones, which is why the
+    // test used to loop on the same card. Cap the target to the pool size so
+    // every required question is a different studied word.
+    const pool = Math.max(1, Number(payload.test_pool) || 0);
     state.step = 'kalimaat_test';
     state.kalimaatTest = {
       done: 0,
-      target: KALIMAAT_TEST_ENTRY_MIN,
+      target: Math.min(KALIMAAT_TEST_ENTRY_MIN, pool),
       question: null,
       result: null,
       asked: [],
@@ -373,8 +378,8 @@
       });
 
       if (!ok || !data || !data.success) {
-        // A 409 means the question is stale (the word was mastered or left the
-        // pool). Reload a fresh question instead of leaving a dead card.
+        // A 409 means the question is stale (the word is no longer in the
+        // user's progress). Reload a fresh question instead of a dead card.
         if (data && data.code) {
           loadKalimaatTestQuestion();
           return;

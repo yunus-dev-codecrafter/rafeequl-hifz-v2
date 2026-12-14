@@ -689,6 +689,9 @@
     if (result.correct && result.mastered) {
       return `<div class="kalimaat-test-feedback is-correct">✓ ${esc(t('kalimaat_test_mastered', 'أتقنت هذه الكلمة! ثلاث إجابات صحيحة في ثلاث جلسات.'))}</div>`;
     }
+    if (result.correct && (result.word || {}).status === 'MASTERED') {
+      return `<div class="kalimaat-test-feedback is-correct">✓ ${esc(t('kalimaat_test_mastered_review', 'إجابة صحيحة. هذه الكلمة متقنة بالفعل وتُحتسب للمراجعة فقط.'))}</div>`;
+    }
     if (result.correct && result.counted) {
       const mastery = Number(result.mastery_correct || 3);
       const current = Number((result.word || {}).test_correct || 0);
@@ -723,8 +726,8 @@
       });
 
       if (!ok || !result || !result.success) {
-        // A 409 means the question is stale (the word was mastered or left the
-        // pool). Reload instead of leaving a dead card.
+        // A 409 means the question is stale (the word is no longer in the
+        // user's progress). Reload instead of leaving a dead card.
         toast((result && result.error) || t('kalimaat_save_error', 'تعذر حفظ الإجابة.'));
         if (status === 409) {
           await loadTest();
