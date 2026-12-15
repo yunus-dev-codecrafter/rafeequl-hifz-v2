@@ -5,8 +5,10 @@
 
    3-Step Mastery Flow:
      1. "What Comes Next?" Test (اختبار ما الآية التي بعدها؟):
-        The student answers 10 forward-sequencing questions from memory.
-        A wrong answer or timeout restarts the run from the first question.
+        The student answers the forward-sequencing test for the full page,
+        repeated 10 times (10 complete passes from the first to the last
+        verse). Reaching the last verse counts as one round. A wrong answer
+        or timeout restarts only the current round from the first verse.
      2. Voice Recitation (التسميع والتسجيل الصوتي غيباً):
         Student records yesterday's complete page from memory without looking.
         (Single stop button, no duplicates, no Mushaf peeking).
@@ -83,6 +85,13 @@
 
   const QUESTION_TIME_LIMIT_MS = 30000;
 
+  /**
+   * The "What Comes Next?" test is one complete pass from the first ayah to
+   * the last ayah of the page. This pass must be done TOTAL_ROUNDS times
+   * before the student may proceed to voice recitation.
+   */
+  const TOTAL_ROUNDS = 10;
+
   const TikrarPage = {
     task: null,
     page: 0,
@@ -91,12 +100,13 @@
     loading: false,
     stage: 'ordering', // 'ordering' | 'reciting' | 'audit' | 'complete'
 
-    // "What Comes Next?" test ("ما الآية التي بعدها؟") — 10 questions per page
+    // "What Comes Next?" test ("ما الآية التي بعدها؟") — full page repeated 10 times
     orderingSteps: [],
     orderingIndex: 0,
     orderingAttempts: 0,
     orderingLocked: false,
     orderingChain: [],
+    roundsCompleted: 0,
 
     // Shared 30s per-verse challenge timer
     questionTimerId: null,
@@ -165,7 +175,7 @@
 
         // Initialize the timed "What comes after?" challenge
         this.orderingAttempts = 0;
-        this.startOrderingTest(false);
+        this.startOrderingTest(true, false);
         this.loading = false;
         this.paint();
       } catch (error) {
@@ -292,38 +302,26 @@
 
       this.questionTransitionId = setTimeout(() => {
         this.questionTransitionId = null;
-        this.startOrderingTest(true);
+        this.startOrderingTest(false, true);
       }, 750);
     },
 
     /* ---------------------------------------------------------------------
-     * "What Comes Next?" Test ("ما الآية التي بعدها؟") — 10 questions
+     * "What Comes Next?" Test ("ما الآية التي بعدها؟") — full page pass
      * ------------------------------------------------------------------ */
 
     buildSequenceSteps() {
       const verses = this.verses || [];
       if (verses.length < 2) return [];
 
-      // Build every forward transition, then draw exactly 10 questions from
-      // them: spreading evenly across the page when there are more, and
-      // cycling when the page has fewer transitions than the target.
+      // One round = every forward transition on the page, from the first ayah
+      // to the last. The student repeats this full pass TOTAL_ROUNDS times.
       const base = [];
       for (let i = 0; i < verses.length - 1; i++) {
         base.push({ anchor: verses[i], expected: verses[i + 1] });
       }
 
-      const target = 10;
-      const chosen = [];
-      if (base.length <= target) {
-        for (let i = 0; i < target; i++) chosen.push(base[i % base.length]);
-      } else {
-        for (let i = 0; i < target; i++) {
-          const idx = Math.round((i * (base.length - 1)) / (target - 1));
-          chosen.push(base[idx]);
-        }
-      }
-
-      return chosen.map((pair) => {
+      return base.map((pair) => {
         const pool = verses.filter((v) => v.key !== pair.anchor.key && v.key !== pair.expected.key);
         const distractors = shuffle(pool).slice(0, 3);
         const options = shuffle([pair.expected, ...distractors]).map((v) => ({
@@ -337,10 +335,11 @@
       });
     },
 
-    startOrderingTest(shouldPaint = true) {
+    startOrderingTest(resetRounds = false, shouldPaint = true) {
       this.clearChallengeTimers();
       this.stopAudio();
       this.cleanupRecording();
+      if (resetRounds) this.roundsCompleted = 0;
       this.orderingSteps = this.buildSequenceSteps();
       this.orderingIndex = 0;
       this.orderingLocked = false;
@@ -382,10 +381,37 @@
           this.questionTransitionId = null;
           this.orderingIndex += 1;
           this.orderingLocked = false;
-          if (this.orderingIndex >= this.orderingSteps.length && window.AudioEngine && typeof AudioEngine.playCelebration === 'function') {
-            AudioEngine.playCelebration();
+
+          if (this.orderingIndex >= this.orderingSteps.length) {
+            // Reached the last ayah — one full round is complete.
+            this.roundsCompleted += 1;
+            if (window.AudioEngine && typeof AudioEngine.playCelebration === 'function') {
+              AudioEngine.playCelebration();
+            }
+
+            if (this.roundsCompleted >= TOTAL_ROUNDS) {
+              // All 10 passes done — proceed to voice recitation.
+              showToast(
+                isEn
+                  ? `Completed all ${TOTAL_ROUNDS} passes! Proceeding to voice recitation.`
+                  : `أتممت جميع الجولات (${TOTAL_ROUNDS})! انتقال إلى التسميع الصوتي.`,
+                false
+              );
+              this.stage = 'reciting';
+              this.paint();
+            } else {
+              // Start the next round from the first ayah.
+              showToast(
+                isEn
+                  ? `Pass ${this.roundsCompleted} of ${TOTAL_ROUNDS} complete — starting the next pass.`
+                  : `أتممت الجولة ${this.roundsCompleted} من ${TOTAL_ROUNDS} — ابدأ الجولة التالية.`,
+                false
+              );
+              this.startOrderingTest(false, true);
+            }
+          } else {
+            this.paint();
           }
-          this.paint();
         }, 650);
       } else {
         this.orderingAttempts += 1;
@@ -416,7 +442,7 @@
 
         this.questionTransitionId = setTimeout(() => {
           this.questionTransitionId = null;
-          this.startOrderingTest(true);
+          this.startOrderingTest(false, true);
         }, 700);
       }
     },
@@ -871,7 +897,8 @@
         percent = 100;
       } else if (this.stage === 'ordering') {
         const oTotal = this.orderingSteps.length || 1;
-        percent = Math.round((this.orderingIndex / oTotal) * 70);
+        const roundProgress = this.roundsCompleted + Math.min(1, this.orderingIndex / oTotal);
+        percent = Math.round((roundProgress / TOTAL_ROUNDS) * 70);
       } else if (this.stage === 'reciting') {
         percent = 82;
       } else if (this.stage === 'audit') {
@@ -962,17 +989,17 @@
           <section class="consolidation-stage">
             <div class="consolidation-stage-head">
               <div>
-                <h2>${escHtml(isEn ? 'What Comes Next? Test Mastered!' : 'أتممت اختبار «ما الآية التي بعدها؟» بنجاح!')}</h2>
+                <h2>${escHtml(isEn ? 'What Comes Next? Pass Complete!' : 'أتممت جولة «ما الآية التي بعدها؟» بنجاح!')}</h2>
                 <p class="hint">${escHtml(isEn
-                  ? `You answered all ${totalLinks} questions within 30s each without errors.`
-                  : `أجبت عن جميع الأسئلة (${totalLinks}) خلال ٣٠ ثانية لكل سؤال دون أخطاء.`)}</p>
+                  ? `You completed pass ${this.roundsCompleted + 1} of ${TOTAL_ROUNDS}.`
+                  : `أتممت الجولة ${this.roundsCompleted + 1} من ${TOTAL_ROUNDS}.`)}</p>
               </div>
             </div>
 
             <div class="consolidation-success" style="padding:1.35rem 0.75rem; text-align:center;">
               <div class="consolidation-success-icon" style="background:#166534; color:#fff; width:52px; height:52px; font-size:1.8rem; border-radius:50%; display:inline-grid; place-items:center; margin-bottom:0.75rem;">✓</div>
               <h3 style="margin:0 0 0.35rem; color:#166534; font-size:1.22rem;">
-                ${escHtml(isEn ? `Completed all ${totalLinks} questions!` : `ما شاء الله! أتقنت ${totalLinks} سؤالاً متتالياً ✓`)}
+                ${escHtml(isEn ? `Pass ${this.roundsCompleted + 1} / ${TOTAL_ROUNDS} complete!` : `أتممت الجولة ${this.roundsCompleted + 1} / ${TOTAL_ROUNDS} ✓`)}
               </h3>
               ${attempts > 0 ? `
                 <p class="hint" style="margin:0 0 0.9rem; font-size:0.86rem;">
@@ -1020,8 +1047,8 @@
       const pct = Math.round((idx / totalLinks) * 100);
       const anchor = step.anchor;
       const hintText = isEn
-        ? 'You have 30 seconds per verse to pick what comes AFTER it. A wrong answer or timeout restarts from the first question!'
-        : 'لديك ٣٠ ثانية لكل آية لاختيار الآية التي بعدها. أي خطأ أو انتهاء للوقت يُعيد الاختبار من البداية تلقائياً!';
+        ? `Complete pass ${this.roundsCompleted + 1} of ${TOTAL_ROUNDS}. You have 30 seconds per verse to pick what comes AFTER it. A wrong answer or timeout restarts the current pass from the first verse!`
+        : `الجولة ${this.roundsCompleted + 1} من ${TOTAL_ROUNDS}. لديك ٣٠ ثانية لكل آية لاختيار الآية التي بعدها. أي خطأ أو انتهاء للوقت يُعيد الجولة الحالية من البداية تلقائياً!`;
 
       return `
         <section class="consolidation-stage">
@@ -1035,7 +1062,8 @@
           <div class="tikrar-timer-box">
             <div class="tikrar-timer-top">
               <span class="tikrar-timer-label">
-                ${escHtml(isEn ? `Question ${idx + 1} of ${totalLinks}` : `السؤال ${idx + 1} من ${totalLinks}`)}
+                ${escHtml(isEn ? `Pass ${this.roundsCompleted + 1} / ${TOTAL_ROUNDS}` : `الجولة ${this.roundsCompleted + 1} / ${TOTAL_ROUNDS}`)}
+                <em class="tikrar-attempt-chip">${escHtml(isEn ? `Q ${idx + 1}/${totalLinks}` : `س ${idx + 1}/${totalLinks}`)}</em>
                 ${attempts > 0 ? `<em class="tikrar-attempt-chip">${escHtml(isEn ? `Attempt ${attempts + 1}` : `المحاولة ${attempts + 1}`)}</em>` : ''}
               </span>
               <span class="tikrar-timer-pill" id="tikrar-timer-pill">
@@ -1329,7 +1357,7 @@
           this.stopAudio();
           this.cleanupRecording();
           if (target === 'ordering') {
-            this.startOrderingTest(true);
+            this.startOrderingTest(true, true);
           } else {
             this.stage = target;
             this.paint();
@@ -1344,7 +1372,7 @@
 
       const retryOrderingBtn = document.getElementById('btn-retry-ordering');
       if (retryOrderingBtn) {
-        retryOrderingBtn.addEventListener('click', () => this.startOrderingTest(true));
+        retryOrderingBtn.addEventListener('click', () => this.startOrderingTest(true, true));
       }
 
       const playForwardChainBtn = document.getElementById('btn-play-forward-chain');
