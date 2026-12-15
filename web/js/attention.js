@@ -43,6 +43,12 @@
       const res = await API.call('tasks/get_attention_pages.php');
       pendingPages = (res && (res.pending_pages || res.pending)) || [];
       completedPages = (res && (res.completed_pages || res.completed)) || [];
+      // Total mastered pages is returned separately because the list may be
+      // capped; fall back to the array length for older API responses.
+      const completedTotalRaw = res ? Number(res.completed_total) : NaN;
+      const completedTotal = Number.isFinite(completedTotalRaw) && completedTotalRaw >= 0
+        ? completedTotalRaw
+        : completedPages.length;
 
       // Update counters
       const pendingStat = document.getElementById('pending-stat-val');
@@ -51,9 +57,9 @@
       const tabCompCount = document.getElementById('tab-completed-count');
 
       if (pendingStat) pendingStat.textContent = String(pendingPages.length);
-      if (compStat) compStat.textContent = String(completedPages.length);
+      if (compStat) compStat.textContent = String(completedTotal);
       if (tabPendingCount) tabPendingCount.textContent = String(pendingPages.length);
-      if (tabCompCount) tabCompCount.textContent = String(completedPages.length);
+      if (tabCompCount) tabCompCount.textContent = String(completedTotal);
 
       renderPendingList(pendingPages);
       renderCompletedList(completedPages);

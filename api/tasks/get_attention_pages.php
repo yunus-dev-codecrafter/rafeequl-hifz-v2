@@ -81,12 +81,20 @@ try {
         }
     }
 
-    // Fetch recently completed pages (last 10)
+    // Count all mastered pages (the stat must not be capped by the list limit)
+    $countStmt = $pdo->prepare(
+        'SELECT COUNT(*) FROM `special_attention_pages`
+         WHERE `user_id` = :uid AND `status` = "COMPLETED"'
+    );
+    $countStmt->execute([':uid' => $userId]);
+    $completedTotal = (int) $countStmt->fetchColumn();
+
+    // Fetch all completed pages (newest first)
     $stmt = $pdo->prepare(
         'SELECT `id`, `page_number`, `source_task`, `status`, `completed_at`
          FROM `special_attention_pages`
          WHERE `user_id` = :uid AND `status` = "COMPLETED"
-         ORDER BY `completed_at` DESC LIMIT 10'
+         ORDER BY `completed_at` DESC, `id` DESC'
     );
     $stmt->execute([':uid' => $userId]);
     $completedPages = $stmt->fetchAll(PDO::FETCH_ASSOC);
@@ -158,6 +166,7 @@ try {
         'count'           => count($formattedPending),
         'pending'         => $formattedPending,
         'completed'       => $formattedCompleted,
+        'completed_total' => $completedTotal,
         'pending_pages'   => $formattedPending,
         'completed_pages' => $formattedCompleted,
     ]);
