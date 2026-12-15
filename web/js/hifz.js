@@ -523,11 +523,15 @@
       }
 
       if (this.isSpecialAttention) {
-        // Quiz first (5 rounds), then 5-run off-head consolidation ladder.
+        // Quiz first (5 rounds, shown as 5 circles), then the 5-run ladder.
         this.state.verses = new Array(total).fill(1);
         if (!this.state.complete) {
+          // A one-verse page has no "what comes next?" pairs, so skip the quiz.
+          if (total < 2) this.state.attn_quiz_rounds = 5;
           const quizRounds = Math.max(0, Math.min(5, Number(this.state.attn_quiz_rounds) || 0));
           const reps = Math.max(0, Math.min(5, Number(this.state.attn_reps) || 0));
+          // Restore the live circle count so a reload does not wipe the 5 circles.
+          this.quizRoundsCompleted = quizRounds;
           if (quizRounds < 5) {
             this.state.substage = 'attention_quiz';
           } else {
@@ -1008,19 +1012,19 @@
           this.quizIndex += 1;
           this.quizLocked = false;
           if (this.quizIndex >= this.quizSteps.length) {
-            // Completed one full round
+            // Completed one full round — persist it so the circles survive a reload.
             this.quizRoundsCompleted += 1;
+            this.state.attn_quiz_rounds = Math.min(this.QUIZ_TOTAL_ROUNDS, this.quizRoundsCompleted);
             if (window.AudioEngine && typeof AudioEngine.playCelebration === 'function') AudioEngine.playCelebration();
             if (this.quizRoundsCompleted >= this.QUIZ_TOTAL_ROUNDS) {
               // All 5 rounds done — advance to ladder
-              if (!this.state.attn_quiz_rounds || this.state.attn_quiz_rounds < 5) {
-                this.state.attn_quiz_rounds = 5;
-              }
+              this.state.attn_quiz_rounds = this.QUIZ_TOTAL_ROUNDS;
               this.state.substage = 'attention_ladder';
               this.persistNow();
               showToast(isEn ? '🎉 All 5 quiz rounds done! Starting the consolidation ladder.' : '🎉 أتممت ٥ جولات اختبار! بدء سُلّم التثبيت.', false);
               this.paint();
             } else {
+              this.persistNow();
               showToast(
                 isEn
                   ? `Round ${this.quizRoundsCompleted} of ${this.QUIZ_TOTAL_ROUNDS} done — next round!`
@@ -1918,11 +1922,15 @@
       const isFinal = substage === 'final_recording' || substage === 'final_review';
       const isTafsir = substage === 'final_tafsir';
       const isLadder = substage === 'attention_ladder';
+      const isQuiz = substage === 'attention_quiz';
       const attnReps = this.state ? Math.max(0, Math.min(5, Number(this.state.attn_reps) || 0)) : 0;
+      const quizStepNum = Math.min(5, (this.quizRoundsCompleted || 0) + 1);
       const currentIdx = this.state ? this.state.current : Math.max(0, stats.totalVerses - 1);
       const stepText = isDoneAll
         ? (isEn ? 'Page Mastered ✓' : 'أُتقنت الصفحة ✓')
-        : (isLadder || (this.isSpecialAttention && isFinal))
+        : isQuiz
+          ? (isEn ? `What Comes Next? · Round ${quizStepNum} of 5` : `اختبار ما الآية التي بعدها؟ · الجولة ${hifzFormatNum(quizStepNum)} من ٥`)
+          : (isLadder || (this.isSpecialAttention && isFinal))
           ? (isEn ? `Consolidation Run ${Math.min(5, attnReps + 1)} of 5` : `التثبيت المتدرج: الجولة ${hifzFormatNum(Math.min(5, attnReps + 1))} من ٥`)
           : isTafsir
             ? (isEn ? 'Tafsir & Lessons' : 'تفسير الصفحة والدروس المستفادة')
@@ -1975,10 +1983,11 @@
 
       if (this.isSpecialAttention) {
         const attnSteps = [
+          { label: isEn ? 'What Comes Next? Quiz' : 'اختبار ما بعد الآية' },
           { label: isEn ? '5x Consolidation Ladder' : 'التثبيت المتدرج ٥×' },
           { label: isEn ? 'Mastery' : 'الإتقان والتخرّج' },
         ];
-        const attnIdx = 0;
+        const attnIdx = sub === 'attention_quiz' ? 0 : 1;
         return `
           <nav class="hifz-phase-stepper is-attention-stepper" aria-label="${hifzEsc(isEn ? 'Consolidation steps' : 'مراحل التثبيت')}">
             ${attnSteps.map((s, idx) => {
