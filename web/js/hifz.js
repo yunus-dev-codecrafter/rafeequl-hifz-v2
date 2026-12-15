@@ -231,6 +231,9 @@
     recordingSession: 0,
     playbackRate: 1,
     _waveCtrl: null,
+    MAX_RECORDING_SECONDS: 135,
+    autoStoppedAtLimit: false,
+    recordingLimitTimerId: null,
 
     // Qari audio playback
     audio: null,
@@ -766,6 +769,7 @@
 
     cleanupRecording() {
       this.recordingSession += 1;
+      this.clearLimitTimer();
       this.stopWaveformVisualizer();
       if (this.stopWatchdogTimer) {
         clearTimeout(this.stopWatchdogTimer);
@@ -844,11 +848,13 @@
           if (this.pauseStartedAt > 0) this.pausedAccumulatedMs += Math.max(0, Date.now() - this.pauseStartedAt);
           this.pauseStartedAt = 0;
           this.recordingPaused = false;
+          if (this.isSpecialAttention) this.scheduleLimitTimer();
           showToast(isEn ? 'Recording resumed ▶️' : 'تمت متابعة التسجيل في نفس المحاولة ▶️', false);
         } else {
           if (this.mediaRecorder.state === 'recording') this.mediaRecorder.pause();
           this.pauseStartedAt = Date.now();
           this.recordingPaused = true;
+          this.clearLimitTimer();
           showToast(isEn ? 'Recording paused ⏸️' : 'تم إيقاف التسجيل مؤقتاً ⏸️', false);
         }
         if (window.StudioRecorderUI && typeof StudioRecorderUI.updateActiveConsoleDom === 'function') {
@@ -875,6 +881,33 @@
       });
     },
 
+    clearLimitTimer() {
+      if (this.recordingLimitTimerId) {
+        clearTimeout(this.recordingLimitTimerId);
+        this.recordingLimitTimerId = null;
+      }
+    },
+
+    scheduleLimitTimer() {
+      this.clearLimitTimer();
+      if (!this.isSpecialAttention || !this.recording || this.recordingPaused) return;
+      const maxMs = this.MAX_RECORDING_SECONDS * 1000;
+      const remainingMs = Math.max(0, maxMs - this.getElapsedRecordingMs());
+      const session = this.recordingSession;
+      this.recordingLimitTimerId = setTimeout(() => {
+        this.recordingLimitTimerId = null;
+        if (session === this.recordingSession && this.recording && !this.recordingPaused) {
+          this.stopRecording(true);
+        }
+      }, remainingMs);
+    },
+
+    getElapsedRecordingMs() {
+      if (!this.recordingStartTime) return 0;
+      const endRef = this.recordingPaused ? (this.pauseStartedAt || Date.now()) : Date.now();
+      return Math.max(0, endRef - this.recordingStartTime - this.pausedAccumulatedMs);
+    },
+
     async startRecording() {
       if (this.recording || this.recordingPending) return;
       if (!this.isRecordingSupported()) {
@@ -883,6 +916,7 @@
       }
       this.stopAudio();
       this.cleanupRecording();
+      this.autoStoppedAtLimit = false;
 
       const session = this.recordingSession;
       this.recordingPending = true;
@@ -962,6 +996,15 @@
         this.pausedAccumulatedMs = 0;
         this.pauseStartedAt = 0;
         // On stop recording: verse pops up immediately and audio auto-plays
+        if (this.autoStoppedAtLimit && this.isSpecialAttention) {
+          const isEnFin = hifzIsEnglish();
+          showToast(
+            isEnFin
+              ? '⏱️ 02:15 limit reached — recording stopped automatically for Mushaf review.'
+              : '⏱️ انتهى وقت المحاولة (٠٢:١٥) — تم إيقاف التسجيل تلقائياً للمطابقة مع المصحف.',
+            false
+          );
+        }
         this.applyRecordingResult(isFinal);
 
         this.persistNow();
@@ -1011,7 +1054,12 @@
       this.paint();
       this.startWaveformVisualizer(stream);
 
+      if (this.isSpecialAttention) {
+        this.scheduleLimitTimer();
+      }
+
       if (this.recordingTimerId) clearInterval(this.recordingTimerId);
+      const maxSec = this.isSpecialAttention ? this.MAX_RECORDING_SECONDS : 0;
       this.recordingTimerId = setInterval(() => {
         const elapsed = this.getElapsedRecordingSeconds();
         const m = Math.floor(elapsed / 60);
@@ -1019,13 +1067,34 @@
         const timerEl = document.getElementById('stage-recording-timer') || document.getElementById('recording-timer');
         if (timerEl) {
           timerEl.textContent = String(m).padStart(2, '0') + ':' + String(s).padStart(2, '0');
+          if (maxSec > 0) {
+            timerEl.classList.toggle('is-warning-limit', (maxSec - elapsed) <= 15);
+          }
+        }
+        if (maxSec > 0) {
+          const remaining = Math.max(0, maxSec - elapsed);
+          const limitEl = document.getElementById('stage-recording-limit');
+          if (limitEl) {
+            const isEnTick = hifzIsEnglish();
+            const remStr = window.StudioRecorderUI ? StudioRecorderUI.formatTimer(remaining) : (String(Math.floor(remaining / 60)).padStart(2, '0') + ':' + String(remaining % 60).padStart(2, '0'));
+            const maxStr = window.StudioRecorderUI ? StudioRecorderUI.formatTimer(maxSec) : '02:15';
+            limitEl.textContent = isEnTick
+              ? `⏱️ Limit: ${maxStr} · Remaining: ${remStr}`
+              : `⏱️ الحد الأقصى: ${maxStr} · المتبقي: ${remStr}`;
+            limitEl.classList.toggle('is-warning-limit', remaining <= 15);
+          }
+          if (elapsed >= maxSec && this.recording && !this.recordingPaused) {
+            this.stopRecording(true);
+          }
         }
       }, 250);
     },
 
-    stopRecording() {
+    stopRecording(isAutoLimit = false) {
       if (this.recordingStopping) return;
+      this.autoStoppedAtLimit = !!isAutoLimit;
       this.recordingStopping = true;
+      this.clearLimitTimer();
       this.stopWaveformVisualizer();
       if (this.recordingTimerId) {
         clearInterval(this.recordingTimerId);
@@ -1810,9 +1879,19 @@
         const pauseNote = isEn ? 'Pause anytime during interruptions without losing progress.' : 'يمكنك الإيقاف المؤقت عند أي انشغال ثم المتابعة في نفس التسجيل';
 
         if (window.StudioRecorderUI && typeof StudioRecorderUI.renderActiveConsole === 'function') {
+          const attnMaxSec = this.isSpecialAttention ? this.MAX_RECORDING_SECONDS : 0;
+          const attnElapsed = this.getElapsedRecordingSeconds();
+          const attnRemaining = attnMaxSec > 0 ? Math.max(0, attnMaxSec - attnElapsed) : 0;
+          const attnLimitText = attnMaxSec > 0
+            ? (isEn
+                ? `⏱️ Limit: ${StudioRecorderUI.formatTimer(attnMaxSec)} · Remaining: ${StudioRecorderUI.formatTimer(attnRemaining)}`
+                : `⏱️ الحد الأقصى: ${StudioRecorderUI.formatTimer(attnMaxSec)} · المتبقي: ${StudioRecorderUI.formatTimer(attnRemaining)}`)
+            : '';
           return StudioRecorderUI.renderActiveConsole({
             paused: this.recordingPaused,
-            elapsedSeconds: this.getElapsedRecordingSeconds(),
+            elapsedSeconds: attnElapsed,
+            maxSeconds: attnMaxSec,
+            limitText: attnLimitText,
             statusText,
             pagePillText: pillLabel,
             pauseLabel,
@@ -1908,7 +1987,19 @@
         </button>`;
 
       if (window.StudioRecorderUI && typeof StudioRecorderUI.renderPlaybackCard === 'function') {
-        return StudioRecorderUI.renderPlaybackCard({
+        const isEnAudit = hifzIsEnglish();
+        const autoStopBannerHtml = (this.autoStoppedAtLimit && this.isSpecialAttention)
+          ? `<div class="studio-autostop-banner" role="status">
+               <span class="studio-autostop-icon">⏱️</span>
+               <div class="studio-autostop-copy">
+                 <strong>${isEnAudit ? 'Time limit reached (02:15)' : 'انتهى الحد الزمني للمحاولة (٠٢:١٥)'}</strong>
+                 <span>${isEnAudit
+                   ? 'Recording stopped automatically — listen and audit with the Mushaf below.'
+                   : 'تم إيقاف التسجيل تلقائياً — استمع وطابق مع المصحف أدناه.'}</span>
+               </div>
+             </div>`
+          : '';
+        return autoStopBannerHtml + StudioRecorderUI.renderPlaybackCard({
           title: hifzT('page_my_recording_label', {}, 'تسجيل تلاوتك:'),
           url: this.recordedAudioUrl,
           audioId: 'recorded-audio',
