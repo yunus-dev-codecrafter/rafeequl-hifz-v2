@@ -853,7 +853,7 @@ try {
             'warning_level'          => $tafreetAudit['warning_level'],
             'new_penalties'          => $tafreetAudit['new_penalties'],
             'clean_streak'           => (int) ($tafreetAudit['clean_streak'] ?? 0),
-            'clean_streak_target'    => 10,
+            'clean_streak_target'    => RH_CLEAN_STREAK_TARGET,
             'total_redeemed'         => (int) ($tafreetAudit['total_redeemed'] ?? 0),
             'just_redeemed'          => !empty($tafreetAudit['just_redeemed']),
             'redeemed_missed_date'   => $tafreetAudit['redeemed_missed_date'] ?? null,

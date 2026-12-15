@@ -1881,18 +1881,21 @@ function renderDashboardUI() {
   const tafreetVal = document.getElementById('stat-tafreet');
   const tafreetSub = document.getElementById('stat-tafreet-sub');
   const tafreetData = sharedState.tafreet || {};
-  const tafreetCount = Number(tafreetData.count || (user.tafreet_count || 0));
-  const cleanStreak = Number(tafreetData.clean_streak || (user.clean_streak_days || 0));
-  const totalRedeemed = Number(tafreetData.total_redeemed || (user.total_tafreet_redeemed || 0));
+  const tafreetCount = Number(tafreetData.count ?? user.tafreet_count ?? 0);
+  const cleanStreak = Number(tafreetData.clean_streak ?? user.clean_streak_days ?? 0);
+  const cleanStreakTarget = Number(tafreetData.clean_streak_target) || 7;
+  const cleanStreakShown = Math.min(cleanStreak, cleanStreakTarget);
+  const cleanStreakPct = Math.min(100, Math.max(0, Math.round((cleanStreakShown / cleanStreakTarget) * 100)));
+  const totalRedeemed = Number(tafreetData.total_redeemed ?? user.total_tafreet_redeemed ?? 0);
 
   if (tafreetVal) {
     tafreetVal.textContent = `${tafreetCount} / 25`;
   }
   if (tafreetSub) {
     if (tafreetCount > 0) {
-      tafreetSub.textContent = `⚔️ محو التفريط: ${cleanStreak} / 10 أيام`;
+      tafreetSub.textContent = `⚔️ محو التفريط: ${cleanStreakShown} / ${cleanStreakTarget} أيام`;
     } else {
-      tafreetSub.textContent = `🛡️ درع الالتزام: ${cleanStreak} / 10 أيام`;
+      tafreetSub.textContent = `🛡️ درع الالتزام: ${cleanStreakShown} / ${cleanStreakTarget} أيام`;
     }
   }
 
@@ -1902,14 +1905,13 @@ function renderDashboardUI() {
   const recoveryRem = document.getElementById('recovery-remaining-text');
   const recoveryRed = document.getElementById('recovery-redeemed-text');
   if (recoveryBadge) {
-    recoveryBadge.textContent = `${cleanStreak} / 10 أيام`;
+    recoveryBadge.textContent = `${cleanStreakShown} / ${cleanStreakTarget} أيام`;
   }
   if (recoveryFill) {
-    const pct = Math.min(100, Math.max(0, cleanStreak * 10));
-    recoveryFill.style.width = `${pct}%`;
+    recoveryFill.style.width = `${cleanStreakPct}%`;
   }
   if (recoveryRem) {
-    const rem = Math.max(0, 10 - cleanStreak);
+    const rem = Math.max(0, cleanStreakTarget - cleanStreakShown);
     recoveryRem.textContent = rem > 0
       ? `المتبقي لمحو يوم تفريط: ${rem} أيام متتالية`
       : 'اكتملت السلسلة! يتم محو يوم تفريط الآن.';
@@ -1924,7 +1926,7 @@ function renderDashboardUI() {
     if (window.AudioEngine && typeof AudioEngine.playCelebration === 'function') {
       AudioEngine.playCelebration();
     }
-    showToast('🎉 مبارك! أتممتَ ١٠ أيام متتالية دون تفريط، وتم محو يوم تفريط قديم من رصيدك بنجاح! استمر في إحسانك 🌟');
+    showToast(`🎉 مبارك! أتممتَ ${cleanStreakTarget} أيام متتالية دون تفريط، وتم محو يوم تفريط قديم من رصيدك بنجاح! استمر في إحسانك 🌟`);
   }
 
   // Render Tafreet Warning Banners
@@ -1936,14 +1938,14 @@ function renderDashboardUI() {
     const recoverySnippet = tafreetCount > 0 ? `
       <div style="margin-top:0.6rem; padding:0.5rem 0.75rem; background:rgba(255,255,255,0.7); border-radius:8px; border:1px solid rgba(0,0,0,0.06);">
         <div style="display:flex; justify-content:space-between; font-size:0.82rem; font-weight:600; margin-bottom:0.25rem;">
-          <span>⚔️ محو التفريط بالالتزام (سلسلة ١٠ أيام):</span>
-          <span style="color:#059669; font-weight:700;">${cleanStreak} / 10 أيام متتالية</span>
+          <span>⚔️ محو التفريط بالالتزام (سلسلة ${cleanStreakTarget} أيام):</span>
+          <span style="color:#059669; font-weight:700;">${cleanStreakShown} / ${cleanStreakTarget} أيام متتالية</span>
         </div>
         <div style="background:rgba(0,0,0,0.08); border-radius:4px; height:6px; overflow:hidden;">
-          <div style="background:#10b981; width:${cleanStreak * 10}%; height:100%;"></div>
+          <div style="background:#10b981; width:${cleanStreakPct}%; height:100%;"></div>
         </div>
         <div style="font-size:0.75rem; color:#6b7280; margin-top:0.25rem;">
-          أنجز ١٠ أيام متتالية دون تفريط لمحو يوم تفريط مسجل وتخفيض رصيدك!
+          أنجز ${cleanStreakTarget} أيام متتالية دون تفريط لمحو يوم تفريط مسجل وتخفيض رصيدك!
         </div>
       </div>
     ` : '';
@@ -4886,9 +4888,10 @@ function renderActivePageStage(taskType, task, activePage) {
         }
 
         if (res.recovery && res.recovery.just_redeemed) {
+          const redeemedTarget = Number(res.recovery.clean_streak_target) || 7;
           setTimeout(() => {
             AudioEngine.playCelebration();
-            showToast('🛡️ إنجاز عظيم! أتممتَ ١٠ أيام متتالية دون تفريط، وتم محو يوم تفريط مسجل من رصيدك بنجاح! 🎉');
+            showToast(`🛡️ إنجاز عظيم! أتممتَ ${redeemedTarget} أيام متتالية دون تفريط، وتم محو يوم تفريط مسجل من رصيدك بنجاح! 🎉`);
           }, 1500);
         }
 

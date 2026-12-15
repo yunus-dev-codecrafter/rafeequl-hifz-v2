@@ -10,7 +10,28 @@ declare(strict_types=1);
  *   3. At 25 missed days, the student's account is permanently deleted.
  *   4. A student can schedule up to 30 days of planned absence.
  *   5. During planned absence, Hifz Jadid & Tikrar Ams are paused, while Rabt & Muraja'ah continue.
+ *   6. A clean streak of RH_CLEAN_STREAK_TARGET consecutive days redeems (erases) one strike.
  */
+
+/**
+ * Number of consecutive clean days required to redeem one يوم تفريط strike.
+ * 7 = one full week of consistency. Single source of truth for the whole system.
+ */
+if (!defined('RH_CLEAN_STREAK_TARGET')) {
+    define('RH_CLEAN_STREAK_TARGET', 7);
+}
+
+/**
+ * Clamp a stored streak value into the valid 0..(TARGET-1) range.
+ * Needed because the target may be lowered on an existing database (e.g. 10 -> 7),
+ * where stored values above the new cap would otherwise cause an instant free redemption.
+ */
+if (!function_exists('rh_clamp_clean_streak')) {
+    function rh_clamp_clean_streak(int $stored): int
+    {
+        return max(0, min($stored, RH_CLEAN_STREAK_TARGET - 1));
+    }
+}
 
 if (!function_exists('rh_today')) {
     function rh_today(?int $timestamp = null): string
@@ -135,14 +156,14 @@ if (!function_exists('rh_tafreet_ensure_schema')) {
 
 if (!function_exists('rh_process_tafreet_recovery')) {
     /**
-     * Record a completed day towards the 10-day clean streak and redeem a Tafreet strike if eligible.
+     * Record a completed day towards the clean streak and redeem a Tafreet strike if eligible.
      *
      * Rules:
      *   - Every clean completed task day adds 1 to clean_streak_days.
-     *   - When clean_streak_days reaches 10:
+     *   - When clean_streak_days reaches RH_CLEAN_STREAK_TARGET (7):
      *       * If user has any Tafreet strikes (tafreet_count > 0), the oldest strike is erased from tafreet_logs!
      *       * tafreet_count decreases by 1, and total_tafreet_redeemed increments by 1.
-     *       * clean_streak_days resets to 0 to begin building the next 10-day redemption cycle.
+     *       * clean_streak_days drops by the target amount to begin the next redemption cycle.
      *   - Incurring a Tafreet strike immediately breaks the streak (resets to 0).
      *
      * @return array{
@@ -160,7 +181,7 @@ if (!function_exists('rh_process_tafreet_recovery')) {
 
         $default = [
             'clean_streak'         => 0,
-            'clean_streak_target'  => 10,
+            'clean_streak_target'  => RH_CLEAN_STREAK_TARGET,
             'total_redeemed'       => 0,
             'just_redeemed'        => false,
             'redeemed_missed_date' => null,
@@ -181,7 +202,7 @@ if (!function_exists('rh_process_tafreet_recovery')) {
                 return $default;
             }
 
-            $currentStreak = (int) $user['clean_streak_days'];
+            $currentStreak = rh_clamp_clean_streak((int) $user['clean_streak_days']);
             $totalRedeemed = (int) $user['total_tafreet_redeemed'];
             $lastStreakDate = $user['last_streak_completed_date'] ? (string) $user['last_streak_completed_date'] : null;
 
@@ -194,7 +215,7 @@ if (!function_exists('rh_process_tafreet_recovery')) {
             if ($lastStreakDate === $completedDate) {
                 return [
                     'clean_streak'         => $currentStreak,
-                    'clean_streak_target'  => 10,
+                    'clean_streak_target'  => RH_CLEAN_STREAK_TARGET,
                     'total_redeemed'       => $totalRedeemed,
                     'just_redeemed'        => false,
                     'redeemed_missed_date' => null,
@@ -207,8 +228,8 @@ if (!function_exists('rh_process_tafreet_recovery')) {
             $justRedeemed = false;
             $redeemedDate = null;
 
-            if ($newStreak >= 10) {
-                // 10 consecutive clean days achieved!
+            if ($newStreak >= RH_CLEAN_STREAK_TARGET) {
+                // A full clean streak was achieved!
                 if ($currentTafreetCount > 0) {
                     // Erase the oldest Tafreet strike
                     $oldestStmt = $pdo->prepare(
@@ -231,15 +252,15 @@ if (!function_exists('rh_process_tafreet_recovery')) {
                         try {
                             $insRed = $pdo->prepare(
                                 'INSERT INTO `tafreet_redemptions` (`user_id`, `redeemed_missed_date`, `streak_achieved`)
-                                 VALUES (:u, :d, 10)'
+                                 VALUES (:u, :d, :tgt)'
                             );
-                            $insRed->execute([':u' => $userId, ':d' => $redeemedDate]);
+                            $insRed->execute([':u' => $userId, ':d' => $redeemedDate, ':tgt' => RH_CLEAN_STREAK_TARGET]);
                         } catch (Throwable $t) {}
 
                         $currentTafreetCount = max(0, $currentTafreetCount - 1);
                         $totalRedeemed++;
                         $justRedeemed = true;
-                        $newStreak = max(0, $newStreak - 10);
+                        $newStreak = max(0, $newStreak - RH_CLEAN_STREAK_TARGET);
                     }
                 } else {
                     // User already has 0 strikes; reset for next cycle of excellence
@@ -266,7 +287,7 @@ if (!function_exists('rh_process_tafreet_recovery')) {
 
             return [
                 'clean_streak'         => $newStreak,
-                'clean_streak_target'  => 10,
+                'clean_streak_target'  => RH_CLEAN_STREAK_TARGET,
                 'total_redeemed'       => $totalRedeemed,
                 'just_redeemed'        => $justRedeemed,
                 'redeemed_missed_date' => $redeemedDate,
@@ -309,7 +330,7 @@ if (!function_exists('rh_evaluate_tafreet')) {
             'new_penalties'        => 0,
             'max'                  => 25,
             'clean_streak'         => 0,
-            'clean_streak_target'  => 10,
+            'clean_streak_target'  => RH_CLEAN_STREAK_TARGET,
             'total_redeemed'       => 0,
             'just_redeemed'        => false,
             'redeemed_missed_date' => null,
@@ -329,7 +350,7 @@ if (!function_exists('rh_evaluate_tafreet')) {
                 return $defaultResult;
             }
 
-            $currentStreak = (int) $user['clean_streak_days'];
+            $currentStreak = rh_clamp_clean_streak((int) $user['clean_streak_days']);
             $totalRedeemed = (int) $user['total_tafreet_redeemed'];
             $justRedeemed  = false;
             $redeemedDate  = null;
@@ -431,7 +452,7 @@ if (!function_exists('rh_evaluate_tafreet')) {
                     'new_penalties'        => 0,
                     'max'                  => 25,
                     'clean_streak'         => $currentStreak,
-                    'clean_streak_target'  => 10,
+                    'clean_streak_target'  => RH_CLEAN_STREAK_TARGET,
                     'total_redeemed'       => $totalRedeemed,
                     'just_redeemed'        => false,
                     'redeemed_missed_date' => null,
@@ -640,7 +661,7 @@ if (!function_exists('rh_evaluate_tafreet')) {
                 'new_penalties'        => $newPenalties,
                 'max'                  => 25,
                 'clean_streak'         => $currentStreak,
-                'clean_streak_target'  => 10,
+                'clean_streak_target'  => RH_CLEAN_STREAK_TARGET,
                 'total_redeemed'       => $totalRedeemed,
                 'just_redeemed'        => $justRedeemed,
                 'redeemed_missed_date' => $redeemedDate,
