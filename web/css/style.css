@@ -10948,3 +10948,63 @@ body.focus-mode .hifz-phase-stepper {
   border-color: rgba(251, 113, 133, 0.45) !important;
   color: #fda4af !important;
 }
+
+/* =========================================================
+   Special Attention Quiz — 5 Round Circles
+   ========================================================= */
+.attn-quiz-circles-row {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.6rem;
+  margin: 0.9rem 0 0.5rem;
+  flex-wrap: wrap;
+}
+
+.attn-quiz-circle {
+  width: 2.4rem;
+  height: 2.4rem;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.95rem;
+  font-weight: 800;
+  border: 2.5px solid var(--line, #e2e8f0);
+  background: var(--card, #ffffff);
+  color: var(--muted, #64748b);
+  transition: background 0.2s, border-color 0.2s, color 0.2s, transform 0.2s;
+}
+
+.attn-quiz-circle.is-done {
+  background: #10b981;
+  border-color: #059669;
+  color: #fff;
+  transform: scale(1.05);
+}
+
+.attn-quiz-circle.is-active {
+  background: #d97706;
+  border-color: #b45309;
+  color: #fff;
+  box-shadow: 0 0 0 4px rgba(217, 119, 6, 0.18);
+  transform: scale(1.1);
+}
+
+[data-theme="dark"] .attn-quiz-circle {
+  background: rgba(255,255,255,0.05);
+  border-color: rgba(255,255,255,0.15);
+  color: #94a3b8;
+}
+
+[data-theme="dark"] .attn-quiz-circle.is-done {
+  background: #059669;
+  border-color: #047857;
+  color: #fff;
+}
+
+[data-theme="dark"] .attn-quiz-circle.is-active {
+  background: #b45309;
+  border-color: #92400e;
+  color: #fff;
+}

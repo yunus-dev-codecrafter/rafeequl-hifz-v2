@@ -80,10 +80,11 @@
       verses: Array(total).fill(0),
       final_pass: 0,
       current: 0,
-      substage: 'memorize', // 'memorize' | 'recording' | 'review' | 'attention_ladder' | 'final_recording' | 'final_review' | 'attention_bridge' | 'final_tafsir' | 'complete'
+      substage: 'memorize', // 'memorize' | 'recording' | 'review' | 'attention_quiz' | 'attention_ladder' | 'final_recording' | 'final_review' | 'attention_bridge' | 'final_tafsir' | 'complete'
       complete: false,
       lessons: '',
       attn_reps: 0,
+      attn_quiz_rounds: 0,
       attn_bridge_done: false,
       // Backward-compatible fields:
       reps: Array(total).fill(0),
@@ -102,6 +103,7 @@
     }
     score += (Number(state.final_pass || state.page_pass) >= 1 ? 100 : 0);
     score += Math.max(0, Math.min(5, Number(state.attn_reps) || 0)) * 60;
+    score += Math.max(0, Math.min(5, Number(state.attn_quiz_rounds) || 0)) * 20;
     if (state.attn_bridge_done) score += 120;
     if (state.substage === 'final_tafsir' || state.substage === 'attention_bridge') score += 250;
     if (state.lessons && String(state.lessons).trim()) score += Math.min(200, String(state.lessons).trim().length);
@@ -122,28 +124,29 @@
       const allVersesDone = verses.length > 0 && verses.every((v) => v === 1);
       const attnReps = Math.max(0, Math.min(5, Number(raw.attn_reps) || 0));
       const attnBridgeDone = !!raw.attn_bridge_done;
+      const attnQuizRounds = Math.max(0, Math.min(5, Number(raw.attn_quiz_rounds) || 0));
       const hasHybridFields = raw.attn_reps !== undefined || raw.attn_bridge_done !== undefined;
       const isComplete = isAttention && hasHybridFields
         ? (!!raw.complete && allVersesDone && attnReps >= 5)
         : (!!raw.complete && allVersesDone && finalPass >= 1);
       const validSubstages = [
         'memorize', 'recording', 'review',
-        'attention_ladder', 'final_recording', 'final_review',
+        'attention_quiz', 'attention_ladder', 'final_recording', 'final_review',
         'attention_bridge', 'final_tafsir', 'complete',
       ];
       let substage = validSubstages.includes(raw.substage) ? raw.substage : 'memorize';
       if (isComplete) {
         substage = 'complete';
       } else if (isAttention) {
-        // Ladder-only protocol: the page is driven purely by the 5-run off-head
-        // consolidation ladder (no per-verse repair, no boundary bridge).
-        if (attnReps >= 3) {
+        // Quiz first (5 rounds), then 5-run off-head consolidation ladder.
+        if (attnQuizRounds < 5) {
+          substage = 'attention_quiz';
+        } else if (attnReps >= 3) {
           substage = 'final_recording';
         } else {
           substage = 'attention_ladder';
         }
       } else if (allVersesDone && finalPass >= 1 && substage === 'final_review') {
-        // A finished final recitation waits for the tafsir/lessons gate.
         substage = 'final_tafsir';
       }
 
@@ -157,6 +160,7 @@
         complete: isComplete,
         lessons: typeof raw.lessons === 'string' ? raw.lessons.slice(0, 4000) : '',
         attn_reps: attnReps,
+        attn_quiz_rounds: attnQuizRounds,
         attn_bridge_done: attnBridgeDone,
         reps: verses.map((v) => (v ? 20 : 0)),
         links: verses.map((v, i) => (i > 0 && v ? 20 : 0)),
@@ -243,6 +247,16 @@
     isSpecialAttention: false,
     containerId: 'task-content',
     onCompleteCallback: null,
+
+    // "ما الآية التي بعدها؟" quiz state (Special Attention only)
+    quizSteps: [],
+    quizIndex: 0,
+    quizRoundsCompleted: 0,
+    quizLocked: false,
+    quizChain: [],
+    quizTimerId: null,
+    quizTransitionId: null,
+    quizDeadline: 0,
 
     getContainer() {
       return document.getElementById(this.containerId || 'task-content');
@@ -509,12 +523,16 @@
       }
 
       if (this.isSpecialAttention) {
-        // Ladder-only: treat the whole page as one unit and enter the off-head
-        // consolidation ladder directly (no per-verse repair, no boundary bridge).
+        // Quiz first (5 rounds), then 5-run off-head consolidation ladder.
         this.state.verses = new Array(total).fill(1);
         if (!this.state.complete) {
+          const quizRounds = Math.max(0, Math.min(5, Number(this.state.attn_quiz_rounds) || 0));
           const reps = Math.max(0, Math.min(5, Number(this.state.attn_reps) || 0));
-          this.state.substage = reps >= 3 ? 'final_recording' : 'attention_ladder';
+          if (quizRounds < 5) {
+            this.state.substage = 'attention_quiz';
+          } else {
+            this.state.substage = reps >= 3 ? 'final_recording' : 'attention_ladder';
+          }
         }
       }
 
@@ -879,6 +897,257 @@
       document.querySelectorAll('[data-stage-speed]').forEach((btn) => {
         btn.classList.toggle('active', Number(btn.dataset.stageSpeed) === num);
       });
+    },
+
+    /* ------------------------------------------------------------------ */
+    /*  "ما الآية التي بعدها؟" Quiz Engine (Special Attention, 5 rounds)  */
+    /* ------------------------------------------------------------------ */
+
+    QUIZ_TOTAL_ROUNDS: 5,
+    QUIZ_TIME_LIMIT_MS: 30000,
+
+    clearQuizTimers() {
+      if (this.quizTimerId) { clearInterval(this.quizTimerId); this.quizTimerId = null; }
+      if (this.quizTransitionId) { clearTimeout(this.quizTransitionId); this.quizTransitionId = null; }
+    },
+
+    buildQuizSteps() {
+      const verses = this.verses || [];
+      if (verses.length < 2) return [];
+      const base = [];
+      for (let i = 0; i < verses.length - 1; i++) {
+        base.push({ anchor: verses[i], expected: verses[i + 1] });
+      }
+      return base.map((pair) => {
+        const pool = verses.filter((v) => v.key !== pair.anchor.key && v.key !== pair.expected.key);
+        const distractors = pool.slice().sort(() => Math.random() - 0.5).slice(0, 3);
+        const options = [pair.expected, ...distractors].sort(() => Math.random() - 0.5).map((v) => ({
+          key: v.key,
+          text: v.text,
+          surahName: v.surahName,
+          ayah: v.ayah,
+          isCorrect: v.key === pair.expected.key,
+        }));
+        return { anchor: pair.anchor, expected: pair.expected, options };
+      });
+    },
+
+    startQuizRound(resetRounds = false) {
+      this.clearQuizTimers();
+      this.stopAudio();
+      if (resetRounds) this.quizRoundsCompleted = 0;
+      this.quizSteps = this.buildQuizSteps();
+      this.quizIndex = 0;
+      this.quizLocked = false;
+      this.quizChain = this.verses.length ? [this.verses[0]] : [];
+      this.startQuizTimer();
+      this.paint();
+    },
+
+    startQuizTimer() {
+      this.clearQuizTimers();
+      this.quizDeadline = Date.now() + this.QUIZ_TIME_LIMIT_MS;
+      const tick = () => {
+        const pill = document.getElementById('attn-quiz-timer-pill');
+        const numEl = document.getElementById('attn-quiz-timer-num');
+        const barEl = document.getElementById('attn-quiz-timer-bar');
+        if (!pill || !numEl || !barEl) { this.clearQuizTimers(); return; }
+        const remMs = Math.max(0, this.quizDeadline - Date.now());
+        const remSec = Math.ceil(remMs / 1000);
+        const pct = Math.max(0, Math.min(100, (remMs / this.QUIZ_TIME_LIMIT_MS) * 100));
+        numEl.textContent = hifzIsEnglish() ? `${remSec}s` : `${remSec} ث`;
+        barEl.style.width = `${pct.toFixed(1)}%`;
+        pill.classList.toggle('is-warn', remSec <= 10 && remSec > 5);
+        pill.classList.toggle('is-danger', remSec <= 5);
+        barEl.classList.toggle('is-warn', remSec <= 10 && remSec > 5);
+        barEl.classList.toggle('is-danger', remSec <= 5);
+        if (remMs <= 0) this.onQuizTimeout();
+      };
+      tick();
+      this.quizTimerId = setInterval(tick, 100);
+    },
+
+    onQuizTimeout() {
+      this.clearQuizTimers();
+      if (this.quizLocked) return;
+      this.quizLocked = true;
+      document.querySelectorAll('.attn-quiz-opt').forEach((b) => { b.disabled = true; });
+      if (window.AudioEngine && typeof AudioEngine.playUndo === 'function') AudioEngine.playUndo();
+      const isEn = hifzIsEnglish();
+      showToast(isEn ? '⏱️ Time is up! Restarting round...' : '⏱️ انتهى الوقت! سيتم إعادة الجولة من البداية...', true);
+      this.quizTransitionId = setTimeout(() => {
+        this.quizTransitionId = null;
+        this.startQuizRound(false);
+      }, 750);
+    },
+
+    onQuizOptionTap(optKey, btnEl) {
+      if (this.quizLocked) return;
+      const step = this.quizSteps[this.quizIndex];
+      if (!step) return;
+      this.clearQuizTimers();
+      this.quizLocked = true;
+      const isEn = hifzIsEnglish();
+      document.querySelectorAll('.attn-quiz-opt').forEach((b) => { b.disabled = true; });
+
+      if (optKey === step.expected.key) {
+        // Correct
+        this.quizChain.push(step.expected);
+        if (btnEl) btnEl.classList.add('is-correct');
+        if (window.AudioEngine && typeof AudioEngine.playSuccess === 'function') AudioEngine.playSuccess();
+        const feedbackEl = document.getElementById('attn-quiz-feedback');
+        if (feedbackEl) {
+          feedbackEl.className = 'tikrar-drill-feedback is-correct';
+          feedbackEl.innerHTML = `<span>✓</span> <span>${hifzEsc(isEn
+            ? `Correct! ${step.expected.surahName} v.${step.expected.ayah} comes next.`
+            : `أحسنت! (${step.expected.surahName} آية ${step.expected.ayah}) تأتي بعدها.`)}</span>`;
+          feedbackEl.classList.remove('hidden');
+        }
+        this.quizTransitionId = setTimeout(() => {
+          this.quizTransitionId = null;
+          this.quizIndex += 1;
+          this.quizLocked = false;
+          if (this.quizIndex >= this.quizSteps.length) {
+            // Completed one full round
+            this.quizRoundsCompleted += 1;
+            if (window.AudioEngine && typeof AudioEngine.playCelebration === 'function') AudioEngine.playCelebration();
+            if (this.quizRoundsCompleted >= this.QUIZ_TOTAL_ROUNDS) {
+              // All 5 rounds done — advance to ladder
+              if (!this.state.attn_quiz_rounds || this.state.attn_quiz_rounds < 5) {
+                this.state.attn_quiz_rounds = 5;
+              }
+              this.state.substage = 'attention_ladder';
+              this.persistNow();
+              showToast(isEn ? '🎉 All 5 quiz rounds done! Starting the consolidation ladder.' : '🎉 أتممت ٥ جولات اختبار! بدء سُلّم التثبيت.', false);
+              this.paint();
+            } else {
+              showToast(
+                isEn
+                  ? `Round ${this.quizRoundsCompleted} of ${this.QUIZ_TOTAL_ROUNDS} done — next round!`
+                  : `أتممت الجولة ${hifzFormatNum(this.quizRoundsCompleted)} من ${hifzFormatNum(this.QUIZ_TOTAL_ROUNDS)} — ابدأ الجولة التالية.`,
+                false
+              );
+              this.startQuizRound(false);
+            }
+          } else {
+            this.startQuizTimer();
+            this.paint();
+          }
+        }, 650);
+      } else {
+        // Wrong — reset round
+        if (btnEl) { btnEl.classList.remove('is-wrong'); void btnEl.offsetWidth; btnEl.classList.add('is-wrong'); }
+        if (window.AudioEngine && typeof AudioEngine.playUndo === 'function') AudioEngine.playUndo();
+        const errMsg = isEn ? '❌ Wrong! Restarting round from the first verse...' : '❌ إجابة خاطئة! سيتم إعادة الجولة من أول الصفحة...';
+        showToast(errMsg, true);
+        const feedbackEl = document.getElementById('attn-quiz-feedback');
+        if (feedbackEl) {
+          feedbackEl.className = 'tikrar-drill-feedback is-wrong';
+          feedbackEl.innerHTML = `<span>❌</span> <span>${hifzEsc(errMsg)}</span>`;
+          feedbackEl.classList.remove('hidden');
+        }
+        this.quizTransitionId = setTimeout(() => {
+          this.quizTransitionId = null;
+          this.startQuizRound(false);
+        }, 700);
+      }
+    },
+
+    stageAttentionQuizHtml() {
+      const isEn = hifzIsEnglish();
+      const quizRounds = this.quizRoundsCompleted || 0;
+      const totalRounds = this.QUIZ_TOTAL_ROUNDS;
+      const step = this.quizSteps[this.quizIndex];
+      if (!step) return `<div class="consolidation-stage"><p class="hint" style="text-align:center;">${hifzEsc(isEn ? 'Loading quiz...' : 'جارٍ تحميل الاختبار…')}</p></div>`;
+
+      const totalLinks = this.quizSteps.length;
+      const pct = totalLinks > 0 ? Math.round((this.quizIndex / totalLinks) * 100) : 0;
+      const isFirst = this.quizIndex === 0;
+
+      // Circles row
+      const circlesHtml = Array.from({ length: totalRounds }, (_, i) => {
+        const done = i < quizRounds;
+        const active = i === quizRounds;
+        const cls = done ? 'attn-quiz-circle is-done' : (active ? 'attn-quiz-circle is-active' : 'attn-quiz-circle');
+        return `<div class="${cls}" title="${isEn ? `Round ${i + 1}` : `الجولة ${hifzFormatNum(i + 1)}`}">${done ? '✓' : hifzFormatNum(i + 1)}</div>`;
+      }).join('');
+
+      // Chain trail
+      const chainHtml = this.quizChain.length > 1
+        ? `<div class="tikrar-backward-trail" dir="rtl">
+             <div class="tikrar-backward-trail-title">🔗 ${hifzEsc(isEn ? 'Chain so far:' : 'ما تم ربطه حتى الآن:')}</div>
+             <div class="tikrar-backward-trail-chips">
+               ${this.quizChain.map((v, idx) => `<span>${hifzEsc(v.surahName)} ${hifzFormatNum(v.ayah)}</span>${idx < this.quizChain.length - 1 ? '<em>→</em>' : ''}`).join('')}
+             </div>
+           </div>`
+        : '';
+
+      return `
+        <section class="consolidation-stage">
+          <div class="consolidation-stage-head">
+            <h2>🧩 ${hifzEsc(isEn ? 'What Comes Next? Quiz' : 'اختبار: ما الآية التي بعدها؟')}</h2>
+            <p class="hint">${hifzEsc(isEn
+              ? 'Pick the next ayah from the 4 options. A wrong answer or timeout restarts the round. Complete 5 clean rounds to proceed.'
+              : 'اختر الآية التالية من ٤ خيارات. الإجابة الخاطئة أو انتهاء الوقت تُعيد الجولة. أتمم ٥ جولات نظيفة للمتابعة.')}</p>
+          </div>
+
+          <!-- 5 Round Circles -->
+          <div class="attn-quiz-circles-row">
+            ${circlesHtml}
+          </div>
+
+          <!-- Timer box -->
+          <div class="tikrar-timer-box">
+            <div class="tikrar-timer-top">
+              <span class="tikrar-timer-label">
+                ${hifzEsc(isEn ? `Round ${quizRounds + 1} / ${totalRounds}` : `الجولة ${hifzFormatNum(quizRounds + 1)} من ${hifzFormatNum(totalRounds)}`)}
+                <em class="tikrar-attempt-chip">${hifzEsc(isEn ? `Q ${this.quizIndex + 1}/${totalLinks}` : `س ${hifzFormatNum(this.quizIndex + 1)}/${hifzFormatNum(totalLinks)}`)}</em>
+              </span>
+              <span class="tikrar-timer-pill" id="attn-quiz-timer-pill">
+                ⏱️ <strong id="attn-quiz-timer-num">٣٠ ث</strong>
+              </span>
+            </div>
+            <div class="tikrar-timer-track">
+              <div class="tikrar-timer-bar" id="attn-quiz-timer-bar" style="width:100%;"></div>
+            </div>
+          </div>
+
+          <!-- Progress within round -->
+          <div class="consolidation-progress-line">
+            <span>${hifzEsc(isEn ? 'Round progress' : 'تقدم الجولة')}</span>
+            <strong>${pct}%</strong>
+          </div>
+          <div class="consolidation-progress">
+            <span style="width:${pct}%; background:#d97706;"></span>
+          </div>
+
+          <!-- Question card -->
+          <div class="tikrar-drill-box" dir="rtl">
+            <div class="tikrar-drill-head">
+              <span class="tikrar-drill-pill">🔗 ${hifzEsc(isEn ? 'What comes next?' : 'ما الآية التي بعدها؟')}</span>
+              <span class="tikrar-drill-pill">${hifzEsc(step.anchor.surahName)}</span>
+            </div>
+            <div class="tikrar-drill-card tikrar-backward-card">
+              <div class="tikrar-backward-anchor-label">
+                <span>📍 ${hifzEsc(isEn ? 'Current ayah' : 'الآية الحالية')}</span>
+                ${isFirst ? `<span class="tikrar-attempt-chip" style="background:#ecfdf5; color:#047857;">🟢 ${hifzEsc(isEn ? 'First ayah of page' : 'أول آية في الصفحة')}</span>` : ''}
+              </div>
+              <div class="tikrar-drill-prompt-box tikrar-backward-anchor-box">
+                <p class="tikrar-drill-prompt-text">﴿ ${hifzEsc(step.anchor.text)} ﴾</p>
+              </div>
+              <div class="tikrar-backward-q-title">${hifzEsc(isEn ? 'Choose the ayah that comes directly after:' : 'اختر الآية التي تأتي بعدها مباشرة:')}</div>
+              <div class="tikrar-drill-options">
+                ${step.options.map((opt) => `
+                  <button type="button" class="tikrar-drill-opt attn-quiz-opt" data-opt-key="${hifzEsc(opt.key)}">
+                    <span class="tikrar-drill-opt-text">${hifzEsc(opt.text)}</span>
+                  </button>`).join('')}
+              </div>
+              <div id="attn-quiz-feedback" class="tikrar-drill-feedback hidden" role="status"></div>
+            </div>
+          </div>
+
+          ${chainHtml}
+        </section>`;
     },
 
     clearLimitTimer() {
@@ -1308,7 +1577,7 @@
 
     isFinalStage(substage) {
       const sub = substage || (this.state && this.state.substage) || '';
-      return sub === 'final_recording' || sub === 'final_review' || sub === 'attention_ladder';
+      return sub === 'final_recording' || sub === 'final_review' || sub === 'attention_ladder' || sub === 'attention_quiz';
     },
 
     onNextVerse() {
@@ -1589,8 +1858,8 @@
     stats() {
       const totalVerses = this.verses.length;
       if (this.isSpecialAttention) {
-        // Ladder-only: progress is driven purely by the 5 consolidation runs.
-        const totalSteps = 5;
+        // Progress: 5 quiz rounds + 5 ladder runs = 10 total steps.
+        const totalSteps = 10;
         if (!this.state) {
           const isTaskDone = !!(this.task && this.task.is_completed);
           return {
@@ -1605,9 +1874,11 @@
         }
         const doneVerses = this.state.verses.filter((v) => Number(v) >= 1).length;
         const attnReps = Math.max(0, Math.min(5, Number(this.state.attn_reps) || 0));
+        const quizRounds = Math.max(0, Math.min(5, Number(this.state.attn_quiz_rounds) || 0));
+        const liveQuiz = this.state.substage === 'attention_quiz' ? Math.min(4, this.quizRoundsCompleted || 0) : quizRounds;
         const finalDone = this.state.complete ? 1 : 0;
-        const doneSteps = this.state.complete ? totalSteps : attnReps;
-        const percent = this.state.complete ? 100 : Math.min(99, Math.round((attnReps / totalSteps) * 100));
+        const doneSteps = this.state.complete ? totalSteps : (liveQuiz + attnReps);
+        const percent = this.state.complete ? 100 : Math.min(99, Math.round((doneSteps / totalSteps) * 100));
         return { totalVerses, doneVerses, finalDone, attnReps, totalSteps, doneSteps, percent };
       }
 
@@ -2584,6 +2855,15 @@
       let bodyHtml = '';
       if (this.state.complete) {
         bodyHtml = this.completeHtml();
+      } else if (this.state.substage === 'attention_quiz') {
+        // Initialise quiz steps if not yet built (e.g. first entry)
+        if (!this.quizSteps.length && this.verses.length >= 2) {
+          this.quizSteps = this.buildQuizSteps();
+          this.quizIndex = 0;
+          this.quizLocked = false;
+          this.quizChain = [this.verses[0]];
+        }
+        bodyHtml = this.stageAttentionQuizHtml();
       } else if (this.state.substage === 'attention_ladder') {
         bodyHtml = this.stageAttentionLadderHtml();
       } else if (this.state.substage === 'final_tafsir') {
@@ -2604,6 +2884,12 @@
 
       this.bindEvents();
       if (!this.isSpecialAttention) this.mountNotes();
+      // Start quiz timer after DOM is ready
+      if (this.state.substage === 'attention_quiz' && this.quizSteps.length > 0) {
+        this.startQuizTimer();
+      } else if (this.state.substage !== 'attention_quiz') {
+        this.clearQuizTimers();
+      }
       this.scrollRailToActive();
       this.updateSyncDom();
     },
@@ -2836,6 +3122,11 @@
 
       const attnAuditRetryBtn = document.getElementById('btn-attn-audit-retry');
       if (attnAuditRetryBtn) attnAuditRetryBtn.addEventListener('click', () => this.rerecord());
+
+      // Special Attention quiz option buttons
+      document.querySelectorAll('.attn-quiz-opt').forEach((btn) => {
+        btn.addEventListener('click', () => this.onQuizOptionTap(btn.dataset.optKey, btn));
+      });
 
       // Modals
       const mushaf = document.getElementById('btn-view-mushaf');
