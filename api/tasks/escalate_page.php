@@ -5,8 +5,8 @@ declare(strict_types=1);
  * Rafeequl Hifz - Escalate Page to Special Attention
  * POST JSON: { "task_type": "RABT"|"MURAJAAH", "page_number": int }
  *
- * Triggered when a user records their voice on a single page 3 times with mistakes
- * and attempts a 4th recording. The page is moved to `special_attention_pages` so
+ * Triggered when a user records their voice on a single page 2 times with mistakes
+ * and attempts a 3rd recording. The page is moved to `special_attention_pages` so
  * they can re-memorize it later via the New Memorization system, and the page is
  * marked in today's daily task so the student can continue with remaining pages
  * without being blocked or incurring Tafreet.
@@ -18,6 +18,7 @@ error_reporting(E_ALL);
 
 require __DIR__ . '/../../config/database.php';
 require_once __DIR__ . '/../../config/auth.php';
+require_once __DIR__ . '/_tafreet.php';
 require_once __DIR__ . '/_attention.php';
 require_once __DIR__ . '/_rollover.php';
 
@@ -70,6 +71,20 @@ if ($pageNumber < 1 || $pageNumber > 604) {
 $today = rh_today();
 
 try {
+    if (function_exists('rh_evaluate_tafreet')) {
+        $tafreetAudit = rh_evaluate_tafreet($pdo, $userId, $today);
+        if (!empty($tafreetAudit['deleted'])) {
+            if (session_status() === PHP_SESSION_ACTIVE) {
+                session_destroy();
+            }
+            json_out(403, [
+                'success' => false,
+                'code'    => 'ACCOUNT_DELETED_TAFREET',
+                'error'   => 'تم حذف حسابك نهائياً لتجاوزك الحد المسموح به لأيام التفريط (٢٥ يوماً).',
+            ]);
+        }
+    }
+
     rh_attention_ensure_schema($pdo);
 
     $pdo->beginTransaction();
@@ -95,7 +110,7 @@ try {
             'INSERT INTO `special_attention_pages`
                 (`user_id`, `page_number`, `source_task`, `status`, `attempts_count`, `escalated_at`)
              VALUES
-                (:uid, :p, :task, "PENDING", 4, CURRENT_TIMESTAMP)'
+                (:uid, :p, :task, "PENDING", 3, CURRENT_TIMESTAMP)'
         );
         $stmt->execute([
             ':uid'  => $userId,
@@ -172,29 +187,40 @@ try {
             $hasEscCol = is_array($colCheck) && !empty($colCheck);
         } catch (Throwable $e) {}
 
+        $hasRolloverCol = function_exists('rh_task_has_rollover') && rh_task_has_rollover($pdo);
+        $rolloverSet = ($hasRolloverCol && (string) ($taskRow['task_date'] ?? '') < $today) ? ', `last_rollover_date` = :rollover' : '';
+
         if ($hasEscCol) {
             $stmt = $pdo->prepare(
                 'UPDATE `daily_task_logs`
-                 SET `completed_pages` = :cp, `escalated_pages` = :ep, `is_completed` = :c
+                 SET `completed_pages` = :cp, `escalated_pages` = :ep, `is_completed` = :c' . $rolloverSet . '
                  WHERE `id` = :id'
             );
-            $stmt->execute([
+            $params = [
                 ':cp' => json_encode(array_values($completedList)),
                 ':ep' => json_encode(array_values($escalatedList)),
                 ':c'  => $isTaskDone,
                 ':id' => $taskRow['id'],
-            ]);
+            ];
+            if ($rolloverSet !== '') {
+                $params[':rollover'] = $today;
+            }
+            $stmt->execute($params);
         } else {
             $stmt = $pdo->prepare(
                 'UPDATE `daily_task_logs`
-                 SET `completed_pages` = :cp, `is_completed` = :c
+                 SET `completed_pages` = :cp, `is_completed` = :c' . $rolloverSet . '
                  WHERE `id` = :id'
             );
-            $stmt->execute([
+            $params = [
                 ':cp' => json_encode(array_values($completedList)),
                 ':c'  => $isTaskDone,
                 ':id' => $taskRow['id'],
-            ]);
+            ];
+            if ($rolloverSet !== '') {
+                $params[':rollover'] = $today;
+            }
+            $stmt->execute($params);
         }
     }
 

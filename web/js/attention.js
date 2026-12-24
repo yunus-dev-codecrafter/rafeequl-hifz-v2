@@ -93,7 +93,7 @@
             ${esc(t('attention_empty_title', {}, 'لا توجد صفحات في العناية الخاصة حالياً'))}
           </h3>
           <p class="attention-empty-desc">
-            ${esc(t('attention_empty_desc', {}, 'ممتاز! جميع صفحاتك تسير بإتقان. إذا تعثرت في صفحة مستقبلاً بعد ٣ محاولات تسجيل فستجدها هنا لإتقانها بنظام الحفظ الجديد دون ضغط الوقت ودون احتساب تفريط.'))}
+            ${esc(t('attention_empty_desc', {}, 'ممتاز! جميع صفحاتك تسير بإتقان. إذا تعثرت في صفحة مستقبلاً بعد محاولتي تسجيل فستجدها هنا لإتقانها بنظام الحفظ الجديد دون ضغط الوقت ودون احتساب تفريط.'))}
           </p>
           <a href="dashboard.html" class="btn btn-primary" style="margin-top:0.4rem; padding:0.6rem 1.4rem; font-weight:700;">
             ${esc(t('back_to_dashboard', {}, 'العودة لدفتر اليوم ←'))}

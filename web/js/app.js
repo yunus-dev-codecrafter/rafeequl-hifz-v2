@@ -788,11 +788,19 @@ const sharedState = {
 };
 
 let sharedDataPromise = null;
+let lastSharedFetchLogicalDate = '';
+
+function getClientLogicalDateStr() {
+  const d = new Date();
+  d.setHours(d.getHours() - 6); // 6:00 AM logical day cutoff
+  return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+}
 
 async function loadSharedData() {
   if (sharedDataPromise) return sharedDataPromise;
 
   sharedDataPromise = (async () => {
+    lastSharedFetchLogicalDate = getClientLogicalDateStr();
     const [tasksRes, historyRes] = await Promise.all([
       API.call('tasks/get_daily_tasks.php', { redirectOn401: true }),
       API.call('mistakes/get_history.php', { redirectOn401: true }),
@@ -1689,12 +1697,13 @@ const AntiProcrastination = {
           icon: '🌙',
         };
       case 'RABT':
+        // Rabt day starts at 6:00 AM (0m): deadline 11:30 AM (330m), grace ends 12:00 PM (360m).
         return {
           key: 'RABT',
-          targetMins: 600,
-          lockMins: 630,
-          targetLabel: isEn ? '4:00 PM' : '4:00 م',
-          lockLabel: isEn ? '4:30 PM' : '4:30 م',
+          targetMins: 330,
+          lockMins: 360,
+          targetLabel: isEn ? '11:30 AM' : '11:30 ص',
+          lockLabel: isEn ? '12:00 PM' : '12:00 م',
           name: isEn ? 'Rabt Task' : 'مهمة الربط',
           icon: '🔗',
         };
@@ -2042,35 +2051,30 @@ function renderDashboardUI() {
   const saDoneToday = saDaily ? Boolean(saDaily.is_completed) : attentionCount === 0;
 
   if (heroRing && heroPct) {
+    // Only the 5 daily eligible categories count toward the hero ring;
+    // PAGE_TAMKIN (تثبيت الصفحة) and MISTAKES remain visible cards but are excluded here.
+    const eligibleTaskTypes = ['HIFZ_JADID', 'TIKRAR_AMS', 'RABT', 'MURAJAAH'];
     const activeTasksList = (sharedState.tasks || []).filter((t) =>
-      ['HIFZ_JADID', 'TIKRAR_AMS', 'RABT', 'PAGE_TAMKIN', 'MURAJAAH'].includes(t.task_type)
+      eligibleTaskTypes.includes(t.task_type)
     );
     if (saActiveDaily) {
       activeTasksList.push({
         task_type: 'SPECIAL_ATTENTION',
         is_completed: saDoneToday,
-        progress_percent: saDoneToday ? 100 : 0,
       });
     }
-    let totalPct = 0;
-    let doneCount = 0;
-    if (activeTasksList.length > 0) {
-      activeTasksList.forEach((t) => {
-        const p = t.is_completed ? 100 : Math.min(100, Math.max(0, Number(t.progress_percent) || 0));
-        totalPct += p;
-        if (t.is_completed) doneCount += 1;
-      });
-    }
-    const overallPct = activeTasksList.length > 0 ? Math.round(totalPct / activeTasksList.length) : 100;
+    const totalTasks = activeTasksList.length;
+    const doneCount = activeTasksList.filter((t) => Boolean(t.is_completed)).length;
+    const overallPct = totalTasks > 0 ? Math.round((doneCount / totalTasks) * 100) : 100;
     const circumference = 219.91;
     const offset = circumference - (circumference * Math.min(100, Math.max(0, overallPct)) / 100);
     heroRing.style.strokeDashoffset = String(offset.toFixed(2));
     heroPct.textContent = `${overallPct}%`;
-    if (heroFrac && activeTasksList.length > 0) {
+    if (heroFrac && totalTasks > 0) {
       const isEnHero = window.I18N && window.I18N.lang === 'en';
       heroFrac.textContent = isEnHero
-        ? `${doneCount}/${activeTasksList.length} tasks`
-        : `${doneCount} / ${activeTasksList.length} مهام`;
+        ? `${doneCount}/${totalTasks} tasks`
+        : `${doneCount} / ${totalTasks} مهام`;
     }
   }
 
@@ -2191,7 +2195,7 @@ function renderDashboardUI() {
         if (task && task.is_completed) {
           carriedFlag = `<span class="task-flag" style="background:#dcfce7; color:#15803d; border-color:#bbf7d0;">✓</span>`;
         } else if (rabtLock.isLocked) {
-          carriedFlag = `<span class="task-flag" style="background:#fee2e2; color:#b91c1c; border-color:#fecdd3;">🔒 4:30</span>`;
+          carriedFlag = `<span class="task-flag" style="background:#fee2e2; color:#b91c1c; border-color:#fecdd3;">🔒 ${esc(rabtLock.lockLabel)}</span>`;
         } else if (rabtLock.isGrace) {
           carriedFlag = `<span class="task-flag" style="background:#fef3c7; color:#92400e; border-color:#fcd34d;">⚠️ ${rabtLock.minsRemaining}${isEn ? 'm' : 'د'}</span>`;
         } else {
@@ -2497,13 +2501,13 @@ function getTaskDeadlineChipHtml(taskType, isAllDone) {
   if (taskType === 'RABT') {
     const lock = AntiProcrastination.getLockState('RABT');
     if (lock.isLocked) {
-      return `<span class="compact-deadline-chip is-locked">🔒 ${isEn ? 'Locked (4:30 PM)' : 'مقفلة (4:30 م)'}</span>`;
+      return `<span class="compact-deadline-chip is-locked">🔒 ${isEn ? `Locked (${lock.lockLabel})` : `مقفلة (${lock.lockLabel})`}</span>`;
     }
     if (lock.isGrace) {
       return `<span class="compact-deadline-chip is-grace">⚠️ ${isEn ? `Grace: ${lock.minsRemaining}m` : `سماح: ${lock.minsRemaining}د`}</span>`;
     }
     const cd = AntiProcrastination.formatCountdown(lock.minsRemaining);
-    return `<span class="compact-deadline-chip">⏰ ${isEn ? `4:00 PM (${cd})` : `4:00 م • متبقي ${cd}`}</span>`;
+    return `<span class="compact-deadline-chip">⏰ ${isEn ? `${lock.targetLabel} (${cd})` : `${lock.targetLabel} • متبقي ${cd}`}</span>`;
   }
   if (taskType === 'MURAJAAH') {
     for (const slotKey of ['fajr', 'dhuhr', 'asr', 'maghrib']) {
@@ -2526,7 +2530,7 @@ function renderMurajaahHeader({ taskType = 'MURAJAAH', taskTitle, completedCount
   const isEn = window.I18N && window.I18N.lang === 'en';
   const headMeta = isMurajaah
     ? (window.I18N ? I18N.t('murajaah_head_meta', { pages: totalPages }) : `${totalPages} صفحة · خطة الصلوات الخمس`)
-    : (isEn ? `${totalPages} linked pages · Due 4:00 PM` : `${totalPages} صفحة · نافذة الربط المستمرة`);
+    : (isEn ? `${totalPages} linked pages · Due 11:30 AM` : `${totalPages} صفحة · نافذة الربط المستمرة`);
   const planBtn = window.I18N ? I18N.t('murajaah_plan_button') : 'الخطة';
   const allPagesBtn = window.I18N ? I18N.t('murajaah_all_pages_button') : 'كل الصفحات';
   const doneLabel = window.I18N ? I18N.t('murajaah_head_done') : '✓ مكتمل';
@@ -3753,15 +3757,15 @@ const PageAuditor = {
 
   shouldEscalate(taskType, page) {
     if (taskType !== 'RABT' && taskType !== 'MURAJAAH') return false;
-    return this.getAttempts(taskType, page) >= 3;
+    return this.getAttempts(taskType, page) >= 2;
   },
 
   async performEscalation(taskType, page) {
     try {
       const isEn = window.I18N && window.I18N.lang === 'en';
       showToast(isEn
-        ? `3 recordings used. Transferring page ${page} to Special Care Center...`
-        : `استنفدتَ 3 محاولات تسجيل. جاري نقل صفحة ${page} إلى مركز العناية الخاصة...`, false);
+        ? `2 recordings used. Transferring page ${page} to Special Care Center...`
+        : `استنفدتَ محاولتي تسجيل. جاري نقل صفحة ${page} إلى مركز العناية الخاصة...`, false);
 
       const res = await API.call('tasks/escalate_page.php', {
         method: 'POST',
@@ -4355,13 +4359,11 @@ const PageAuditor = {
       const att = this.getAttempts(taskType, page);
       let attBadge = '';
       if (att === 0) {
-        attBadge = `<span class="studio-att-pill">🎙️ ${esc(isEn ? 'Attempt 1 / 3' : 'المحاولة ١ من ٣')}</span>`;
+        attBadge = `<span class="studio-att-pill">🎙️ ${esc(isEn ? 'Attempt 1 / 2' : 'المحاولة ١ من ٢')}</span>`;
       } else if (att === 1) {
-        attBadge = `<span class="studio-att-pill is-warn">⚠️ ${esc(isEn ? 'Attempt 2 / 3' : 'المحاولة ٢ من ٣')}</span>`;
-      } else if (att === 2) {
-        attBadge = `<span class="studio-att-pill is-danger">🔴 ${esc(isEn ? 'Final Attempt 3 / 3' : 'المحاولة ٣ من ٣ (الأخيرة)')}</span>`;
+        attBadge = `<span class="studio-att-pill is-danger">🔴 ${esc(isEn ? 'Final Attempt 2 / 2' : 'المحاولة ٢ من ٢ (الأخيرة)')}</span>`;
       } else {
-        attBadge = `<span class="studio-att-pill is-danger">⚠️ ${esc(isEn ? '3 attempts used → Care' : 'استنفدت ٣ محاولات (نقل للعناية)')}</span>`;
+        attBadge = `<span class="studio-att-pill is-danger">⚠️ ${esc(isEn ? '2 attempts used → Care' : 'استنفدت محاولتين (نقل للعناية)')}</span>`;
       }
 
       const sections = (typeof getPageVerseSections === 'function') ? getPageVerseSections(page) : [];
@@ -4372,12 +4374,12 @@ const PageAuditor = {
         ? `${esc(surahLabel)} · ${esc(isEn ? `p.${page}` : `ص ${page}`)}`
         : esc(isEn ? `Page ${page}` : `ص ${page}`);
 
-      const recordBtnHtml = att >= 3
+      const recordBtnHtml = att >= 2
         ? `<button type="button" class="btn btn-warning btn-record-main" id="btn-start-record" style="background:#b45309; border-color:#b45309; color:#fff; font-weight:800; width:100%;">
-             📋 نقل لمركز العناية الخاصة والمتابعة (المحاولة 4) ‹
+             📋 نقل لمركز العناية الخاصة والمتابعة (المحاولة 3) ‹
            </button>`
         : `<button type="button" class="btn btn-primary btn-record-main" id="btn-start-record"${this.recordingPending ? ' disabled' : ''}>
-             🎙️ ${esc(t('page_start_recording', 'ابدأ تسجيل التلاوة الآن'))} (${att + 1}/3)
+             🎙️ ${esc(t('page_start_recording', 'ابدأ تسجيل التلاوة الآن'))} (${att + 1}/2)
            </button>`;
 
       const revealBtnHtml = `
@@ -4401,20 +4403,20 @@ const PageAuditor = {
     // stage === 'audit'
     const att = this.getAttempts(taskType, page);
     const attBadgeAudit = `
-      <div style="display:inline-flex; align-items:center; gap:0.35rem; padding:0.2rem 0.7rem; border-radius:999px; font-size:0.8rem; font-weight:700; ${att >= 3 ? 'background:#fee2e2; color:#b91c1c;' : (att === 2 ? 'background:#fef3c7; color:#b45309;' : 'background:#ecfdf5; color:#047857;')}">
-        <span>المحاولات المستخدمة: ${att} من 3</span>
+      <div style="display:inline-flex; align-items:center; gap:0.35rem; padding:0.2rem 0.7rem; border-radius:999px; font-size:0.8rem; font-weight:700; ${att >= 2 ? 'background:#fee2e2; color:#b91c1c;' : (att === 1 ? 'background:#fef3c7; color:#b45309;' : 'background:#ecfdf5; color:#047857;')}">
+        <span>المحاولات المستخدمة: ${att} من 2</span>
       </div>`;
 
-    const rerecordBtnHtml = att >= 3
+    const rerecordBtnHtml = att >= 2
       ? `<div class="escalation-alert-box" style="margin:0.75rem 0 0.5rem; padding:0.75rem 0.9rem; border-radius:12px; background:#fff1f2; border:1.5px solid #fecdd3; color:#9f1239; font-size:0.88rem; line-height:1.6; text-align:center; width:100%;">
-           <strong>⚠️ استنفدتَ 3 محاولات تسجيل لهذه الصفحة.</strong><br>
+           <strong>⚠️ استنفدتَ محاولتي تسجيل لهذه الصفحة.</strong><br>
            إذا كانت التلاوة ما زالت بها أخطاء، فانقر الزر لنقل الصفحة تلقائياً إلى <strong>مركز العناية الخاصة</strong> والانتقال للصفحة التالية مباشرة لتجنب تضييع الوقت.
          </div>
          <button type="button" class="btn btn-warning" id="btn-rerecord" style="font-weight:800; background:#b45309; border-color:#b45309; color:#fff; padding:0.65rem 1.4rem; border-radius:10px;">
-           📋 نقل إلى مركز العناية الخاصة والمتابعة (المحاولة 4) ‹
+           📋 نقل إلى مركز العناية الخاصة والمتابعة (المحاولة 3) ‹
          </button>`
       : `<button type="button" class="btn btn-ghost btn-sm" id="btn-rerecord" style="font-weight:700;">
-           🔄 ${esc(t('page_rerecord', 'إعادة تسجيل التلاوة'))} (${att + 1}/3)
+           🔄 ${esc(t('page_rerecord', 'إعادة تسجيل التلاوة'))} (${att + 1}/2)
          </button>`;
 
     const verses = this.buildVerses(page);
@@ -6792,4 +6794,42 @@ document.addEventListener('DOMContentLoaded', () => {
     // PAGE_TAMKIN has its own controller (js/consolidation.js) and markup.
     initDedicatedTaskPage(document.body.dataset.taskType);
   }
+
+  // Re-sync when crossing the 6:00 AM logical day boundary or restoring from BFCache
+  let rolloverSyncInFlight = false;
+  const syncAcrossDayBoundary = async (forceRefresh = false) => {
+    if (rolloverSyncInFlight || document.hidden) return;
+    const isDash = !!document.getElementById('tasks-grid');
+    const activeType = document.body && document.body.dataset ? document.body.dataset.taskType : '';
+    const isTaskPage = !!(activeType && activeType !== 'PAGE_TAMKIN');
+    if (!isDash && !isTaskPage) return;
+
+    const currentLogicalDay = getClientLogicalDateStr();
+    const dayRolled = !!(lastSharedFetchLogicalDate && currentLogicalDay !== lastSharedFetchLogicalDate);
+    if (!forceRefresh && !dayRolled) return;
+
+    if (typeof AudioRecorder !== 'undefined' && AudioRecorder && AudioRecorder.recording) return;
+
+    rolloverSyncInFlight = true;
+    try {
+      await loadSharedData();
+      if (isDash) {
+        renderDashboardUI();
+      } else if (isTaskPage) {
+        renderTaskPage(activeType);
+      }
+    } catch (e) {
+      // Non-fatal: 401 redirects automatically; transient errors stay quiet
+    } finally {
+      rolloverSyncInFlight = false;
+    }
+  };
+
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) syncAcrossDayBoundary(false);
+  });
+  window.addEventListener('focus', () => syncAcrossDayBoundary(false));
+  window.addEventListener('pageshow', (e) => {
+    syncAcrossDayBoundary(!!(e && e.persisted));
+  });
 });

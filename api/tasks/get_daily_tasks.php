@@ -27,6 +27,8 @@ function json_out(int $code, array $payload): void
 {
     http_response_code($code);
     header('Content-Type: application/json; charset=utf-8');
+    header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
+    header('Pragma: no-cache');
     echo json_encode($payload, JSON_UNESCAPED_UNICODE);
     exit;
 }
@@ -106,22 +108,39 @@ function nextMurajaahChunk(PDO $pdo, int $userId, int $rangeStart, int $rangeEnd
 
 function insertTask(PDO $pdo, int $userId, string $type, array $bounds, string $date, int $reps = 0): array
 {
+    $initialCompleted = [];
+    $isCompleted = 0;
+    if ($type === 'RABT' || $type === 'MURAJAAH') {
+        $masteredToday = rh_attention_completed_pages_on_date($pdo, $userId, $date);
+        foreach ($masteredToday as $mp) {
+            if ($mp >= $bounds[0] && $mp <= $bounds[1]) {
+                $initialCompleted[] = $mp;
+            }
+        }
+        if (!empty($initialCompleted)) {
+            $isCompleted = rh_attention_recompute_task_completion($pdo, $userId, $bounds[0], $bounds[1], $initialCompleted) ? 1 : 0;
+        }
+    }
+
+    $compJson = !empty($initialCompleted) ? json_encode($initialCompleted) : null;
     $hasRollover = rh_task_has_rollover($pdo);
     $extraColumns = $hasRollover ? ', `rollover_count`, `last_rollover_date`' : '';
     $extraValues  = $hasRollover ? ', 0, :rollover_date' : '';
 
     $stmt = $pdo->prepare(
         'INSERT INTO `daily_task_logs`
-            (`user_id`, `task_date`, `task_type`, `start_page`, `end_page`, `repetition_count`, `is_completed`' . $extraColumns . ')
-         VALUES (:u, :d, :t, :s, :e, :r, 0' . $extraValues . ')'
+            (`user_id`, `task_date`, `task_type`, `start_page`, `end_page`, `completed_pages`, `repetition_count`, `is_completed`' . $extraColumns . ')
+         VALUES (:u, :d, :t, :s, :e, :cp, :r, :c' . $extraValues . ')'
     );
     $params = [
-        ':u' => $userId,
-        ':d' => $date,
-        ':t' => $type,
-        ':s' => $bounds[0],
-        ':e' => $bounds[1],
-        ':r' => $reps,
+        ':u'  => $userId,
+        ':d'  => $date,
+        ':t'  => $type,
+        ':s'  => $bounds[0],
+        ':e'  => $bounds[1],
+        ':cp' => $compJson,
+        ':r'  => $reps,
+        ':c'  => $isCompleted,
     ];
     if ($hasRollover) {
         $params[':rollover_date'] = $date;
@@ -134,9 +153,10 @@ function insertTask(PDO $pdo, int $userId, string $type, array $bounds, string $
         'task_type'          => $type,
         'start_page'         => $bounds[0],
         'end_page'           => $bounds[1],
+        'completed_pages'    => $compJson,
         'repetition_count'   => $reps,
         'hifz_progress'      => null,
-        'is_completed'       => 0,
+        'is_completed'       => $isCompleted,
         'rollover_count'     => 0,
         'last_rollover_date' => $date,
     ];

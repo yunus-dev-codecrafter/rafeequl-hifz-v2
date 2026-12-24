@@ -13,6 +13,7 @@ require __DIR__ . '/../../config/database.php';
 require_once __DIR__ . '/_rollover.php';
 require_once __DIR__ . '/_hifz.php';
 require_once __DIR__ . '/_anti_procrastination.php';
+require_once __DIR__ . '/_tafreet.php';
 require_once __DIR__ . '/_attention.php';
 
 function json_out(int $code, array $payload): void
@@ -244,6 +245,22 @@ try {
     $rabtBase   = max(0, min(10, (int) ($user['rabt_base_pages'] ?? 10)));
     $today      = rh_today();
 
+    // Audit any past missed logical days BEFORE applying a new completion so a task
+    // submitted after 6:00 AM can never skip Tafreet or inflate the broken streak.
+    if (function_exists('rh_evaluate_tafreet')) {
+        $tafreetAudit = rh_evaluate_tafreet($pdo, $userId, $today);
+        if (!empty($tafreetAudit['deleted'])) {
+            if (session_status() === PHP_SESSION_ACTIVE) {
+                session_destroy();
+            }
+            json_out(403, [
+                'success' => false,
+                'code'    => 'ACCOUNT_DELETED_TAFREET',
+                'error'   => 'تم حذف حسابك نهائياً لتجاوزك الحد المسموح به لأيام التفريط (٢٥ يوماً).',
+            ]);
+        }
+    }
+
     if ($utype === 'COMPLETE' && $taskType !== 'MURAJAAH') {
         json_out(400, ['success' => false, 'error' => $taskType . ' is disabled for COMPLETE users.']);
     }
@@ -424,7 +441,7 @@ try {
             // When TIKRAR_AMS is completed (10 recitations done), update the user's
             // Rabt frontier so the page graduates into tomorrow's Rabt window (6:00 AM).
             // Never insert or mutate a daily_task_logs RABT row on the same day, as doing so
-            // breaks already-completed Rabt sessions, expired 4:30 PM Rabt windows, and the
+            // breaks already-completed Rabt sessions, expired 12:00 PM Rabt windows, and the
             // catch-up day-lock until 6:00 AM.
             if ($isTaskDone) {
                 $newLastTikrar = max($lastTikrar, $completedPage);
@@ -491,10 +508,16 @@ try {
                         'error'   => "completed_page is outside today's Rabt window ({$rabtStart}-{$rabtEnd}).",
                     ]);
                 }
-                $attentionInRange = rh_attention_range_pages($attentionLockedSet, $rabtStart, $rabtEnd);
-                $requiredPages = max(0, ($rabtEnd - $rabtStart + 1) - count($attentionInRange));
-                $isTaskDone = ($requiredPages <= 1);
-                $affectedTask = insertLogRow($pdo, $userId, 'RABT', $rabtStart, $rabtEnd, $today, $isTaskDone, [$completedPage]);
+                $initialPages = [$completedPage];
+                foreach (rh_attention_completed_pages_on_date($pdo, $userId, $today) as $mp) {
+                    if ($mp >= $rabtStart && $mp <= $rabtEnd) {
+                        $initialPages[] = $mp;
+                    }
+                }
+                $initialPages = array_values(array_unique($initialPages));
+                sort($initialPages);
+                $isTaskDone = rh_attention_recompute_task_completion($pdo, $userId, $rabtStart, $rabtEnd, $initialPages, $attentionLockedSet);
+                $affectedTask = insertLogRow($pdo, $userId, 'RABT', $rabtStart, $rabtEnd, $today, $isTaskDone, $initialPages);
             } else {
                 // Muraja'ah
                 $lock = rh_apm_check_lock('MURAJAAH', $completedPage, $completedPage, $completedPage, $clientTime);

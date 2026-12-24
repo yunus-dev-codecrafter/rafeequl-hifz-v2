@@ -10950,7 +10950,7 @@ body.focus-mode .hifz-phase-stepper {
 }
 
 /* =========================================================
-   Special Attention Quiz — 5 Round Circles
+   Special Attention Quiz — 10 Round Circles
    ========================================================= */
 .attn-quiz-circles-row {
   display: flex;
@@ -11007,4 +11007,128 @@ body.focus-mode .hifz-phase-stepper {
   background: #b45309;
   border-color: #92400e;
   color: #fff;
+}
+
+/* Oral Recitation Quiz UI */
+.attn-quiz-rec-box {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 1.1rem 1rem;
+  margin-top: 0.75rem;
+  border-radius: 14px;
+  border: 1.5px dashed var(--line, #cbd5e1);
+  background: var(--line-subtle, #f8fafc);
+}
+
+.attn-quiz-rec-box.is-recording {
+  border-style: solid;
+  border-color: rgba(239, 68, 68, 0.45);
+  background: rgba(254, 242, 242, 0.55);
+}
+
+.attn-quiz-reveal-box {
+  margin-top: 0.75rem;
+  padding: 1rem 1.15rem;
+  border-radius: 14px;
+  border: 1.5px solid rgba(16, 185, 129, 0.45);
+  background: rgba(236, 253, 245, 0.7);
+}
+
+.attn-quiz-reveal-label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  font-size: 0.85rem;
+  font-weight: 700;
+  color: #047857;
+  margin-bottom: 0.5rem;
+}
+
+.attn-quiz-reveal-text {
+  font-family: 'Amiri Quran', 'Amiri', serif;
+  font-size: 1.4rem;
+  line-height: 2.1;
+  color: var(--ink, #0f172a);
+  margin: 0;
+  text-align: center;
+}
+
+.attn-quiz-player-wrap {
+  margin-top: 0.85rem;
+  padding: 0.85rem 1rem;
+  border-radius: 12px;
+  border: 1px solid var(--line, #e2e8f0);
+  background: var(--card, #ffffff);
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+}
+
+.attn-quiz-player-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  font-size: 0.86rem;
+  font-weight: 700;
+  color: var(--ink, #0f172a);
+}
+
+.attn-quiz-qari-row {
+  display: flex;
+  justify-content: center;
+  margin-top: 0.65rem;
+}
+
+.attn-quiz-judge-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.75rem;
+  margin-top: 0.9rem;
+}
+
+.attn-quiz-judge-btn {
+  padding: 0.78rem 1rem;
+  font-size: 0.98rem;
+  font-weight: 800;
+  border-radius: 12px;
+}
+
+.attn-quiz-judge-btn.is-correct {
+  background: #059669;
+  border-color: #047857;
+  color: #fff;
+}
+
+.attn-quiz-judge-btn.is-correct:hover {
+  background: #047857;
+}
+
+[data-theme="dark"] .attn-quiz-rec-box {
+  background: rgba(255, 255, 255, 0.04);
+  border-color: rgba(255, 255, 255, 0.14);
+}
+
+[data-theme="dark"] .attn-quiz-rec-box.is-recording {
+  background: rgba(239, 68, 68, 0.1);
+  border-color: rgba(239, 68, 68, 0.45);
+}
+
+[data-theme="dark"] .attn-quiz-reveal-box {
+  background: rgba(16, 185, 129, 0.1);
+  border-color: rgba(16, 185, 129, 0.35);
+}
+
+[data-theme="dark"] .attn-quiz-reveal-label {
+  color: #34d399;
+}
+
+[data-theme="dark"] .attn-quiz-player-wrap {
+  background: rgba(255, 255, 255, 0.04);
+  border-color: rgba(255, 255, 255, 0.12);
 }

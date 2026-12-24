@@ -168,6 +168,37 @@ if (!function_exists('rh_attention_payload_is_complete')) {
     }
 }
 
+if (!function_exists('rh_attention_completed_pages_on_date')) {
+    /**
+     * List distinct Special Attention page numbers marked COMPLETED during logical
+     * app day $appDate (06:00 AM on $appDate up to 06:00 AM on the following day).
+     *
+     * @return int[]
+     */
+    function rh_attention_completed_pages_on_date(PDO $pdo, int $userId, string $appDate): array
+    {
+        try {
+            $stmt = $pdo->prepare(
+                "SELECT `page_number`, `completed_at` FROM `special_attention_pages`
+                 WHERE `user_id` = :u AND `status` = 'COMPLETED' AND `completed_at` IS NOT NULL"
+            );
+            $stmt->execute([':u' => $userId]);
+            $pages = [];
+            foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
+                $ts = strtotime((string) ($row['completed_at'] ?? ''));
+                if ($ts !== false && function_exists('rh_today') && rh_today($ts) === $appDate) {
+                    $pages[(int) $row['page_number']] = true;
+                }
+            }
+            $list = array_keys($pages);
+            sort($list);
+            return $list;
+        } catch (Throwable $t) {
+            return [];
+        }
+    }
+}
+
 if (!function_exists('rh_attention_pages_completed_on_date')) {
     /**
      * Count distinct Special Attention pages marked COMPLETED during logical app day $appDate
@@ -175,23 +206,7 @@ if (!function_exists('rh_attention_pages_completed_on_date')) {
      */
     function rh_attention_pages_completed_on_date(PDO $pdo, int $userId, string $appDate): int
     {
-        try {
-            $stmt = $pdo->prepare(
-                "SELECT `completed_at` FROM `special_attention_pages`
-                 WHERE `user_id` = :u AND `status` = 'COMPLETED' AND `completed_at` IS NOT NULL"
-            );
-            $stmt->execute([':u' => $userId]);
-            $count = 0;
-            foreach ($stmt->fetchAll(PDO::FETCH_COLUMN) as $tsStr) {
-                $ts = strtotime((string) $tsStr);
-                if ($ts !== false && function_exists('rh_today') && rh_today($ts) === $appDate) {
-                    $count++;
-                }
-            }
-            return $count;
-        } catch (Throwable $t) {
-            return 0;
-        }
+        return count(rh_attention_completed_pages_on_date($pdo, $userId, $appDate));
     }
 }
 
@@ -421,5 +436,145 @@ if (!function_exists('rh_attention_daily_summary')) {
             'pending_count'   => $pendingCount,
             'task_date'       => $activeDate,
         ];
+    }
+}
+
+if (!function_exists('rh_attention_recompute_task_completion')) {
+    /**
+     * Determine whether all required (non-attention) pages in [$start, $end] are present in $completedList.
+     *
+     * @param int[] $completedList
+     * @param array<int,bool>|null $attentionLockedSet
+     */
+    function rh_attention_recompute_task_completion(
+        PDO $pdo,
+        int $userId,
+        int $start,
+        int $end,
+        array $completedList,
+        ?array $attentionLockedSet = null
+    ): bool {
+        if ($end < $start) {
+            return true;
+        }
+        $lockedSet = $attentionLockedSet ?? rh_attention_locked_set($pdo, $userId);
+        $attentionInRange = rh_attention_range_pages($lockedSet, $start, $end);
+        $requiredPages = max(0, ($end - $start + 1) - count($attentionInRange));
+        $effectiveDone = 0;
+        foreach (array_unique(array_map('intval', $completedList)) as $cp) {
+            if ($cp >= $start && $cp <= $end && empty($lockedSet[$cp])) {
+                $effectiveDone++;
+            }
+        }
+        return $requiredPages <= 0 || $effectiveDone >= $requiredPages;
+    }
+}
+
+if (!function_exists('rh_attention_sync_page_to_daily_tasks')) {
+    /**
+     * Mark a newly mastered Special Attention page as completed in any active
+     * RABT or MURAJAAH daily_task_logs rows whose range contains it, bypassing
+     * Anti-Procrastination slot locks so returning pages never cause Tafreet.
+     *
+     * @return string[] Distinct task_date values of rows updated to is_completed = 1.
+     */
+    function rh_attention_sync_page_to_daily_tasks(PDO $pdo, int $userId, int $pageNumber, string $today): array
+    {
+        $completedDates = [];
+        try {
+            $hasRollover = function_exists('rh_task_has_rollover') && rh_task_has_rollover($pdo);
+            $select = function_exists('rh_task_log_select')
+                ? rh_task_log_select($pdo)
+                : '`id`, `task_date`, `task_type`, `start_page`, `end_page`, `is_completed`, `completed_pages`';
+
+            $dateCond = "((`is_completed` = 0 AND `task_date` <= :today) OR `task_date` = :today2"
+                . ($hasRollover ? " OR `last_rollover_date` = :today3" : "")
+                . ")";
+
+            $sql = "SELECT {$select}
+                    FROM `daily_task_logs`
+                    WHERE `user_id` = :u
+                      AND `task_type` IN ('RABT', 'MURAJAAH')
+                      AND `start_page` <= :p
+                      AND `end_page` >= :p2
+                      AND {$dateCond}
+                    ORDER BY `task_date` ASC, `id` ASC";
+
+            $params = [
+                ':u'      => $userId,
+                ':p'      => $pageNumber,
+                ':p2'     => $pageNumber,
+                ':today'  => $today,
+                ':today2' => $today,
+            ];
+            if ($hasRollover) {
+                $params[':today3'] = $today;
+            }
+
+            $stmt = $pdo->prepare($sql);
+            $stmt->execute($params);
+            $rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
+            if (empty($rows)) {
+                return [];
+            }
+
+            $attentionLockedSet = rh_attention_locked_set($pdo, $userId);
+
+            foreach ($rows as $row) {
+                $start = (int) ($row['start_page'] ?? 0);
+                $end = (int) ($row['end_page'] ?? 0);
+                if ($start < 1 || $end < $start) {
+                    continue;
+                }
+
+                $wasCompleted = ((int) ($row['is_completed'] ?? 0)) === 1;
+                $completedList = [];
+                if (!empty($row['completed_pages'])) {
+                    $dec = json_decode((string) $row['completed_pages'], true);
+                    if (is_array($dec)) {
+                        $completedList = array_map('intval', $dec);
+                    }
+                } elseif ($wasCompleted) {
+                    $completedList = range($start, $end);
+                }
+
+                $alreadyInList = in_array($pageNumber, $completedList, true);
+                if (!$alreadyInList) {
+                    $completedList[] = $pageNumber;
+                }
+                $completedList = array_values(array_unique(array_map('intval', $completedList)));
+                sort($completedList);
+
+                $isNowDone = $wasCompleted
+                    || rh_attention_recompute_task_completion($pdo, $userId, $start, $end, $completedList, $attentionLockedSet);
+
+                $rowDate = (string) ($row['task_date'] ?? $today);
+                $shouldSetRollover = $hasRollover && !$wasCompleted && $rowDate < $today;
+                $rolloverSql = $shouldSetRollover ? ', `last_rollover_date` = :roll' : '';
+
+                $upd = $pdo->prepare(
+                    'UPDATE `daily_task_logs`
+                     SET `completed_pages` = :cp, `is_completed` = :c' . $rolloverSql . '
+                     WHERE `id` = :id'
+                );
+                $updParams = [
+                    ':cp' => json_encode($completedList),
+                    ':c'  => $isNowDone ? 1 : 0,
+                    ':id' => (int) $row['id'],
+                ];
+                if ($shouldSetRollover) {
+                    $updParams[':roll'] = $today;
+                }
+                $upd->execute($updParams);
+
+                if ($isNowDone && !$wasCompleted) {
+                    $completedDates[] = $rowDate;
+                }
+            }
+        } catch (Throwable $t) {
+            error_log('[rh_attention_sync_page_to_daily_tasks] ' . $t->getMessage());
+        }
+
+        return array_values(array_unique($completedDates));
     }
 }

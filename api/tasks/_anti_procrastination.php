@@ -13,7 +13,7 @@ declare(strict_types=1);
  *       * Asr:           target 05:00 PM (17:00), locks at 05:30 PM (17:30)
  *       * Maghrib & Isha: target 10:00 PM (22:00), locks at 10:30 PM (22:30)
  *   - Rabt:
- *       * Complete Rabt: target 04:00 PM (16:00), locks at 04:30 PM (16:30)
+ *       * Complete Rabt: target 11:30 AM (11:30), locks at 12:00 PM (12:00)
  *   - Hifz Jadid & Tikrar Ams:
  *       * Free with no intraday limit; available until 06:00 AM next day.
  */
@@ -97,15 +97,15 @@ if (!defined('RH_APM_LOADED')) {
     ): ?array {
         $minutes = rh_apm_minutes_since_6am($clientTimeIso);
 
-        // 1. Rabt complete task: target 16:00 (600m), lock 16:30 (630m)
+        // 1. Rabt complete task: target 11:30 AM (330m), lock 12:00 PM (360m)
         if ($taskType === 'RABT') {
-            if ($minutes >= 630) {
+            if ($minutes >= 360) {
                 return [
                     'locked'     => true,
                     'code'       => 'RABT_LOCKED',
-                    'lock_time'  => '4:30 PM',
-                    'message_ar' => 'انتهت نافذة وقت مهمة الربط لليوم وأُغلقت في الساعة 4:30 م (مع فترة السماح) لمحاربة التسويف. نراك غداً عند 6:00 ص!',
-                    'message_en' => 'The Rabt task window has expired and locked at 4:30 PM (including grace period) to eliminate procrastination. See you tomorrow at 6:00 AM!',
+                    'lock_time'  => '12:00 PM',
+                    'message_ar' => 'انتهت نافذة وقت مهمة الربط لليوم وأُغلقت في الساعة 12:00 م (مع فترة السماح) لمحاربة التسويف. نراك غداً عند 6:00 ص!',
+                    'message_en' => 'The Rabt task window has expired and locked at 12:00 PM (including grace period) to eliminate procrastination. See you tomorrow at 6:00 AM!',
                 ];
             }
             return null;

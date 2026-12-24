@@ -320,6 +320,7 @@ if (!function_exists('rh_evaluate_tafreet')) {
     function rh_evaluate_tafreet(PDO $pdo, int $userId, string $today): array
     {
         rh_tafreet_ensure_schema($pdo);
+        require_once __DIR__ . '/_rollover.php';
         require_once __DIR__ . '/_attention.php';
         rh_attention_ensure_schema($pdo);
 
@@ -362,11 +363,27 @@ if (!function_exists('rh_evaluate_tafreet')) {
             // 1) Days where all core tasks were completed on time (e.g. auxiliary task confusion)
             // 2) Catch-up days where an earlier locked day was completed
             try {
+                $hasRolloverHeal = function_exists('rh_task_has_rollover') && rh_task_has_rollover($pdo);
+                $rollExprHeal = $hasRolloverHeal ? 'MAX(COALESCE(`last_rollover_date`, `task_date`))' : 'MAX(`task_date`)';
+                $lateCondHeal = $hasRolloverHeal ? '(`is_completed` = 0 OR (`last_rollover_date` IS NOT NULL AND `last_rollover_date` > `task_date`))' : '`is_completed` = 0';
+
+                $failedDatesMap = [];
+                $failStmt = $pdo->prepare(
+                    "SELECT DISTINCT `task_date` FROM `daily_task_logs`
+                     WHERE `user_id` = :u
+                       AND `task_type` IN ('HIFZ_JADID', 'TIKRAR_AMS', 'RABT', 'MURAJAAH')
+                       AND $lateCondHeal"
+                );
+                $failStmt->execute([':u' => $userId]);
+                foreach ($failStmt->fetchAll(PDO::FETCH_COLUMN) as $fd) {
+                    $failedDatesMap[(string) $fd] = true;
+                }
+
                 $catchUpStmt = $pdo->prepare(
                     "SELECT `task_date`,
                             COUNT(*) AS `total_core`,
                             SUM(CASE WHEN `is_completed` = 1 THEN 1 ELSE 0 END) AS `completed_core`,
-                            MAX(COALESCE(`last_rollover_date`, `task_date`)) AS `latest_completion_date`
+                            {$rollExprHeal} AS `latest_completion_date`
                      FROM `daily_task_logs`
                      WHERE `user_id` = :u
                        AND `task_type` IN ('HIFZ_JADID', 'TIKRAR_AMS', 'RABT', 'MURAJAAH')
@@ -384,13 +401,14 @@ if (!function_exists('rh_evaluate_tafreet')) {
                         continue;
                     }
                     $doneDate = (string) $g['latest_completion_date'];
-                    if ($doneDate <= $origDate) {
+                    if ($doneDate <= $origDate && empty($failedDatesMap[$origDate])) {
                         // Completed on time: origDate should have no strike
                         $datesToHeal[] = $origDate;
-                    } elseif ($doneDate > $origDate) {
+                    } elseif ($doneDate > $origDate && empty($failedDatesMap[$doneDate])) {
                         // Completed as a catch-up on $doneDate:
                         // $origDate keeps its strike (was legitimately missed),
-                        // but $doneDate was the active catch-up day and must NOT have a strike!
+                        // but $doneDate was the active catch-up day and must NOT have a strike
+                        // unless $doneDate had incomplete/late core tasks of its own.
                         $datesToHeal[] = $doneDate;
                     }
                 }
@@ -487,8 +505,11 @@ if (!function_exists('rh_evaluate_tafreet')) {
                 // 2. Check task completion on this day
                 // Core recitation tasks (HIFZ_JADID, TIKRAR_AMS, RABT, MURAJAAH)
                 // plus active compulsory Special Attention daily requirement determine day completion.
+                // A task completed AFTER its logical day ($last_rollover_date > $checkDate) counts as missed!
+                $hasRolloverCol = function_exists('rh_task_has_rollover') && rh_task_has_rollover($pdo);
+                $rollCol = $hasRolloverCol ? ', `last_rollover_date`' : ', NULL AS `last_rollover_date`';
                 $tStmt = $pdo->prepare(
-                    "SELECT `task_type`, `is_completed`, `completed_pages`, COALESCE(`repetition_count`, 0) AS `repetition_count`
+                    "SELECT `task_type`, `is_completed`, `completed_pages`, COALESCE(`repetition_count`, 0) AS `repetition_count`{$rollCol}
                      FROM `daily_task_logs`
                      WHERE `user_id` = :u AND `task_date` = :d
                        AND `task_type` IN ('HIFZ_JADID', 'TIKRAR_AMS', 'RABT', 'MURAJAAH')"
@@ -506,20 +527,37 @@ if (!function_exists('rh_evaluate_tafreet')) {
                     $attnRowOnDate = $saDayStmt->fetch() ?: null;
                 } catch (Throwable $t) {}
 
+                $attnCompletedOnTime = true;
+                if ($attnRowOnDate) {
+                    $attnCompletedOnTime = ((int) $attnRowOnDate['is_completed'] === 1)
+                        && (empty($attnRowOnDate['last_rollover_date']) || (string) $attnRowOnDate['last_rollover_date'] <= $checkDate);
+                }
+
                 $dayCompleted = false;
                 $anyProgressOnDate = false;
+                $allCompletedLateToday = false;
                 if (!empty($tasksOnDate)) {
-                    // Group by task_type: each distinct core task assigned on this date must be completed
+                    // Group by task_type: every active core task assigned on this date must be completed ON TIME
                     $byType = [];
+                    $allDoneEver = true;
+                    $maxRollover = $checkDate;
                     foreach ($tasksOnDate as $tRow) {
                         $type = (string) $tRow['task_type'];
-                        if (!isset($byType[$type])) {
-                            $byType[$type] = false;
+                        $isRowDone = ((int) $tRow['is_completed'] === 1);
+                        $rowRollover = !empty($tRow['last_rollover_date']) ? (string) $tRow['last_rollover_date'] : $checkDate;
+                        if ($rowRollover > $maxRollover) {
+                            $maxRollover = $rowRollover;
                         }
-                        if ((int) $tRow['is_completed'] === 1) {
-                            $byType[$type] = true;
-                            $anyProgressOnDate = true;
-                        } elseif ((int) $tRow['repetition_count'] > 0 || (!empty($tRow['completed_pages']) && $tRow['completed_pages'] !== '[]')) {
+                        if (!$isRowDone) {
+                            $allDoneEver = false;
+                        }
+                        $completedOnTime = $isRowDone && ($rowRollover <= $checkDate);
+                        if (!isset($byType[$type])) {
+                            $byType[$type] = $completedOnTime;
+                        } else {
+                            $byType[$type] = $byType[$type] && $completedOnTime;
+                        }
+                        if ($isRowDone || (int) $tRow['repetition_count'] > 0 || (!empty($tRow['completed_pages']) && $tRow['completed_pages'] !== '[]')) {
                             $anyProgressOnDate = true;
                         }
                     }
@@ -530,24 +568,33 @@ if (!function_exists('rh_evaluate_tafreet')) {
                             break;
                         }
                     }
-                    if ($allCompleted && $attnRowOnDate && (int) $attnRowOnDate['is_completed'] !== 1) {
+                    if ($allCompleted && $attnRowOnDate && !$attnCompletedOnTime) {
                         $allCompleted = false;
                     }
                     $dayCompleted = $allCompleted;
+
+                    $attnDoneToday = !$attnRowOnDate || ((int) $attnRowOnDate['is_completed'] === 1 && (empty($attnRowOnDate['last_rollover_date']) || (string) $attnRowOnDate['last_rollover_date'] <= $today));
+                    if (!$dayCompleted && $allDoneEver && $attnDoneToday && $maxRollover === $today) {
+                        $allCompletedLateToday = true;
+                    }
                 } elseif ($attnRowOnDate) {
-                    $dayCompleted = ((int) $attnRowOnDate['is_completed'] === 1);
+                    $dayCompleted = $attnCompletedOnTime;
                     if ((int) $attnRowOnDate['completed_count'] > 0) {
                         $anyProgressOnDate = true;
                     }
+                    if (!$dayCompleted && (int) $attnRowOnDate['is_completed'] === 1 && (string) ($attnRowOnDate['last_rollover_date'] ?? '') === $today) {
+                        $allCompletedLateToday = true;
+                    }
                 }
 
-                if (!$dayCompleted && !$anyProgressOnDate) {
+                if (!$dayCompleted && empty($tasksOnDate) && (!$attnRowOnDate || $attnCompletedOnTime)) {
                     // Check if an earlier locked day's tasks were completed on this $checkDate
+                    $rollExprCu = $hasRolloverCol ? 'MAX(COALESCE(`last_rollover_date`, `task_date`))' : 'MAX(`task_date`)';
                     $catchUpCheck = $pdo->prepare(
                         "SELECT `task_date`,
                                 COUNT(*) AS `total_core`,
                                 SUM(CASE WHEN `is_completed` = 1 THEN 1 ELSE 0 END) AS `completed_core`,
-                                MAX(COALESCE(`last_rollover_date`, `task_date`)) AS `latest_completion_date`
+                                {$rollExprCu} AS `latest_completion_date`
                          FROM `daily_task_logs`
                          WHERE `user_id` = :u
                            AND `task_date` < :cd
@@ -590,11 +637,18 @@ if (!function_exists('rh_evaluate_tafreet')) {
                         $currentCount = $recov['tafreet_count'];
                     }
                 } else {
-                    // Day was missed: break clean streak and record penalty
-                    $currentStreak = 0;
+                    // Day was missed: break clean streak and record penalty.
+                    // If an out-of-order late catch-up already completed $checkDate on $today
+                    // before this audit ran, break the prior streak and keep only 1 for today's catch-up.
+                    $lastStreakDateUser = !empty($user['last_streak_completed_date']) ? (string) $user['last_streak_completed_date'] : null;
+                    if ($checkDate === $yesterday && $allCompletedLateToday && $lastStreakDateUser === $today) {
+                        $currentStreak = 1;
+                    } else {
+                        $currentStreak = 0;
+                    }
                     try {
-                        $pdo->prepare('UPDATE `users` SET `clean_streak_days` = 0 WHERE `id` = :u')
-                            ->execute([':u' => $userId]);
+                        $pdo->prepare('UPDATE `users` SET `clean_streak_days` = :cs WHERE `id` = :u')
+                            ->execute([':cs' => $currentStreak, ':u' => $userId]);
                     } catch (Throwable $t) {}
 
                     $pendingLockCheck = $pdo->prepare(

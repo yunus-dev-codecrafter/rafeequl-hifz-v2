@@ -17,6 +17,7 @@ error_reporting(E_ALL);
 require __DIR__ . '/../../config/database.php';
 require_once __DIR__ . '/../../config/auth.php';
 require_once __DIR__ . '/_hifz.php';
+require_once __DIR__ . '/_rollover.php';
 require_once __DIR__ . '/_tafreet.php';
 require_once __DIR__ . '/_attention.php';
 
@@ -69,10 +70,28 @@ if (!is_array($hifzProgress)) {
 $isWholePageCompleted = rh_attention_payload_is_complete($hifzProgress);
 
 try {
-    rh_attention_ensure_schema($pdo);
-
     $today = rh_today();
     $nowAt = date('Y-m-d H:i:s');
+
+    // Audit missed days before recording mastery so late submissions after 6:00 AM
+    // break an expired streak and log Tafreet before earning today's catch-up streak.
+    if (function_exists('rh_evaluate_tafreet')) {
+        $tafreetAudit = rh_evaluate_tafreet($pdo, $userId, $today);
+        if (!empty($tafreetAudit['deleted'])) {
+            if (session_status() === PHP_SESSION_ACTIVE) {
+                session_destroy();
+            }
+            json_out(403, [
+                'success' => false,
+                'code'    => 'ACCOUNT_DELETED_TAFREET',
+                'error'   => 'تم حذف حسابك نهائياً لتجاوزك الحد المسموح به لأيام التفريط (٢٥ يوماً).',
+            ]);
+        }
+    }
+
+    rh_attention_ensure_schema($pdo);
+
+    $pdo->beginTransaction();
 
     $stmt = $pdo->prepare(
         'SELECT `id`, `status` FROM `special_attention_pages`
@@ -146,19 +165,27 @@ try {
 
     $recoveryInfo = null;
     if ($newlyMastered) {
+        // Mark the returning page as done in any matching active Rabt/Muraja'ah tasks
+        // before evaluating daily completion and Tafreet recovery.
+        $syncedDates = rh_attention_sync_page_to_daily_tasks($pdo, $userId, $pageNumber, $today);
         $targetDate = rh_attention_mark_page_completed($pdo, $userId, $today);
         if (function_exists('rh_process_tafreet_recovery')) {
-            $checkAllDone = $pdo->prepare(
-                "SELECT COUNT(*) AS `total_core`,
-                        SUM(CASE WHEN `is_completed` = 1 THEN 1 ELSE 0 END) AS `completed_core`
-                 FROM `daily_task_logs`
-                 WHERE `user_id` = :u AND `task_date` = :d
-                   AND `task_type` IN ('HIFZ_JADID', 'TIKRAR_AMS', 'RABT', 'MURAJAAH')"
-            );
-            $checkAllDone->execute([':u' => $userId, ':d' => $targetDate]);
-            $doneRow = $checkAllDone->fetch(PDO::FETCH_ASSOC);
-            if ($doneRow && ((int) $doneRow['total_core'] === 0 || (int) $doneRow['total_core'] === (int) $doneRow['completed_core'])) {
-                $recoveryInfo = rh_process_tafreet_recovery($pdo, $userId, $today);
+            $datesToCheck = array_values(array_unique(array_merge([$targetDate], $syncedDates)));
+            foreach ($datesToCheck as $checkDate) {
+                $checkAllDone = $pdo->prepare(
+                    "SELECT COUNT(*) AS `total_core`,
+                            SUM(CASE WHEN `is_completed` = 1 THEN 1 ELSE 0 END) AS `completed_core`
+                     FROM `daily_task_logs`
+                     WHERE `user_id` = :u AND `task_date` = :d
+                       AND `task_type` IN ('HIFZ_JADID', 'TIKRAR_AMS', 'RABT', 'MURAJAAH')"
+                );
+                $checkAllDone->execute([':u' => $userId, ':d' => $checkDate]);
+                $doneRow = $checkAllDone->fetch(PDO::FETCH_ASSOC);
+                $attnSatisfied = rh_attention_is_satisfied_for_date($pdo, $userId, $checkDate);
+                if ($attnSatisfied && $doneRow && ((int) $doneRow['total_core'] === 0 || (int) $doneRow['total_core'] === (int) $doneRow['completed_core'])) {
+                    $recoveryInfo = rh_process_tafreet_recovery($pdo, $userId, $today);
+                    break;
+                }
             }
         }
     } elseif ($isWholePageCompleted) {
@@ -166,6 +193,8 @@ try {
     }
 
     $attentionDaily = rh_attention_daily_summary($pdo, $userId, $today);
+
+    $pdo->commit();
 
     json_out(200, [
         'success'         => true,
@@ -178,6 +207,9 @@ try {
         'message_ar'      => $isWholePageCompleted ? "مبارك! تم إتقان صفحة {$pageNumber} وإزالتها من العناية الخاصة بنجاح 🎉" : "تم حفظ تقدم الحفظ لصفحة {$pageNumber}.",
     ]);
 } catch (Throwable $t) {
+    if (isset($pdo) && $pdo->inTransaction()) {
+        $pdo->rollBack();
+    }
     error_log('[update_attention_progress error] ' . $t->getMessage());
     json_out(500, [
         'success' => false,
