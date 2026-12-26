@@ -31,17 +31,6 @@ const ReviewHub = {
       sub: 'اربط الصفحات المحفوظة في نافذة متصلة',
     },
     {
-      type: 'PAGE_TAMKIN',
-      url: 'consolidation.html',
-      cls: 'task-teal',
-      fill: 'fill-teal',
-      icon: '📄',
-      titleKey: 'task_page_title',
-      subKey: 'task_page_sub',
-      title: 'تثبيت الصفحة',
-      sub: 'صفحة واحدة من محفوظك: ترتيب كامل ثم تسميع واستماع',
-    },
-    {
       type: 'MURAJAAH',
       url: 'murajaah.html',
       cls: 'task-purple',
@@ -137,10 +126,28 @@ const ReviewHub = {
     const sub = this.esc(this.t(item.subKey, item.sub));
     const arrow = this.esc(this.t('task_open_arrow', 'فتح الصفحة ←'));
 
+    const isRamadanLocked = Boolean(sharedState && sharedState.ramadanMode) && (item.type === 'TIKRAR_AMS' || item.type === 'RABT');
+    if (isRamadanLocked) {
+      const lockText = this.t('ramadan_locked_badge', '🔒 مقفل (وضع رمضان)');
+      return `
+        <a href="${item.url}" class="task-card ${item.cls} is-ramadan-locked review-card">
+          <div class="task-top">
+            <div class="task-title-wrap">
+              <span class="review-icon" aria-hidden="true">${item.icon}</span>
+              <h3>${title}</h3>
+            </div>
+            <span class="task-flag" style="background:#fef3c7; color:#b45309; border-color:#fcd34d;">🔒</span>
+          </div>
+          <p class="task-sub">${sub}</p>
+          <div class="task-range">
+            <span>${this.esc(lockText)}</span>
+            <span class="task-status">${this.esc(this.t('ramadan_locked_short', 'مقفل'))}</span>
+          </div>
+        </a>`;
+    }
+
     if (!task) {
-      const reason = item.type === 'PAGE_TAMKIN'
-        ? this.t('review_page_inactive', 'يثبت الصفحة بعد تراكم صفحات محفوظة')
-        : this.t('task_status_inactive_today', 'غير مفعّل اليوم');
+      const reason = this.t('task_status_inactive_today', 'غير مفعّل اليوم');
 
       return `
         <div class="task-card ${item.cls} is-disabled review-card">
@@ -167,28 +174,7 @@ const ReviewHub = {
       flag = `<span class="task-flag">${this.esc(this.t('task_flag_carried', 'محولة من أمس'))}</span>`;
     }
 
-    if (item.type === 'PAGE_TAMKIN') {
-      range = this.pageRange(task);
-
-      const total = Number(task.word_count) || 0;
-      const count = task.is_completed ? total : (Number(task.words_done) || 0);
-      const percent = task.progress_percent || 0;
-
-      const wordPill = window.I18N
-        ? I18N.t('page_word_pill', { count, total })
-        : (count + ' / ' + total + ' كلمة');
-
-      status = task.is_completed
-        ? `<span class="task-status done">${this.esc(this.t('task_status_done_today', '✓ مكتمل اليوم'))}</span>`
-        : `<span class="task-status">${this.esc(wordPill)}</span>`;
-
-      progress = this.progressHtml(
-        this.t('page_progress_title', 'كلمات الصفحة المثبتة'),
-        count + ' / ' + total + ' (' + percent + '%)',
-        percent,
-        item.fill
-      );
-    } else if (item.type === 'TIKRAR_AMS') {
+    if (item.type === 'TIKRAR_AMS') {
       const isDone = Boolean(task.is_completed);
       const percent = isDone ? 100 : (task.progress_percent || 0);
       range = this.pageRange(task);

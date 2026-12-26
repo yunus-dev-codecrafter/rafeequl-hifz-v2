@@ -27,6 +27,7 @@ rh_json_out(200, [
         'clean_streak_days'      => (int) ($user['clean_streak_days'] ?? 0),
         'total_tafreet_redeemed' => (int) ($user['total_tafreet_redeemed'] ?? 0),
         'rabt_base_pages'        => (int) ($user['rabt_base_pages'] ?? 10),
+        'ramadan_mode'           => ((int) ($user['ramadan_mode'] ?? 0)) === 1,
         'last_login_at'        => $user['last_login_at'] !== null ? (string) $user['last_login_at'] : null,
         'last_seen_at'         => $user['last_seen_at'] !== null ? (string) $user['last_seen_at'] : null,
     ],

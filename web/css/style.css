@@ -11687,3 +11687,49 @@ body.focus-mode .hifz-phase-stepper {
   border-color: var(--accent-soft-border);
   box-shadow: var(--shadow);
 }
+
+/* Ramadan Mode */
+.ramadan-banner {
+  background: linear-gradient(135deg, rgba(13, 148, 136, 0.12), rgba(217, 119, 6, 0.10));
+  border: 1px solid rgba(13, 148, 136, 0.35);
+  color: var(--ink);
+  padding: 0.9rem 1.1rem;
+  border-radius: 12px;
+  font-size: 0.92rem;
+  line-height: 1.65;
+}
+
+.ramadan-toggle-btn.is-active {
+  background: rgba(217, 119, 6, 0.14);
+  color: #b45309;
+  border-color: rgba(217, 119, 6, 0.45);
+  font-weight: 700;
+}
+
+.task-card.is-ramadan-locked {
+  opacity: 0.65;
+  filter: grayscale(0.35);
+  border-style: dashed;
+}
+
+.task-card.is-ramadan-locked .task-arrow {
+  color: var(--muted);
+}
+
+.ramadan-locked-card {
+  text-align: center;
+  padding: 2.25rem 1.5rem;
+  border: 1.5px dashed rgba(217, 119, 6, 0.45);
+  background: rgba(217, 119, 6, 0.05);
+}
+
+.ramadan-locked-icon {
+  font-size: 2.5rem;
+  margin-bottom: 0.5rem;
+}
+
+.mobile-nav-link.is-ramadan-locked,
+.nav-sheet-item.is-ramadan-locked {
+  opacity: 0.55;
+}
+

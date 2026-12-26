@@ -8,6 +8,7 @@ declare(strict_types=1);
  */
 
 require __DIR__ . '/../../config/database.php';
+require_once __DIR__ . '/../tasks/_ramadan.php';
 
 function json_out(int $code, array $payload): void
 {
@@ -70,12 +71,6 @@ try {
         $stmt->execute([':u' => $userId]);
     } catch (Throwable $t) {}
 
-    // 2c. Clear kalimaat progress (table may not exist before migration v10)
-    try {
-        $stmt = $pdo->prepare("DELETE FROM `kalimaat_progress` WHERE `user_id` = :u");
-        $stmt->execute([':u' => $userId]);
-    } catch (Throwable $t) {}
-
     // 2d. Clear tafreet logs & user absences (v16) & redemptions (v19)
     try {
         $stmt = $pdo->prepare("DELETE FROM `tafreet_logs` WHERE `user_id` = :u");
@@ -89,6 +84,16 @@ try {
         $stmt = $pdo->prepare("DELETE FROM `user_absences` WHERE `user_id` = :u");
         $stmt->execute([':u' => $userId]);
     } catch (Throwable $t) {}
+    try {
+        $stmt = $pdo->prepare("DELETE FROM `special_attention_pages` WHERE `user_id` = :u");
+        $stmt->execute([':u' => $userId]);
+    } catch (Throwable $t) {}
+    try {
+        $stmt = $pdo->prepare("DELETE FROM `special_attention_daily` WHERE `user_id` = :u");
+        $stmt->execute([':u' => $userId]);
+    } catch (Throwable $t) {}
+
+    rh_ramadan_ensure_schema($pdo);
 
     // 3. Reset user table fields to default baseline (0 current page, NEW user, default 6 days / 100 pages target)
     $today = function_exists('rh_today') ? rh_today() : date('Y-m-d');
@@ -101,6 +106,8 @@ try {
             `murajaah_days` = 6,
             `rabt_extra_pages` = 0,
             `rabt_base_pages` = 10,
+            `ramadan_mode` = 0,
+            `ramadan_mode_since` = NULL,
             `tafreet_count` = 0,
             `last_tafreet_check_date` = :today,
             `clean_streak_days` = 0,

@@ -8,18 +8,17 @@ declare(strict_types=1);
  */
 
 require __DIR__ . '/../../config/database.php';
-require_once __DIR__ . '/_page.php';
 require_once __DIR__ . '/_rollover.php';
 require_once __DIR__ . '/_hifz.php';
 require_once __DIR__ . '/_tafreet.php';
 require_once __DIR__ . '/_attention.php';
+require_once __DIR__ . '/_ramadan.php';
 
 const TASK_TITLES = [
     'HIFZ_JADID' => ['ar' => 'الحفظ الجديد',     'en' => 'New Memorization'],
     'TIKRAR_AMS' => ['ar' => 'تكرار حفظ الأمس',   'en' => "Yesterday's Repetition"],
     'RABT'       => ['ar' => 'الربط',            'en' => 'Rabt (Linking)'],
     'MURAJAAH'   => ['ar' => 'المراجعة',         'en' => "Muraja'ah (Review)"],
-    'PAGE_TAMKIN' => ['ar' => 'تثبيت الصفحة',     'en' => 'Page Consolidation'],
     'MISTAKES'   => ['ar' => 'المعالجة',         'en' => 'Remediation'],
 ];
 
@@ -203,39 +202,6 @@ function formatTask(array $row, string $today, ?PDO $pdo = null, int $userId = 0
     $rolloverCount = 0;
     $carriedOver = false;
 
-    if ($type === 'PAGE_TAMKIN') {
-        $payload = ($pdo !== null) ? rh_pg_task_payload($pdo, $row, true) : [];
-        $wordCount = (int) ($payload['word_count'] ?? 0);
-        $wordsDone = (int) ($payload['words_done'] ?? 0);
-        $percent = $wordCount > 0 ? (int) round(($wordsDone / $wordCount) * 100) : 0;
-
-        return [
-            'id'                 => isset($row['id']) ? (int) $row['id'] : null,
-            'task_type'          => $type,
-            'title_ar'           => TASK_TITLES[$type]['ar'] ?? 'تثبيت الصفحة',
-            'title_en'           => TASK_TITLES[$type]['en'] ?? 'Page Consolidation',
-            'start_page'         => $start,
-            'end_page'           => $end,
-            'task_date'          => (string) $row['task_date'],
-            'is_completed'       => false,
-            'is_continuous'      => true,
-            'completed_pages'    => $isCompleted && $start !== null ? [$start] : [],
-            'completed_count'    => $isCompleted ? 1 : 0,
-            'total_pages'        => 1,
-            'progress_percent'   => min(100, $percent),
-            'carried_over'       => false,
-            'rollover_count'     => 0,
-            'last_rollover_date' => null,
-            'page_number'        => $start,
-            'source'             => $payload['source'] ?? 'AUTO',
-            'result'             => $payload['result'] ?? '',
-            'words_done'         => $wordsDone,
-            'word_count'         => $wordCount,
-            'start_ref'          => $payload['start_ref'] ?? null,
-            'end_ref'            => $payload['end_ref'] ?? null,
-        ];
-    }
-
     if ($type === 'TIKRAR_AMS') {
         $targetReps = 10;
         $currentReps = $isCompleted ? 10 : min(10, $repetitionCount);
@@ -353,11 +319,15 @@ try {
     // Load profile
     // -----------------------------------------------------------------------
 
+    rh_ramadan_ensure_schema($pdo);
+
     $stmt = $pdo->prepare(
         'SELECT `id`, `name`, `user_type`, `current_hifz_page`, `daily_murajaah_target_pages`,
                 COALESCE(`murajaah_days`, 6) AS `murajaah_days`,
                 COALESCE(`rabt_extra_pages`, 0) AS `rabt_extra_pages`,
                 COALESCE(`rabt_base_pages`, 10) AS `rabt_base_pages`,
+                COALESCE(`ramadan_mode`, 0) AS `ramadan_mode`,
+                `ramadan_mode_since`,
                 COALESCE(`last_tikrar_page`, 0) AS `last_tikrar_page`,
                 COALESCE(`tafreet_count`, 0) AS `tafreet_count`
          FROM `users` WHERE `id` = :id'
@@ -368,13 +338,15 @@ try {
         json_out(401, ['success' => false, 'error' => 'Authentication required.']);
     }
 
-    $current     = (int) $user['current_hifz_page'];
-    $lastTikrar  = (int) ($user['last_tikrar_page'] ?? 0);
-    $utype       = (string) $user['user_type'];
-    $murDays     = max(1, min(10, (int) ($user['murajaah_days'] ?? 6)));
-    $rabtExtra   = max(0, (int) ($user['rabt_extra_pages'] ?? 0));
-    $rabtBase    = max(0, min(10, (int) ($user['rabt_base_pages'] ?? 10)));
-    $tafreetCnt  = (int) ($user['tafreet_count'] ?? 0);
+    $current          = (int) $user['current_hifz_page'];
+    $lastTikrar       = (int) ($user['last_tikrar_page'] ?? 0);
+    $utype            = (string) $user['user_type'];
+    $murDays          = max(1, min(10, (int) ($user['murajaah_days'] ?? 6)));
+    $rabtExtra        = max(0, (int) ($user['rabt_extra_pages'] ?? 0));
+    $rabtBase         = max(0, min(10, (int) ($user['rabt_base_pages'] ?? 10)));
+    $ramadanMode      = ((int) ($user['ramadan_mode'] ?? 0)) === 1;
+    $ramadanModeSince = !empty($user['ramadan_mode_since']) ? (string) $user['ramadan_mode_since'] : null;
+    $tafreetCnt       = (int) ($user['tafreet_count'] ?? 0);
 
     $rabtWindow  = min(20, $rabtBase + $rabtExtra);
 
@@ -435,11 +407,15 @@ try {
     $pdo->beginTransaction();
     $tasks = [];
 
+    $coreTypesInClause = $ramadanMode
+        ? "('MURAJAAH')"
+        : "('HIFZ_JADID', 'TIKRAR_AMS', 'RABT', 'MURAJAAH')";
+
     $lockStmt = $pdo->prepare(
         "SELECT `task_date` FROM `daily_task_logs`
          WHERE `user_id` = :u
            AND `task_date` < :today
-           AND `task_type` IN ('HIFZ_JADID', 'TIKRAR_AMS', 'RABT', 'MURAJAAH')
+           AND `task_type` IN {$coreTypesInClause}
            AND `is_completed` = 0
          ORDER BY `task_date` ASC, `id` ASC
          LIMIT 1"
@@ -473,7 +449,7 @@ try {
             "SELECT `task_date` FROM `daily_task_logs`
              WHERE `user_id` = :u
                AND `task_date` < :today
-               AND `task_type` IN ('HIFZ_JADID', 'TIKRAR_AMS', 'RABT', 'MURAJAAH')
+               AND `task_type` IN {$coreTypesInClause}
                AND `last_rollover_date` = :today2
              ORDER BY `task_date` DESC, `id` DESC
              LIMIT 1"
@@ -497,7 +473,7 @@ try {
             $todayRowsStmt = $pdo->prepare(
                 "SELECT `id`, $progressCols FROM `daily_task_logs`
                  WHERE `user_id` = :u AND `task_date` = :today
-                   AND `task_type` IN ('HIFZ_JADID', 'TIKRAR_AMS', 'RABT', 'MURAJAAH')"
+                   AND `task_type` IN {$coreTypesInClause}"
             );
             $todayRowsStmt->execute([':u' => $userId, ':today' => $today]);
             $todayRows = $todayRowsStmt->fetchAll(PDO::FETCH_ASSOC);
@@ -552,7 +528,7 @@ try {
     // the newest rabt_base_pages (10) in Rabt for all cycle lengths (1..10 days).
     // Only shrinks rabt_base_pages if new memorization was genuinely paused for the entire round.
     // -----------------------------------------------------------------------
-    if (!$dayLocked && $cycleCompleted && $existingMurajaah === null && ($utype === 'EXISTING' || $utype === 'NEW')) {
+    if (!$dayLocked && !$ramadanMode && $cycleCompleted && $existingMurajaah === null && ($utype === 'EXISTING' || $utype === 'NEW')) {
         if ($rabtExtra > 0) {
             try {
                 $pdo->prepare("UPDATE `users` SET `rabt_extra_pages` = 0 WHERE `id` = :u")
@@ -587,7 +563,7 @@ try {
 
     $fresh     = [];   // task_type => [start, end]
 
-    if ($utype === 'EXISTING' || $utype === 'NEW') {
+    if (!$ramadanMode && ($utype === 'EXISTING' || $utype === 'NEW')) {
         // When in planned absence, new memorization & yesterday's repetition are paused
         if (!$isAbsenceDay) {
             // Task 1 - Hifz Jadid: next page (always active unless finished)
@@ -630,14 +606,14 @@ try {
         $fresh['MURAJAAH'] = [1, 604];
         $murajaahTotalPages = 604;
     } elseif ($utype === 'EXISTING' || $utype === 'NEW') {
-        if ($rabtWindow > 0 && isset($fresh['RABT'])) {
+        if (!$ramadanMode && $rabtWindow > 0 && isset($fresh['RABT'])) {
             $effectiveRabtStart = $fresh['RABT'][0];
             if ($effectiveRabtStart > 1) {
                 $fresh['MURAJAAH'] = [1, $effectiveRabtStart - 1];
                 $murajaahTotalPages = $effectiveRabtStart - 1;
             }
         } elseif ($lastTikrar >= 1) {
-            // When Rabt has completely reduced to 0 during pause, all memorized pages join Muraja'ah
+            // When Rabt has completely reduced to 0 (pause or Ramadan Mode), all memorized pages join Muraja'ah
             $fresh['MURAJAAH'] = [1, $lastTikrar];
             $murajaahTotalPages = $lastTikrar;
         }
@@ -672,7 +648,7 @@ try {
              FROM `daily_task_logs`
              WHERE `user_id` = :u
                AND `task_date` = :d
-               AND `task_type` IN ('HIFZ_JADID', 'TIKRAR_AMS', 'RABT', 'MURAJAAH')
+               AND `task_type` IN {$coreTypesInClause}
              ORDER BY FIELD(`task_type`, 'HIFZ_JADID', 'TIKRAR_AMS', 'RABT', 'MURAJAAH'), `id` ASC"
         );
         $stmt->execute([':u' => $userId, ':d' => $coreDisplayDate]);
@@ -686,7 +662,7 @@ try {
                 "SELECT `task_date` FROM `daily_task_logs`
                  WHERE `user_id` = :u
                    AND `task_date` <= :d
-                   AND `task_type` IN ('HIFZ_JADID', 'TIKRAR_AMS', 'RABT', 'MURAJAAH')
+                   AND `task_type` IN {$coreTypesInClause}
                  ORDER BY `task_date` DESC, `id` DESC
                  LIMIT 1"
             );
@@ -704,13 +680,29 @@ try {
             $latestByType[$r['task_type']] = $r;
         }
 
-        foreach ($latestByType as $r) {
-            $tasks[] = formatTask($r, $coreDisplayDate, $pdo, $userId);
-        }
-
-        $pageRow = rh_pg_ensure_task($pdo, $userId, $coreDisplayDate);
-        if ($pageRow !== null) {
-            $tasks[] = formatTask($pageRow, $coreDisplayDate, $pdo, $userId);
+        if (empty($latestByType)) {
+            // Day lock was triggered by special_attention_daily while no core daily_task_logs
+            // rows exist (e.g. after a plan change or reset). Generate today's fresh tasks so
+            // activities never appear falsely inactive.
+            foreach ($fresh as $type => $bounds) {
+                $row = findExistingTask($pdo, $userId, $type, $realToday);
+                if ($row === null) {
+                    if ($type === 'MURAJAAH') {
+                        $nextStartOverride = ($lastCompletedEnd > 0 && !$cycleCompleted) ? ($lastCompletedEnd + 1) : null;
+                        $chunk = nextMurajaahChunk($pdo, $userId, $bounds[0], $bounds[1], $target, $cycleCompleted, $nextStartOverride);
+                        if ($chunk === null) {
+                            continue;
+                        }
+                        $bounds = $chunk;
+                    }
+                    $row = insertTask($pdo, $userId, $type, $bounds, $realToday);
+                }
+                $tasks[] = formatTask($row, $realToday, $pdo, $userId);
+            }
+        } else {
+            foreach ($latestByType as $r) {
+                $tasks[] = formatTask($r, $coreDisplayDate, $pdo, $userId);
+            }
         }
 
         // Only mirror realToday's Special Attention row when the user has already completed
@@ -735,14 +727,6 @@ try {
             }
 
             $tasks[] = formatTask($row, $today, $pdo, $userId);
-        }
-
-        // Task 4b - Page-by-page consolidation (PAGE_TAMKIN).
-        // There is deliberately no rollover: an unfinished page keeps its pending
-        // state in consolidation_pages and gets a fresh daily task row tomorrow.
-        $pageRow = rh_pg_ensure_task($pdo, $userId, $today);
-        if ($pageRow !== null) {
-            $tasks[] = formatTask($pageRow, $today, $pdo, $userId);
         }
 
         rh_attention_ensure_daily_row($pdo, $userId, $today);
@@ -860,6 +844,9 @@ try {
     json_out(200, [
         'success' => true,
         'date'    => $today,
+        'ramadan_mode' => $ramadanMode,
+        'ramadan_mode_since' => $ramadanModeSince,
+        'locked_tasks' => $ramadanMode ? ['HIFZ_JADID', 'TIKRAR_AMS', 'RABT'] : [],
         'special_attention_count' => $specialAttentionCount,
         'special_attention_daily' => $specialAttentionDaily,
         'cycle'   => [
@@ -900,6 +887,8 @@ try {
             'rabt_extra_pages'            => $rabtExtra,
             'rabt_window_size'            => $rabtWindow,
             'murajaah_total_pages'        => $murajaahTotalPages,
+            'ramadan_mode'                => $ramadanMode,
+            'ramadan_mode_since'          => $ramadanModeSince,
             'tafreet_count'               => $tafreetAudit['tafreet_count'],
         ],
         'tasks'   => $tasks,

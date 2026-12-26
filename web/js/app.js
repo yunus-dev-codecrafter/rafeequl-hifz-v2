@@ -812,6 +812,14 @@ async function loadSharedData() {
     sharedState.cycle = tasksRes.cycle || null;
     sharedState.tafreet = tasksRes.tafreet || null;
     sharedState.absence = tasksRes.absence || null;
+    sharedState.ramadanMode = Boolean(tasksRes.ramadan_mode);
+    sharedState.ramadanModeSince = tasksRes.ramadan_mode_since || null;
+    try {
+      localStorage.setItem('rh_ramadan_mode', sharedState.ramadanMode ? '1' : '0');
+    } catch (e) {}
+    if (typeof window.RHNavUpdateRamadan === 'function') {
+      window.RHNavUpdateRamadan();
+    }
     sharedState.specialAttentionCount = parseInt(tasksRes.special_attention_count || '0', 10);
     sharedState.specialAttentionDaily = tasksRes.special_attention_daily || null;
 
@@ -973,7 +981,6 @@ const TASK_DESTINATIONS = {
   HIFZ_JADID: { url: 'hifz.html',       cls: 'task-green',  keyTitle: 'task_hifz_title',     keySub: 'task_hifz_sub',     title: 'الحفظ الجديد',     sub: 'صفحة جديدة اليوم' },
   TIKRAR_AMS: { url: 'tikrar.html',     cls: 'task-amber',  keyTitle: 'task_tikrar_title',   keySub: 'task_tikrar_sub',   title: 'تكرار حفظ الأمس',   sub: 'تثبيت صفحة الأمس عبر مراحل متدرجة قبل انتقالها للربط' },
   RABT:       { url: 'rabt.html',       cls: 'task-blue',   keyTitle: 'task_rabt_title',     keySub: 'task_rabt_sub',     title: 'الربط',            sub: 'جلسة واحدة حرة لربط الحفظ القريب' },
-  PAGE_TAMKIN: { url: 'consolidation.html', cls: 'task-teal', keyTitle: 'task_page_title',  keySub: 'task_page_sub',  title: 'تثبيت الصفحة',      sub: 'صفحة واحدة من محفوظك، ترتيب كلمات ثم تسميع واستماع' },
   MURAJAAH:   { url: 'murajaah.html',   cls: 'task-purple', keyTitle: 'task_murajaah_title', keySub: 'task_murajaah_sub', title: 'المراجعة',         sub: 'مقسمة قبل الصلوات الخمس وبعدها' },
   MISTAKES:   { url: 'flashcards.html', cls: 'task-red',    keyTitle: 'task_mistakes_title', keySub: 'task_mistakes_sub', title: 'المعالجة',         sub: 'تدريب البطاقات الذكية' },
 };
@@ -1012,6 +1019,7 @@ async function initDashboard() {
   initPlanModal();
   initAbsenceModal();
   initPrayerModal();
+  initRamadanToggle();
 
   if (window.I18N && !window._dashLangBound) {
     I18N.onChange(() => {
@@ -1250,6 +1258,51 @@ function initPlanModal() {
       }
     });
   }
+}
+
+function initRamadanToggle() {
+  const btn = document.getElementById('btn-toggle-ramadan');
+  const menuBtn = document.getElementById('btn-menu-ramadan');
+  const dropdown = document.getElementById('header-dropdown-menu');
+
+  const handleToggle = async () => {
+    if (dropdown) dropdown.classList.add('hidden');
+    const currentlyOn = Boolean(sharedState.ramadanMode);
+    const nextOn = !currentlyOn;
+    const confirmMsg = window.I18N
+      ? I18N.t(nextOn ? 'ramadan_confirm_on' : 'ramadan_confirm_off')
+      : (nextOn
+        ? 'هل تريد تفعيل وضع رمضان؟ ستنتقل صفحات الربط والحفظ الحالي وتكرار الأمس نهائياً إلى المراجعة.'
+        : 'هل تريد إيقاف وضع رمضان؟ سيُفتح الحفظ الجديد وتكرار الأمس والربط.');
+
+    if (!window.confirm(confirmMsg)) return;
+
+    if (btn) btn.disabled = true;
+    if (menuBtn) menuBtn.disabled = true;
+
+    try {
+      await API.call('tasks/toggle_ramadan_mode.php', {
+        method: 'POST',
+        body: { enabled: nextOn },
+        redirectOn401: true,
+      });
+      await loadSharedData();
+      renderDashboardUI();
+      showToast(window.I18N
+        ? I18N.t(nextOn ? 'ramadan_toggled_on' : 'ramadan_toggled_off')
+        : (nextOn ? 'تم تفعيل وضع رمضان 🌙' : 'تم إيقاف وضع رمضان'));
+    } catch (err) {
+      if (err && err.status !== 401) {
+        showToast(err.message || 'تعذر تغيير وضع رمضان', true);
+      }
+    } finally {
+      if (btn) btn.disabled = false;
+      if (menuBtn) menuBtn.disabled = false;
+    }
+  };
+
+  if (btn) btn.addEventListener('click', handleToggle);
+  if (menuBtn) menuBtn.addEventListener('click', handleToggle);
 }
 
 function initAbsenceModal() {
@@ -2007,6 +2060,51 @@ function renderDashboardUI() {
     }
   }
 
+  // Render Ramadan Mode Banner & Toggle State
+  const ramadanOn = Boolean(sharedState.ramadanMode);
+  const ramadanBanner = document.getElementById('ramadan-active-banner');
+  if (ramadanBanner) {
+    if (ramadanOn) {
+      ramadanBanner.className = 'ramadan-banner';
+      ramadanBanner.style.display = 'block';
+      ramadanBanner.innerHTML = window.I18N
+        ? I18N.t('ramadan_banner_active')
+        : '🌙 <strong>وضع رمضان مفعّل:</strong> المراجعة والعناية الخاصة ومعاني الكلمات وتلاوة الصلاة والبطاقات ونظام التفريط (+ الغياب المخطط) نشطة. الحفظ الجديد وتكرار الأمس والربط مقفلة.';
+    } else {
+      ramadanBanner.className = 'hidden';
+      ramadanBanner.style.display = 'none';
+      ramadanBanner.innerHTML = '';
+    }
+  }
+
+  const ramadanBtn = document.getElementById('btn-toggle-ramadan');
+  if (ramadanBtn) {
+    ramadanBtn.classList.toggle('is-active', ramadanOn);
+    ramadanBtn.textContent = window.I18N
+      ? I18N.t(ramadanOn ? 'ramadan_btn_off' : 'ramadan_btn_on')
+      : (ramadanOn ? '🌙 وضع رمضان: مفعّل (إيقاف)' : '🌙 تفعيل وضع رمضان');
+  }
+  const menuRamadanLbl = document.getElementById('menu-ramadan-label');
+  if (menuRamadanLbl) {
+    menuRamadanLbl.textContent = window.I18N
+      ? I18N.t(ramadanOn ? 'ramadan_btn_off' : 'ramadan_btn_on')
+      : (ramadanOn ? '🌙 وضع رمضان: مفعّل (إيقاف)' : '🌙 تفعيل وضع رمضان');
+  }
+  const heroPrimaryCta = document.getElementById('hero-primary-cta');
+  if (heroPrimaryCta) {
+    if (ramadanOn) {
+      heroPrimaryCta.setAttribute('href', 'murajaah.html');
+      heroPrimaryCta.textContent = window.I18N
+        ? I18N.t('ramadan_cta_murajaah')
+        : 'ابدأ بالمراجعة اليومية ←';
+    } else {
+      heroPrimaryCta.setAttribute('href', 'hifz.html');
+      heroPrimaryCta.textContent = window.I18N
+        ? I18N.t('btn_start_hifz')
+        : 'ابدأ بالحفظ الجديد ←';
+    }
+  }
+
   const activeMistakesCount = sharedState.history.filter((m) => m.status === 'ACTIVE').length;
   const dashAnalytics = sharedState.analytics || {};
   const practiceSummary = dashAnalytics.practice_summary || {};
@@ -2067,12 +2165,12 @@ function renderDashboardUI() {
   const dateEl = document.getElementById('tasks-date');
   if (dateEl) dateEl.textContent = sharedState.date;
 
-  // Render the dynamic task cards (Hifz, Tikrar, Rabt, Page, Murajaah, Mistakes)
+  // Render the dynamic task cards (Hifz, Tikrar, Rabt, Murajaah, Mistakes)
   const grid = document.getElementById('tasks-grid');
   if (!grid) return;
 
   const isEn = window.I18N && window.I18N.lang === 'en';
-  const order = ['HIFZ_JADID', 'TIKRAR_AMS', 'RABT', 'PAGE_TAMKIN', 'MURAJAAH', 'MISTAKES'];
+  const order = ['HIFZ_JADID', 'TIKRAR_AMS', 'RABT', 'MURAJAAH', 'MISTAKES'];
   const cardsHtml = order.map((type) => {
     const meta = TASK_DESTINATIONS[type];
     const task = sharedState.tasks.find((t) => t.task_type === type);
@@ -2088,7 +2186,13 @@ function renderDashboardUI() {
     let progressHtml = '';
     let carriedFlag = '';
 
-    if (type === 'MISTAKES') {
+    const isRamadanLocked = Boolean(sharedState.ramadanMode) && (type === 'HIFZ_JADID' || type === 'TIKRAR_AMS' || type === 'RABT');
+    if (isRamadanLocked) {
+      rangeHtml = window.I18N ? I18N.t('ramadan_locked_badge') : '🔒 مقفل (وضع رمضان)';
+      statusPill = `<span class="task-status">${isEn ? 'Locked' : 'مقفل'}</span>`;
+      carriedFlag = `<span class="task-flag" style="background:#fef3c7; color:#b45309; border-color:#fcd34d;">🔒</span>`;
+      progressHtml = '';
+    } else if (type === 'MISTAKES') {
       const count = activeMistakesCount;
       rangeHtml = count > 0
         ? (dueCount > 0
@@ -2138,21 +2242,6 @@ function renderDashboardUI() {
               <span>${isDone ? '100%' : `${pct}%`}</span>
             </div>
             <div class="progress-bar"><div class="progress-fill fill-amber" style="width:${pct}%"></div></div>
-          </div>`;
-      } else if (type === 'PAGE_TAMKIN') {
-        const wordsDone = Number(task.words_done) || 0;
-        const wordCount = Number(task.word_count) || 0;
-        statusPill = task.is_completed
-          ? `<span class="task-status done">✓ ${isEn ? 'Done' : 'مكتمل'}</span>`
-          : `<span class="task-status">${wordsDone}/${wordCount}</span>`;
-
-        progressHtml = `
-          <div class="progress-wrap">
-            <div class="progress-header">
-              <span>${isEn ? 'Words' : 'الكلمات'}</span>
-              <span><strong>${wordsDone}</strong>/${wordCount}</span>
-            </div>
-            <div class="progress-bar"><div class="progress-fill fill-teal" style="width:${percent}%"></div></div>
           </div>`;
       } else {
         const attnPages = Array.isArray(task.attention_pages) ? task.attention_pages : [];
@@ -2217,14 +2306,12 @@ function renderDashboardUI() {
         }
       }
     } else {
-      rangeHtml = type === 'PAGE_TAMKIN'
-        ? (isEn ? 'Accumulates with pages' : 'غير مفعّل بعد')
-        : (isEn ? 'Inactive' : 'غير مفعّل');
+      rangeHtml = isEn ? 'Inactive' : 'غير مفعّل';
       statusPill = `<span class="task-status">${isEn ? 'Off' : 'متوقف'}</span>`;
     }
 
     return `
-      <a href="${meta.url}" data-category="${category}" class="task-card is-bento ${meta.cls} ${task && task.is_completed && !task.is_continuous ? 'is-completed' : ''} ${isDisabled ? 'is-disabled' : ''}">
+      <a href="${meta.url}" data-category="${category}" class="task-card is-bento ${meta.cls} ${task && task.is_completed && !task.is_continuous && !isRamadanLocked ? 'is-completed' : ''} ${isDisabled && !isRamadanLocked ? 'is-disabled' : ''} ${isRamadanLocked ? 'is-ramadan-locked' : ''}">
         <div class="task-top">
           <div class="task-title-wrap">
             <span class="task-dot"></span>
@@ -2756,6 +2843,24 @@ function rolloverNoticeHtml(task) {
 function renderTaskPage(taskType) {
   const container = document.getElementById('task-content');
   if (!container) return;
+
+  if (sharedState.ramadanMode && (taskType === 'HIFZ_JADID' || taskType === 'TIKRAR_AMS' || taskType === 'RABT')) {
+    const isEn = window.I18N && window.I18N.lang === 'en';
+    const headText = window.I18N ? I18N.t('ramadan_locked_head') : 'هذا النشاط مقفل أثناء وضع رمضان';
+    const descText = window.I18N ? I18N.t('ramadan_locked_desc') : 'في وضع رمضان تقتصر المهام اليومية على المراجعة والعناية الخاصة ومعاني الكلمات وتلاوة الصلاة والبطاقات الذكية.';
+    container.innerHTML = `
+      <div class="task-page-head ramadan-locked-card">
+        <div class="ramadan-locked-icon" aria-hidden="true">🌙🔒</div>
+        <h2>${esc(headText)}</h2>
+        <p class="hint">${esc(descText)}</p>
+        <div style="display:flex; gap:0.75rem; margin-top:1.15rem; flex-wrap:wrap; justify-content:center;">
+          <a href="dashboard.html" class="btn btn-primary">${esc(window.I18N ? I18N.t('back_to_home') : 'العودة للرئيسية')}</a>
+          <a href="murajaah.html" class="btn btn-ghost">${esc(isEn ? 'Open Muraja\'ah' : 'فتح المراجعة')}</a>
+          <a href="attention.html" class="btn btn-ghost">${esc(isEn ? 'Open Special Care' : 'فتح العناية الخاصة')}</a>
+        </div>
+      </div>`;
+    return;
+  }
 
   const task = sharedState.tasks.find((t) => t.task_type === taskType);
 
@@ -3402,6 +3507,14 @@ function renderTikrarStage(task) {
     });
   }
 
+  const sendAttnBtn = document.getElementById('btn-send-attention');
+  if (sendAttnBtn) {
+    sendAttnBtn.addEventListener('click', async () => {
+      sendAttnBtn.disabled = true;
+      await PageAuditor.performEscalation(taskType, activePage, { instant: true });
+    });
+  }
+
   const mistakeBtn = document.getElementById('btn-open-mistake');
   if (mistakeBtn) {
     mistakeBtn.addEventListener('click', () => {
@@ -3746,12 +3859,13 @@ const PageAuditor = {
     return this.getAttempts(taskType, page) >= 2;
   },
 
-  async performEscalation(taskType, page) {
+  async performEscalation(taskType, page, opts = {}) {
     try {
       const isEn = window.I18N && window.I18N.lang === 'en';
-      showToast(isEn
-        ? `2 recordings used. Transferring page ${page} to Special Care Center...`
-        : `استنفدتَ محاولتي تسجيل. جاري نقل صفحة ${page} إلى مركز العناية الخاصة...`, false);
+      const isInstant = Boolean(opts && opts.instant);
+      showToast(isInstant
+        ? (isEn ? `Sending page ${page} to Special Care Center...` : `جاري نقل صفحة ${page} إلى مركز العناية الخاصة...`)
+        : (isEn ? `2 recordings used. Transferring page ${page} to Special Care Center...` : `استنفدتَ محاولتي تسجيل. جاري نقل صفحة ${page} إلى مركز العناية الخاصة...`), false);
 
       const res = await API.call('tasks/escalate_page.php', {
         method: 'POST',
@@ -4669,6 +4783,10 @@ function renderActivePageStage(taskType, task, activePage) {
   const focusTitle = window.I18N ? I18N.t('focus_mode_title') : 'إخفاء العناصر الجانبية والتركيز على التلاوة';
   const mushafLabel = window.I18N ? I18N.t('murajaah_mushaf_label') : 'تصفح المصحف';
   const mistakeLabel = window.I18N ? I18N.t('murajaah_mistake_label') : 'سجل خطأ';
+  const canSendAttention = isRabtOrMurajaah && !attentionSet.has(Number(activePage));
+  const sendAttnText = window.I18N ? I18N.t('btn_send_attention') : '📌 نقل للعناية';
+  const sendAttnShort = window.I18N ? I18N.t('btn_send_attention_short') : 'للعناية';
+  const sendAttnTitle = window.I18N ? I18N.t('btn_send_attention_title') : 'نقل الصفحة مباشرة إلى العناية الخاصة دون تسجيل';
 
   let completeActionHtml = '';
   if (apmLockState.isLocked) {
@@ -4717,10 +4835,6 @@ function renderActivePageStage(taskType, task, activePage) {
       </div>`;
   }
 
-  const consolidateBtnText = window.I18N ? I18N.t('consolidation_add_btn') : '📌 تثبيت الحفظ';
-  const consolidateBtnTitle = window.I18N ? I18N.t('consolidation_add_btn_title') : 'أضف الصفحة الحالية إلى أولويات تثبيت الحفظ';
-  const consolidateLabel = window.I18N ? I18N.t('consolidation_add_btn_short') : 'تثبيت الحفظ';
-
   const fullActionsHtml = `
     <div class="stage-actions is-sticky">
       ${completeActionHtml}
@@ -4734,9 +4848,7 @@ function renderActivePageStage(taskType, task, activePage) {
         ${mushafBtnText}
       </button>
 
-      <button type="button" id="btn-add-consolidation" class="btn btn-ghost btn-consolidation-add" title="${consolidateBtnTitle}" aria-pressed="false">
-        <span data-consolidation-label>${consolidateBtnText}</span>
-      </button>
+      ${canSendAttention ? `<button type="button" id="btn-send-attention" class="btn btn-ghost" title="${sendAttnTitle}">${sendAttnText}</button>` : ''}
 
       <button type="button" id="btn-open-mistake" class="btn btn-danger">
         ${mistakeBtnText}
@@ -4757,7 +4869,7 @@ function renderActivePageStage(taskType, task, activePage) {
         </div>
         ${activePage < task.end_page ? `<button type="button" id="btn-next-page" class="btn btn-ghost stage-nav-btn stage-stepper-btn" aria-label="${nextBtnText}" title="${nextBtnText}">${activePage + 1} ›</button>` : ''}
       </div>
-      <div class="stage-secondary-actions is-four">
+      <div class="stage-secondary-actions ${canSendAttention ? 'is-four' : 'is-three'}">
         <button type="button" id="btn-focus" class="btn btn-ghost btn-focus-toggle stage-icon-btn" title="${focusTitle}" aria-label="${focusTitle}">
           <span class="focus-enter-label">🎯<span class="stage-btn-label"> ${focusLabel}</span></span>
           <span class="focus-exit-label">✅<span class="stage-btn-label"> ${focusExitLabel}</span></span>
@@ -4765,9 +4877,9 @@ function renderActivePageStage(taskType, task, activePage) {
         <button type="button" id="btn-view-mushaf" class="btn-mushaf-view stage-icon-btn" title="${mushafBtnText}" aria-label="${mushafBtnText}">
           <span class="stage-btn-icon" aria-hidden="true">📖</span><span class="stage-btn-label"> ${mushafLabel}</span>
         </button>
-        <button type="button" id="btn-add-consolidation" class="btn btn-ghost btn-consolidation-add stage-icon-btn" title="${consolidateBtnTitle}" aria-label="${consolidateBtnTitle}" aria-pressed="false">
-          <span class="stage-btn-icon" aria-hidden="true">📌</span><span class="stage-btn-label" data-consolidation-label> ${consolidateLabel}</span>
-        </button>
+        ${canSendAttention ? `<button type="button" id="btn-send-attention" class="btn btn-ghost stage-icon-btn" title="${sendAttnTitle}" aria-label="${sendAttnTitle}">
+          <span class="stage-btn-icon" aria-hidden="true">📌</span><span class="stage-btn-label"> ${sendAttnShort}</span>
+        </button>` : ''}
         <button type="button" id="btn-open-mistake" class="btn btn-danger stage-icon-btn" title="${mistakeBtnText}" aria-label="${mistakeBtnText}">
           <span class="stage-btn-icon" aria-hidden="true">🔴</span><span class="stage-btn-label"> ${mistakeLabel}</span>
         </button>
@@ -4977,10 +5089,11 @@ function renderActivePageStage(taskType, task, activePage) {
     });
   }
 
-  const consolidateBtn = document.getElementById('btn-add-consolidation');
-  if (consolidateBtn) {
-    consolidateBtn.addEventListener('click', () => {
-      addPageToConsolidation(activePage, consolidateBtn);
+  const sendAttnBtn = document.getElementById('btn-send-attention');
+  if (sendAttnBtn) {
+    sendAttnBtn.addEventListener('click', async () => {
+      sendAttnBtn.disabled = true;
+      await PageAuditor.performEscalation(taskType, activePage, { instant: true });
     });
   }
 
@@ -5052,90 +5165,6 @@ function renderActivePageStage(taskType, task, activePage) {
     }
   }
 }
-
-/* ---------------- 7d. Add a page to the consolidation priority list ---------------- */
-
-/**
- * Queue the current page as a weak PAGE target for page consolidation.
- * Shared by the task pages (Rabt / Murajaah) and the Mushaf reader.
- */
-async function addPageToConsolidation(page, button = null) {
-  const pageNumber = parseInt(page, 10);
-  if (!Number.isFinite(pageNumber) || pageNumber < 1 || pageNumber > 604) {
-    showToast(window.I18N ? I18N.t('consolidation_add_failed') : 'تعذرت إضافة الصفحة إلى أولويات التثبيت', true);
-    return false;
-  }
-
-  if (button && button.dataset.consolidationBusy === '1') return false;
-
-  if (button) {
-    const label = button.querySelector('[data-consolidation-label]');
-    if (label && !button.dataset.consolidationDefaultLabel) {
-      button.dataset.consolidationDefaultLabel = label.textContent;
-    }
-    button.dataset.consolidationBusy = '1';
-    button.disabled = true;
-  }
-
-  try {
-    await API.call('tasks/consolidation.php', {
-      method: 'POST',
-      body: { action: 'select', target_type: 'PAGE', target_id: pageNumber, repoint: false },
-      redirectOn401: true,
-    });
-
-    if (window.AudioEngine && typeof AudioEngine.playSuccess === 'function') {
-      AudioEngine.playSuccess();
-    }
-    showToast(window.I18N
-      ? I18N.t('consolidation_added_toast', { page: pageNumber })
-      : `أُضيفت صفحة ${pageNumber} إلى أولويات تثبيت الحفظ ✓`);
-
-    if (button) {
-      button.dataset.consolidationBusy = '0';
-      button.dataset.consolidationAdded = '1';
-      button.classList.add('is-added');
-      button.setAttribute('aria-pressed', 'true');
-      const label = button.querySelector('[data-consolidation-label]');
-      if (label) {
-        label.textContent = window.I18N ? I18N.t('consolidation_added_btn') : '✓ في قائمة التثبيت';
-      }
-    }
-    return true;
-  } catch (err) {
-    const message = String((err && err.message) || '');
-    const notMemorized = /memoris/i.test(message);
-    showToast(
-      notMemorized
-        ? (window.I18N ? I18N.t('consolidation_add_unavailable') : 'هذه الصفحة لم تصل بعد إلى نطاق حفظك، لذا لا يمكن إضافتها للتثبيت.')
-        : (message || (window.I18N ? I18N.t('consolidation_add_failed') : 'تعذرت إضافة الصفحة إلى أولويات التثبيت')),
-      true
-    );
-    if (button) {
-      button.dataset.consolidationBusy = '0';
-      button.disabled = false;
-    }
-    return false;
-  }
-}
-
-function resetConsolidationButton(button) {
-  if (!button) return;
-  button.disabled = false;
-  button.dataset.consolidationBusy = '0';
-  button.dataset.consolidationAdded = '0';
-  button.classList.remove('is-added');
-  button.setAttribute('aria-pressed', 'false');
-  const label = button.querySelector('[data-consolidation-label]');
-  if (label && button.dataset.consolidationDefaultLabel) {
-    label.textContent = button.dataset.consolidationDefaultLabel;
-  }
-}
-
-window.RHConsolidation = {
-  addPage: addPageToConsolidation,
-  resetButton: resetConsolidationButton,
-};
 
 /* ---------------- 8. Mistake Logging Modal (Shared) ---------------- */
 

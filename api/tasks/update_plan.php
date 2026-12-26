@@ -171,14 +171,26 @@ try {
     // Recalculate pending tasks for today if requested or if current page/type/target changed
     $recalculate = (bool) ($input['recalculate_today'] ?? true);
     if ($recalculate) {
-        // Delete today's pending/uncompleted tasks so they get freshly regenerated on next load with new bounds
-        $stmt = $pdo->prepare("DELETE FROM `daily_task_logs` WHERE `user_id` = :u AND `task_date` = :d AND `is_completed` = 0");
-        $stmt->execute([':u' => $userId, ':d' => $today]);
+        if ($currentPage !== null && $currentPage !== (int) $user['current_hifz_page']) {
+            // When current_hifz_page is explicitly changed, clear all uncompleted core tasks
+            // (including any earlier locked-day pending rows) so stale ranges like 330/331
+            // do not override the newly set page.
+            $stmt = $pdo->prepare(
+                "DELETE FROM `daily_task_logs`
+                 WHERE `user_id` = :u AND `task_date` <= :d AND `is_completed` = 0
+                   AND `task_type` IN ('HIFZ_JADID', 'TIKRAR_AMS', 'RABT', 'MURAJAAH')"
+            );
+            $stmt->execute([':u' => $userId, ':d' => $today]);
 
-        // If HIFZ_JADID or TIKRAR_AMS were logged today but current_hifz_page was explicitly modified by the user,
-        // clear them for today so the new current_hifz_page takes effect immediately
-        if ($currentPage !== null) {
-            $stmt = $pdo->prepare("DELETE FROM `daily_task_logs` WHERE `user_id` = :u AND `task_date` = :d AND `task_type` IN ('HIFZ_JADID', 'TIKRAR_AMS')");
+            $stmt = $pdo->prepare(
+                "DELETE FROM `daily_task_logs`
+                 WHERE `user_id` = :u AND `task_date` = :d
+                   AND `task_type` IN ('HIFZ_JADID', 'TIKRAR_AMS', 'RABT')"
+            );
+            $stmt->execute([':u' => $userId, ':d' => $today]);
+        } else {
+            // Delete today's pending/uncompleted tasks so they get freshly regenerated on next load with new bounds
+            $stmt = $pdo->prepare("DELETE FROM `daily_task_logs` WHERE `user_id` = :u AND `task_date` = :d AND `is_completed` = 0");
             $stmt->execute([':u' => $userId, ':d' => $today]);
         }
     }

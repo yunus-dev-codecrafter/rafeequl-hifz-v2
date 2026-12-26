@@ -32,6 +32,8 @@ CREATE TABLE IF NOT EXISTS `users` (
     `murajaah_days` INT NOT NULL DEFAULT 6,
     `rabt_extra_pages` INT NOT NULL DEFAULT 0,
     `rabt_base_pages` INT NOT NULL DEFAULT 10,
+    `ramadan_mode` TINYINT(1) NOT NULL DEFAULT 0,
+    `ramadan_mode_since` DATE NULL DEFAULT NULL,
     `last_tikrar_page` INT NOT NULL DEFAULT 0,
     `gate_mistake_id` INT NULL,
     `gate_mistake_locked_at` DATETIME NULL,

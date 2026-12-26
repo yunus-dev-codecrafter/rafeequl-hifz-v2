@@ -15,6 +15,7 @@ require_once __DIR__ . '/_hifz.php';
 require_once __DIR__ . '/_anti_procrastination.php';
 require_once __DIR__ . '/_tafreet.php';
 require_once __DIR__ . '/_attention.php';
+require_once __DIR__ . '/_ramadan.php';
 
 function json_out(int $code, array $payload): void
 {
@@ -230,20 +231,26 @@ try {
     // Load profile & activation gates
     // -----------------------------------------------------------------------
 
-    $stmt = $pdo->prepare('SELECT `id`, `user_type`, `current_hifz_page`, COALESCE(`rabt_extra_pages`, 0) AS `rabt_extra_pages`, COALESCE(`rabt_base_pages`, 10) AS `rabt_base_pages`, COALESCE(`murajaah_days`, 6) AS `murajaah_days`, COALESCE(`last_tikrar_page`, 0) AS `last_tikrar_page` FROM `users` WHERE `id` = :id');
+    rh_ramadan_ensure_schema($pdo);
+    $stmt = $pdo->prepare('SELECT `id`, `user_type`, `current_hifz_page`, COALESCE(`rabt_extra_pages`, 0) AS `rabt_extra_pages`, COALESCE(`rabt_base_pages`, 10) AS `rabt_base_pages`, COALESCE(`ramadan_mode`, 0) AS `ramadan_mode`, COALESCE(`murajaah_days`, 6) AS `murajaah_days`, COALESCE(`last_tikrar_page`, 0) AS `last_tikrar_page` FROM `users` WHERE `id` = :id');
     $stmt->execute([':id' => $userId]);
     $user = $stmt->fetch();
     if (!$user) {
         json_out(401, ['success' => false, 'error' => 'Authentication required.']);
     }
 
-    $current    = (int) $user['current_hifz_page'];
-    $lastTikrar = (int) ($user['last_tikrar_page'] ?? 0);
-    $utype      = (string) $user['user_type'];
-    $murDays    = max(1, min(10, (int) ($user['murajaah_days'] ?? 6)));
-    $rabtExtra  = (int) ($user['rabt_extra_pages'] ?? 0);
-    $rabtBase   = max(0, min(10, (int) ($user['rabt_base_pages'] ?? 10)));
-    $today      = rh_today();
+    $current     = (int) $user['current_hifz_page'];
+    $lastTikrar  = (int) ($user['last_tikrar_page'] ?? 0);
+    $utype       = (string) $user['user_type'];
+    $murDays     = max(1, min(10, (int) ($user['murajaah_days'] ?? 6)));
+    $rabtExtra   = (int) ($user['rabt_extra_pages'] ?? 0);
+    $rabtBase    = max(0, min(10, (int) ($user['rabt_base_pages'] ?? 10)));
+    $ramadanMode = ((int) ($user['ramadan_mode'] ?? 0)) === 1;
+    $today       = rh_today();
+
+    if ($ramadanMode && in_array($taskType, ['HIFZ_JADID', 'TIKRAR_AMS', 'RABT'], true)) {
+        json_out(403, rh_ramadan_locked_error($taskType));
+    }
 
     // Audit any past missed logical days BEFORE applying a new completion so a task
     // submitted after 6:00 AM can never skip Tafreet or inflate the broken streak.

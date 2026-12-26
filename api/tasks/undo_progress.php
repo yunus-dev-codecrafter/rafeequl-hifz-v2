@@ -12,6 +12,7 @@ declare(strict_types=1);
 
 require __DIR__ . '/../../config/database.php';
 require_once __DIR__ . '/_attention.php';
+require_once __DIR__ . '/_ramadan.php';
 
 if (!function_exists('json_out')) {
     function json_out(int $code, array $payload): void
@@ -174,6 +175,10 @@ try {
     $rabtExtra  = (int) ($user['rabt_extra_pages'] ?? 0);
     $rabtBase   = max(0, min(10, (int) ($user['rabt_base_pages'] ?? 10)));
     $today      = rh_today();
+
+    if (in_array($taskType, ['HIFZ_JADID', 'TIKRAR_AMS', 'RABT'], true) && rh_ramadan_is_enabled($pdo, $userId)) {
+        json_out(403, rh_ramadan_locked_error($taskType));
+    }
 
     $pdo->beginTransaction();
     $row = findLogForUndo($pdo, $userId, $taskType, $today);

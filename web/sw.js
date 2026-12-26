@@ -1,6 +1,6 @@
 'use strict';
 
-const CACHE_NAME = 'rafeequl-hifz-v83';
+const CACHE_NAME = 'rafeequl-hifz-v84';
 const AUDIO_CACHE = 'rafeequl-hifz-audio-v1';
 const PRECACHE_TIMEOUT_MS = 12000;
 
@@ -13,7 +13,6 @@ const STATIC_ASSETS = [
   'rabt.html',
   'murajaah.html',
   'prayer.html',
-  'consolidation.html',
   'attention.html',
   'review.html',
   'flashcards.html',
@@ -36,7 +35,6 @@ const STATIC_ASSETS = [
   'js/hifz.js',
   'js/page-notes.js',
   'js/mutashabihat.js',
-  'js/consolidation.js',
   'js/review.js',
   'js/nav.js',
   'js/pwa-manifest.js',

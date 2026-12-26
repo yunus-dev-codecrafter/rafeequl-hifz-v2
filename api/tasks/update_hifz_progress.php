@@ -13,6 +13,7 @@ declare(strict_types=1);
 require __DIR__ . '/../../config/database.php';
 require_once __DIR__ . '/_rollover.php';
 require_once __DIR__ . '/_hifz.php';
+require_once __DIR__ . '/_ramadan.php';
 
 function json_out(int $code, array $payload): void
 {
@@ -46,6 +47,10 @@ try {
     $userId = (int) ($authUser['id'] ?? 0);
     if ($userId < 1) {
         json_out(401, ['success' => false, 'error' => 'Authentication required.']);
+    }
+
+    if (rh_ramadan_is_enabled($pdo, $userId)) {
+        json_out(403, rh_ramadan_locked_error('HIFZ_JADID'));
     }
 
     $taskId = $input['task_id'] ?? null;

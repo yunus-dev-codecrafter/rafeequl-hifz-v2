@@ -24,7 +24,7 @@
     attention: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"></circle><circle cx="12" cy="12" r="6"></circle><circle cx="12" cy="12" r="2"></circle></svg>',
   };
 
-  const MORE_PAGES = ['mushaf.html', 'kalimaat.html', 'prayer.html', 'tikrar.html', 'rabt.html', 'murajaah.html', 'consolidation.html', 'history.html', 'attention.html'];
+  const MORE_PAGES = ['mushaf.html', 'kalimaat.html', 'prayer.html', 'tikrar.html', 'rabt.html', 'murajaah.html', 'history.html', 'attention.html'];
 
   function currentPage() {
     const parts = location.pathname.split('/');
@@ -86,7 +86,6 @@
           <a href="tikrar.html" class="nav-sheet-item ${page === 'tikrar.html' ? 'is-active' : ''}">${ICONS.tikrar}<span><span data-i18n="nav_tikrar">${t('nav_tikrar', 'تكرار الأمس')}</span><small data-i18n="nav_tikrar_sub">${t('nav_tikrar_sub', 'تثبيت حفظ الأمس')}</small></span></a>
           <a href="rabt.html" class="nav-sheet-item ${page === 'rabt.html' ? 'is-active' : ''}">${ICONS.rabt}<span><span data-i18n="nav_rabt">${t('nav_rabt', 'الربط')}</span><small data-i18n="nav_rabt_sub">${t('nav_rabt_sub', 'ربط الصفحات المحفوظة')}</small></span></a>
           <a href="kalimaat.html" class="nav-sheet-item ${page === 'kalimaat.html' ? 'is-active' : ''}">${ICONS.kalimaat}<span><span data-i18n="nav_kalimaat">${t('nav_kalimaat', 'معاني الكلمات')}</span><small data-i18n="nav_kalimaat_sub">${t('nav_kalimaat_sub', 'كلمة حتى ٥٠٠ تكرار')}</small></span></a>
-          <a href="consolidation.html" class="nav-sheet-item ${page === 'consolidation.html' ? 'is-active' : ''}">${ICONS.page}<span><span data-i18n="nav_page">${t('nav_page', 'تثبيت الصفحة')}</span><small data-i18n="nav_page_sub">${t('nav_page_sub', 'صفحة واحدة كل دخول')}</small></span></a>
           <a href="murajaah.html" class="nav-sheet-item ${page === 'murajaah.html' ? 'is-active' : ''}">${ICONS.murajaah}<span><span data-i18n="nav_murajaah">${t('nav_murajaah', 'المراجعة')}</span><small data-i18n="nav_murajaah_sub">${t('nav_murajaah_sub', 'الختمة الدورية')}</small></span></a>
           <a href="attention.html" class="nav-sheet-item ${page === 'attention.html' ? 'is-active' : ''}">${ICONS.attention}<span><span data-i18n="nav_attention">${t('nav_attention', 'العناية الخاصة')}</span><small data-i18n="nav_attention_sub">${t('nav_attention_sub', 'صفحات التعثر للإتقان')}</small></span></a>
           <div class="nav-sheet-sep" aria-hidden="true"></div>
@@ -145,7 +144,35 @@
 
     // Labels carry data-i18n attributes, so I18N.apply() translates them
     // automatically on every language switch — no listener needed here.
+    updateRamadanLocks();
   }
+
+  function updateRamadanLocks() {
+    let isRamadan = false;
+    try {
+      isRamadan = localStorage.getItem('rh_ramadan_mode') === '1';
+    } catch (e) {}
+    const lockedHrefs = ['hifz.html', 'tikrar.html', 'rabt.html'];
+    document.querySelectorAll('.mobile-nav-link, .nav-sheet-item').forEach((el) => {
+      const href = el.getAttribute('href') || '';
+      if (lockedHrefs.indexOf(href) !== -1) {
+        el.classList.toggle('is-ramadan-locked', isRamadan);
+        let badge = el.querySelector('.ramadan-nav-lock');
+        if (isRamadan && !badge) {
+          badge = document.createElement('span');
+          badge.className = 'ramadan-nav-lock';
+          badge.textContent = '🔒';
+          badge.style.fontSize = '0.7rem';
+          badge.style.marginInlineStart = '2px';
+          el.appendChild(badge);
+        } else if (!isRamadan && badge) {
+          badge.remove();
+        }
+      }
+    });
+  }
+
+  window.RHNavUpdateRamadan = updateRamadanLocks;
 
   if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', build);

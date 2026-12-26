@@ -12,7 +12,6 @@ declare(strict_types=1);
 require __DIR__ . '/../../config/database.php';
 require_once __DIR__ . '/../../config/auth.php';
 require_once __DIR__ . '/_catalog.php';
-require_once __DIR__ . '/../tasks/_page.php';
 
 if (!function_exists('rh_today')) {
     function rh_today(?int $timestamp = null): string
@@ -97,14 +96,6 @@ try {
         'available' => false,
         'reason'    => 'DISABLED',
     ];
-    if (!$mustChange) {
-        try {
-            $consolidation = rh_pg_gate_payload($pdo, $userId, function_exists('rh_today') ? rh_today() : date('Y-m-d'));
-        } catch (Throwable $e) {
-            error_log('[Page gate get_entry] ' . $e->getMessage());
-            $consolidation = ['available' => false, 'reason' => 'ERROR'];
-        }
-    }
 
     $kalimaat = [
         'available' => !$mustChange && $catalogOk && $locked !== null,

@@ -101,6 +101,13 @@
               <span data-i18n="menu_edit_plan">تعديل خطة المراجعة والحفظ</span>
             </button>
 
+            <button type="button" class="header-dropdown-item" id="btn-menu-ramadan">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path>
+              </svg>
+              <span id="menu-ramadan-label" data-i18n="ramadan_btn_on">🌙 تفعيل وضع رمضان</span>
+            </button>
+
             <!-- Screen Stay-Awake Toggle in Menu -->
             <button type="button" class="header-dropdown-item wakelock-toggle-btn" data-wakelock="on">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -153,6 +160,9 @@
 
     <!-- Planned Absence Active Banner -->
     <div id="absence-active-banner" class="hidden" style="margin-bottom: 1.25rem;"></div>
+
+    <!-- Ramadan Mode Active Banner -->
+    <div id="ramadan-active-banner" class="hidden" style="margin-bottom: 1.25rem;"></div>
 
     <!-- PWA Install Banner (Mobile & Desktop) -->
     <section id="pwa-install-banner" class="pwa-install-banner hidden" aria-label="تثبيت التطبيق">
@@ -254,6 +264,9 @@
       <!-- Compact Quick Actions Bar -->
       <div class="hero-actions-row">
         <div class="hero-quick-secondary">
+          <button type="button" id="btn-toggle-ramadan" class="btn btn-ghost hero-mini-btn ramadan-toggle-btn" title="تفعيل أو إيقاف وضع رمضان">
+            🌙 وضع رمضان
+          </button>
           <button type="button" id="btn-open-absences" class="btn btn-ghost hero-mini-btn" title="جدولة أيام الغياب المخطط" data-i18n="btn_manage_absence">
             🌴 الغياب المخطط
           </button>
@@ -261,7 +274,7 @@
             ⚙️ تعديل الخطة
           </button>
         </div>
-        <a href="hifz.html" class="btn btn-primary hero-primary-cta" data-i18n="btn_start_hifz">
+        <a href="hifz.html" id="hero-primary-cta" class="btn btn-primary hero-primary-cta" data-i18n="btn_start_hifz">
           ابدأ بالحفظ الجديد ←
         </a>
       </div>

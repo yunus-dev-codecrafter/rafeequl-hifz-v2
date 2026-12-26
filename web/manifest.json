@@ -19,12 +19,6 @@
       "icons": [{ "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png" }]
     },
     {
-      "name": "تثبيت الصفحة",
-      "short_name": "الصفحة",
-      "url": "./consolidation.html",
-      "icons": [{ "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png" }]
-    },
-    {
       "name": "مركز المراجعة",
       "short_name": "المراجعة",
       "url": "./review.html",

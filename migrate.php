@@ -60,9 +60,6 @@ function mh_schema(PDO $pdo): array
         'rub_stats_table' => false,
         'rub_word_misses_table' => false,
         'rub_exercise_enum' => false,
-        'consolidation_pages_table' => false,
-        'consolidation_selections_table' => false,
-        'page_task_enum' => false,
         'daily_escalated_pages' => false,
         'tafreet_logs_table' => false,
         'user_absences_table' => false,
@@ -85,8 +82,6 @@ function mh_schema(PDO $pdo): array
         $out['rub_results_table'] = (bool) $pdo->query("SHOW TABLES LIKE 'rub_results'")->fetchColumn();
         $out['rub_stats_table'] = (bool) $pdo->query("SHOW TABLES LIKE 'rub_verse_stats'")->fetchColumn();
         $out['rub_word_misses_table'] = (bool) $pdo->query("SHOW TABLES LIKE 'rub_word_misses'")->fetchColumn();
-        $out['consolidation_pages_table'] = (bool) $pdo->query("SHOW TABLES LIKE 'consolidation_pages'")->fetchColumn();
-        $out['consolidation_selections_table'] = (bool) $pdo->query("SHOW TABLES LIKE 'consolidation_selections'")->fetchColumn();
         $out['tafreet_logs_table'] = (bool) $pdo->query("SHOW TABLES LIKE 'tafreet_logs'")->fetchColumn();
         $out['user_absences_table'] = (bool) $pdo->query("SHOW TABLES LIKE 'user_absences'")->fetchColumn();
         $out['prayer_recitations_table'] = (bool) $pdo->query("SHOW TABLES LIKE 'prayer_recitations'")->fetchColumn();
@@ -193,9 +188,6 @@ function mh_schema(PDO $pdo): array
         && $out['rub_stats_table']
         && $out['rub_word_misses_table']
         && $out['rub_exercise_enum']
-        && $out['consolidation_pages_table']
-        && $out['consolidation_selections_table']
-        && $out['page_task_enum']
         && $out['tafreet_logs_table']
         && $out['user_absences_table']
         && $out['tafreet_column']
@@ -487,9 +479,6 @@ mh_page_start('رفيق الحفظ — ترقية قاعدة البيانات');
     <li><span>جدول <code>rub_verse_stats</code></span><span class="<?= $schema['rub_stats_table'] ? 'pass' : 'fail' ?>"><?= $schema['rub_stats_table'] ? '✓' : '✗' ?></span></li>
     <li><span>جدول <code>rub_word_misses</code></span><span class="<?= $schema['rub_word_misses_table'] ? 'pass' : 'fail' ?>"><?= $schema['rub_word_misses_table'] ? '✓' : '✗' ?></span></li>
     <li><span>تحديات <code>rub_results.exercise</code> المتقدمة</span><span class="<?= $schema['rub_exercise_enum'] ? 'pass' : 'fail' ?>"><?= $schema['rub_exercise_enum'] ? '✓' : '✗' ?></span></li>
-    <li><span>جدول <code>consolidation_selections</code></span><span class="<?= $schema['consolidation_selections_table'] ? 'pass' : 'fail' ?>"><?= $schema['consolidation_selections_table'] ? '✓' : '✗' ?></span></li>
-    <li><span>جدول <code>consolidation_pages</code></span><span class="<?= $schema['consolidation_pages_table'] ? 'pass' : 'fail' ?>"><?= $schema['consolidation_pages_table'] ? '✓' : '✗' ?></span></li>
-    <li><span>نوع المهمة <code>PAGE_TAMKIN</code></span><span class="<?= $schema['page_task_enum'] ? 'pass' : 'fail' ?>"><?= $schema['page_task_enum'] ? '✓' : '✗' ?></span></li>
     <li><span>جدول أيام التفريط <code>tafreet_logs</code></span><span class="<?= $schema['tafreet_logs_table'] ? 'pass' : 'fail' ?>"><?= $schema['tafreet_logs_table'] ? '✓' : '✗' ?></span></li>
     <li><span>جدول الغياب المخطط <code>user_absences</code></span><span class="<?= $schema['user_absences_table'] ? 'pass' : 'fail' ?>"><?= $schema['user_absences_table'] ? '✓' : '✗' ?></span></li>
     <li><span>أعمدة التفريط والربط في <code>users</code></span><span class="<?= $schema['tafreet_column'] ? 'pass' : 'fail' ?>"><?= $schema['tafreet_column'] ? '✓' : '✗' ?></span></li>

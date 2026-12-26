@@ -322,7 +322,9 @@ if (!function_exists('rh_evaluate_tafreet')) {
         rh_tafreet_ensure_schema($pdo);
         require_once __DIR__ . '/_rollover.php';
         require_once __DIR__ . '/_attention.php';
+        require_once __DIR__ . '/_ramadan.php';
         rh_attention_ensure_schema($pdo);
+        rh_ramadan_ensure_schema($pdo);
 
         $defaultResult = [
             'deleted'              => false,
@@ -342,7 +344,9 @@ if (!function_exists('rh_evaluate_tafreet')) {
                 'SELECT `id`, `tafreet_count`, `last_tafreet_check_date`, `created_at`,
                         COALESCE(`clean_streak_days`, 0) AS `clean_streak_days`,
                         COALESCE(`total_tafreet_redeemed`, 0) AS `total_tafreet_redeemed`,
-                        `last_streak_completed_date`
+                        `last_streak_completed_date`,
+                        COALESCE(`ramadan_mode`, 0) AS `ramadan_mode`,
+                        `ramadan_mode_since`
                  FROM `users` WHERE `id` = :u'
             );
             $stmt->execute([':u' => $userId]);
@@ -350,6 +354,9 @@ if (!function_exists('rh_evaluate_tafreet')) {
             if (!$user) {
                 return $defaultResult;
             }
+
+            $ramadanMode = ((int) ($user['ramadan_mode'] ?? 0)) === 1;
+            $ramadanModeSince = !empty($user['ramadan_mode_since']) ? (string) $user['ramadan_mode_since'] : null;
 
             $currentStreak = rh_clamp_clean_streak((int) $user['clean_streak_days']);
             $totalRedeemed = (int) $user['total_tafreet_redeemed'];
@@ -506,13 +513,18 @@ if (!function_exists('rh_evaluate_tafreet')) {
                 // Core recitation tasks (HIFZ_JADID, TIKRAR_AMS, RABT, MURAJAAH)
                 // plus active compulsory Special Attention daily requirement determine day completion.
                 // A task completed AFTER its logical day ($last_rollover_date > $checkDate) counts as missed!
+                $isRamadanDay = $ramadanMode && ($ramadanModeSince === null || $checkDate >= $ramadanModeSince);
+                $coreTypesForDate = $isRamadanDay
+                    ? "('MURAJAAH')"
+                    : "('HIFZ_JADID', 'TIKRAR_AMS', 'RABT', 'MURAJAAH')";
+
                 $hasRolloverCol = function_exists('rh_task_has_rollover') && rh_task_has_rollover($pdo);
                 $rollCol = $hasRolloverCol ? ', `last_rollover_date`' : ', NULL AS `last_rollover_date`';
                 $tStmt = $pdo->prepare(
                     "SELECT `task_type`, `is_completed`, `completed_pages`, COALESCE(`repetition_count`, 0) AS `repetition_count`{$rollCol}
                      FROM `daily_task_logs`
                      WHERE `user_id` = :u AND `task_date` = :d
-                       AND `task_type` IN ('HIFZ_JADID', 'TIKRAR_AMS', 'RABT', 'MURAJAAH')"
+                       AND `task_type` IN {$coreTypesForDate}"
                 );
                 $tStmt->execute([':u' => $userId, ':d' => $checkDate]);
                 $tasksOnDate = $tStmt->fetchAll();
@@ -598,7 +610,7 @@ if (!function_exists('rh_evaluate_tafreet')) {
                          FROM `daily_task_logs`
                          WHERE `user_id` = :u
                            AND `task_date` < :cd
-                           AND `task_type` IN ('HIFZ_JADID', 'TIKRAR_AMS', 'RABT', 'MURAJAAH')
+                           AND `task_type` IN {$coreTypesForDate}
                          GROUP BY `task_date`
                          HAVING `total_core` > 0
                             AND `total_core` = `completed_core`
