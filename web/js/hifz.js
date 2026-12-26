@@ -261,6 +261,8 @@
     quizRecording: false,
     quizRecordingStopping: false,
     quizAutoRecordAttempted: false,
+    quizPreReciting: false,
+    quizPrevAnchorRecited: false,
     quizTimedOut: false,
     quizRecordedUrl: null,
     quizMediaRecorder: null,
@@ -958,6 +960,7 @@
       this.quizRecordingPending = false;
       this.quizRecording = false;
       this.quizRecordingStopping = false;
+      this.quizPreReciting = false;
       this.quizRecordingChunks = [];
     },
 
@@ -982,6 +985,8 @@
       this.quizIndex = 0;
       this.quizPhase = 'ready';
       this.quizAutoRecordAttempted = false;
+      this.quizPreReciting = false;
+      this.quizPrevAnchorRecited = false;
       this.quizTimedOut = false;
       this.quizChain = this.quizSteps.length ? [this.quizSteps[0].anchor] : [];
       this.paint();
@@ -1010,6 +1015,45 @@
       };
       tick();
       this.quizTimerId = setInterval(tick, 100);
+    },
+
+    playQuizPrevAnchorThenRecord(anchor) {
+      if (!anchor || !this.quizPreReciting) return;
+      const audio = this.ensureAudio();
+      const session = this.quizRecordingSession;
+      this.playing = true;
+
+      const proceedToRecord = () => {
+        if (session !== this.quizRecordingSession || !this.quizPreReciting) return;
+        this.quizPreReciting = false;
+        this.playing = false;
+        audio.onended = null;
+        audio.onerror = null;
+        this.quizAutoRecordAttempted = true;
+        if (this.state && this.state.substage === 'attention_quiz' && this.quizPhase === 'ready') {
+          this.startQuizRecording();
+        }
+      };
+
+      audio.onended = proceedToRecord;
+      audio.onerror = proceedToRecord;
+      audio.src = audioUrl(anchor.surah, anchor.ayah);
+      try {
+        const p = audio.play();
+        if (p && typeof p.catch === 'function') {
+          p.catch(() => proceedToRecord());
+        }
+      } catch (e) {
+        proceedToRecord();
+      }
+    },
+
+    skipQuizPreRecite() {
+      if (!this.quizPreReciting) return;
+      this.quizPreReciting = false;
+      this.stopAudio();
+      this.quizAutoRecordAttempted = true;
+      this.startQuizRecording();
     },
 
     async startQuizRecording() {
@@ -1211,6 +1255,7 @@
       this.quizIndex += 1;
       this.quizPhase = 'ready';
       this.quizAutoRecordAttempted = false;
+      this.quizPreReciting = false;
       this.quizTimedOut = false;
 
       if (this.quizIndex >= this.quizSteps.length) {
@@ -1253,6 +1298,29 @@
       this.startQuizRound(false);
     },
 
+    onQuizHelp() {
+      if (this.quizPhase !== 'recording') return;
+      this.stopAudio();
+      this.cleanupQuizRecording();
+      this.quizPhase = 'help';
+      this.paint();
+    },
+
+    onQuizHelpDone() {
+      if (this.quizPhase !== 'help') return;
+      this.stopAudio();
+      this.cleanupQuizRecording();
+      if (window.AudioEngine && typeof AudioEngine.playUndo === 'function') AudioEngine.playUndo();
+      const isEn = hifzIsEnglish();
+      showToast(
+        isEn
+          ? '🔄 Restarting round from the first verse...'
+          : '🔄 سيتم إعادة الجولة من أول آية...',
+        false
+      );
+      this.startQuizRound(false);
+    },
+
     stageAttentionQuizHtml() {
       const isEn = hifzIsEnglish();
       const quizRounds = this.quizRoundsCompleted || 0;
@@ -1289,7 +1357,21 @@
             : '');
 
       let phaseHtml = '';
-      if (this.quizRecordingPending) {
+      if (this.quizPreReciting) {
+        phaseHtml = `
+          <div class="attn-quiz-rec-box">
+            <div class="recording-pulse-badge" style="background:rgba(15,118,110,0.12); color:#0f766e; border-color:rgba(15,118,110,0.28); margin-bottom:0.65rem;">
+              <span>🔊</span>
+              <span>${hifzEsc(isEn ? 'Listening to the last ayah of the previous page...' : 'جارٍ تلاوة آخر آية من الصفحة السابقة...')}</span>
+            </div>
+            <p class="hint" style="margin:0 0 0.75rem; text-align:center;">
+              ${hifzEsc(isEn ? 'Recording will start automatically right after the Qari finishes.' : 'سيبدأ التسجيل تلقائياً فور انتهاء القارئ.')}
+            </p>
+            <button type="button" class="btn btn-ghost btn-sm" id="btn-quiz-skip-prerecite">
+              ⏭️ ${hifzEsc(isEn ? 'Skip & Record Now' : 'تخطي وبدء التسجيل الآن')}
+            </button>
+          </div>`;
+      } else if (this.quizRecordingPending) {
         phaseHtml = `
           <div class="attn-quiz-rec-box">
             <div class="consolidation-spinner" aria-hidden="true"></div>
@@ -1305,8 +1387,44 @@
             <div class="studio-wave-wrap" style="width:100%; max-width:360px; margin:0.4rem auto;">
               <canvas id="quiz-recording-wave" class="studio-wave-canvas" width="360" height="52"></canvas>
             </div>
-            <button type="button" class="btn btn-danger btn-stop-record" id="btn-quiz-stop-record" style="margin-top:0.65rem; min-width:210px;">
-              ⏹️ ${hifzEsc(isEn ? 'Done Reciting' : 'تم التسميع')}
+            <div class="rh-rec-primary-zone">
+              <button type="button" class="btn btn-danger btn-stop-record rh-btn-stop-main" id="btn-quiz-stop-record">
+                ⏹️ ${hifzEsc(isEn ? 'Done Reciting' : 'تم التسميع')}
+              </button>
+            </div>
+            <div class="rh-rec-help-zone">
+              <button type="button" class="btn rh-btn-help-safe" id="btn-quiz-help">
+                💡 ${hifzEsc(isEn ? 'Stuck? Show Ayah' : 'تعثرت؟ كشف الآية')}
+              </button>
+            </div>
+          </div>`;
+      } else if (this.quizPhase === 'help') {
+        phaseHtml = `
+          <div class="studio-autostop-banner" role="status" style="margin-bottom:0.85rem;">
+            <span class="studio-autostop-icon">💡</span>
+            <div class="studio-autostop-copy">
+              <strong>${hifzEsc(isEn ? 'Ayah revealed (Timer stopped)' : 'تم كشف الآية (توقف المؤقت)')}</strong>
+              <span>${hifzEsc(isEn ? 'Review the verse below. When you are done, the round will restart from the beginning.' : 'راجع الآية أدناه، وعند الانتهاء ستُعاد الجولة من البداية.')}</span>
+            </div>
+          </div>
+          <div class="attn-quiz-reveal-box" dir="rtl">
+            <div class="attn-quiz-reveal-label">
+              <span>📖 ${hifzEsc(isEn ? 'Next ayah:' : 'الآية التالية:')}</span>
+              <span class="tikrar-attempt-chip">${hifzEsc(step.expected.surahName)} · ${hifzEsc(isEn ? `v.${step.expected.ayah}` : `آية ${hifzFormatNum(step.expected.ayah)}`)}</span>
+            </div>
+            <p class="attn-quiz-reveal-text">﴿ ${hifzEsc(step.expected.text)} ﴾</p>
+          </div>
+          <div class="attn-quiz-qari-row">
+            <button type="button" class="btn btn-ghost btn-sm${this.playing ? ' hidden' : ''}" id="btn-quiz-qari">
+              🔊 ${hifzEsc(isEn ? 'Listen to Qari' : 'استمع للقارئ')}
+            </button>
+            <button type="button" class="btn btn-ghost btn-sm${!this.playing ? ' hidden' : ''}" id="btn-quiz-stop-qari">
+              ⏹️ ${hifzEsc(isEn ? 'Stop Qari' : 'إيقاف القارئ')}
+            </button>
+          </div>
+          <div class="consolidation-actions" style="justify-content:center; margin-top:0.9rem;">
+            <button type="button" class="btn btn-primary btn-record-main" id="btn-quiz-help-done">
+              ✓ ${hifzEsc(isEn ? 'Done — Restart Round' : 'تمت المراجعة — إعادة الجولة من البداية')}
             </button>
           </div>`;
       } else if (this.quizPhase === 'review') {
@@ -3167,6 +3285,8 @@
           this.quizIndex = 0;
           this.quizPhase = 'ready';
           this.quizAutoRecordAttempted = false;
+          this.quizPreReciting = false;
+          this.quizPrevAnchorRecited = false;
           this.quizTimedOut = false;
           this.quizChain = this.quizSteps.length ? [this.quizSteps[0].anchor] : [];
         }
@@ -3198,21 +3318,30 @@
         !this.quizRecording &&
         !this.quizRecordingPending &&
         !this.quizRecordingStopping &&
-        !this.quizAutoRecordAttempted &&
+        !this.quizPreReciting &&
         this.quizSteps.length > 0
       ) {
-        this.quizAutoRecordAttempted = true;
-        setTimeout(() => {
-          if (
-            this.state &&
-            this.state.substage === 'attention_quiz' &&
-            this.quizPhase === 'ready' &&
-            !this.quizRecording &&
-            !this.quizRecordingPending
-          ) {
-            this.startQuizRecording();
-          }
-        }, 0);
+        const curStep = this.quizSteps[this.quizIndex];
+        if (curStep && curStep.isPrevPageAnchor && !this.quizPrevAnchorRecited) {
+          this.quizPrevAnchorRecited = true;
+          this.quizPreReciting = true;
+          this.paint();
+          this.playQuizPrevAnchorThenRecord(curStep.anchor);
+        } else if (!this.quizAutoRecordAttempted) {
+          this.quizAutoRecordAttempted = true;
+          setTimeout(() => {
+            if (
+              this.state &&
+              this.state.substage === 'attention_quiz' &&
+              this.quizPhase === 'ready' &&
+              !this.quizRecording &&
+              !this.quizRecordingPending &&
+              !this.quizPreReciting
+            ) {
+              this.startQuizRecording();
+            }
+          }, 0);
+        }
       }
       this.scrollRailToActive();
       this.updateSyncDom();
@@ -3448,11 +3577,20 @@
       if (attnAuditRetryBtn) attnAuditRetryBtn.addEventListener('click', () => this.rerecord());
 
       // Special Attention oral quiz bindings
+      const quizSkipPreBtn = document.getElementById('btn-quiz-skip-prerecite');
+      if (quizSkipPreBtn) quizSkipPreBtn.addEventListener('click', () => this.skipQuizPreRecite());
+
       const quizStartRecBtn = document.getElementById('btn-quiz-start-record');
       if (quizStartRecBtn) quizStartRecBtn.addEventListener('click', () => this.startQuizRecording());
 
       const quizStopRecBtn = document.getElementById('btn-quiz-stop-record');
       if (quizStopRecBtn) quizStopRecBtn.addEventListener('click', () => this.stopQuizRecording(false));
+
+      const quizHelpBtn = document.getElementById('btn-quiz-help');
+      if (quizHelpBtn) quizHelpBtn.addEventListener('click', () => this.onQuizHelp());
+
+      const quizHelpDoneBtn = document.getElementById('btn-quiz-help-done');
+      if (quizHelpDoneBtn) quizHelpDoneBtn.addEventListener('click', () => this.onQuizHelpDone());
 
       const quizQariBtn = document.getElementById('btn-quiz-qari');
       if (quizQariBtn) {

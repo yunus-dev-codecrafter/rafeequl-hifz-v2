@@ -15,10 +15,10 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Amiri+Quran&family=Cairo:wght@400;600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="css/kalimaat.css?v=70">
-  <link rel="stylesheet" href="css/consolidation.css?v=73">
-  <link rel="stylesheet" href="css/style.css?v=74">
-  <script src="js/i18n.js?v=70"></script>
+  <link rel="stylesheet" href="css/kalimaat.css?v=83">
+  <link rel="stylesheet" href="css/consolidation.css?v=83">
+  <link rel="stylesheet" href="css/style.css?v=83">
+  <script src="js/i18n.js?v=83"></script>
   <style>
     /* ==========================================================================
        Special Attention Pages - Desktop & Mobile Polish
@@ -383,43 +383,41 @@
     <!-- LIST VIEW -->
     <section id="attention-list-view">
       
-      <!-- Premium Hero Card -->
-      <div class="attention-hero">
-        <div class="attention-hero-main-row">
-          <div class="attention-hero-text">
-            <div class="attention-eyebrow">
-              <span>🎯</span>
-              <span data-i18n="attention_eyebrow_text">مهمة يومية إلزامية (١+ صفحة يومياً عند وجودها)</span>
-            </div>
-            <h1 class="attention-title">
-              <span data-i18n="attention_hero_title">صفحات العناية الخاصة</span>
-            </h1>
-            <p class="attention-sub" data-i18n="attention_hero_desc">
-              صفحات نُقلت تلقائياً لإعادة إتقانها عبر سُلّم التثبيت الغيبي ٥ جولات (٣ جولات غيبية + اختباران صوتيان متقنان)، لتعود إلى الربط والمراجعة قوية كالجديدة تماماً.
-            </p>
+      <!-- Unified Hero Card -->
+      <div class="rh-hero">
+        <div class="rh-hero-main">
+          <span class="rh-hero-eyebrow">
+            <span>🎯</span>
+            <span data-i18n="attention_eyebrow_text">مهمة يومية إلزامية (١+ صفحة يومياً عند وجودها)</span>
+          </span>
+          <h1 class="rh-hero-title">
+            <span data-i18n="attention_hero_title">صفحات العناية الخاصة</span>
+          </h1>
+          <p class="rh-hero-subtitle" data-i18n="attention_hero_desc">
+            صفحات نُقلت تلقائياً لإعادة إتقانها عبر سُلّم التثبيت الغيبي ٥ جولات (٣ جولات غيبية + اختباران صوتيان متقنان)، لتعود إلى الربط والمراجعة قوية كالجديدة تماماً.
+          </p>
+        </div>
+        <div class="attention-stats-group">
+          <div class="attention-stat-box pending">
+            <span class="attention-stat-val pending" id="pending-stat-val">0</span>
+            <span class="attention-stat-lbl" data-i18n="attention_tab_pending">بحاجة لإتقان</span>
           </div>
-          <div class="attention-stats-group">
-            <div class="attention-stat-box pending">
-              <span class="attention-stat-val pending" id="pending-stat-val">0</span>
-              <span class="attention-stat-lbl" data-i18n="attention_tab_pending">بحاجة لإتقان</span>
-            </div>
-            <div class="attention-stat-box">
-              <span class="attention-stat-val completed" id="completed-stat-val">0</span>
-              <span class="attention-stat-lbl" data-i18n="attention_tab_completed">صفحات متقنة</span>
-            </div>
+          <div class="attention-stat-box">
+            <span class="attention-stat-val completed" id="completed-stat-val">0</span>
+            <span class="attention-stat-lbl" data-i18n="attention_tab_completed">صفحات متقنة</span>
           </div>
         </div>
       </div>
 
       <!-- Segmented Tabs Bar -->
-      <div class="attention-tabs-bar">
-        <div class="attention-segmented">
-          <button type="button" class="attention-tab-btn active" id="tab-pending">
+      <div class="rh-toolbar attention-tabs-bar">
+        <div class="rh-pill-tabs attention-segmented">
+          <button type="button" class="rh-pill-tab attention-tab-btn active" id="tab-pending">
             <span>⏳</span>
             <span data-i18n="attention_tab_pending_text">بحاجة لإتقان</span>
             <span id="tab-pending-count" class="attention-tab-count">0</span>
           </button>
-          <button type="button" class="attention-tab-btn" id="tab-completed">
+          <button type="button" class="rh-pill-tab attention-tab-btn" id="tab-completed">
             <span>✓</span>
             <span data-i18n="attention_tab_completed_text">صفحات متقنة</span>
             <span id="tab-completed-count" class="attention-tab-count">0</span>
@@ -524,12 +522,12 @@
     </div>
   </div>
 
-  <script src="js/page-notes.js?v=70"></script>
-  <script src="js/mutashabihat.js?v=70"></script>
-  <script src="js/app.js?v=79"></script>
-  <script src="js/hifz.js?v=77"></script>
-  <script src="js/attention.js?v=74"></script>
-  <script src="js/nav.js?v=70"></script>
-  <script src="js/entry-gate.js?v=72"></script>
+  <script src="js/page-notes.js?v=83"></script>
+  <script src="js/mutashabihat.js?v=83"></script>
+  <script src="js/app.js?v=83"></script>
+  <script src="js/hifz.js?v=83"></script>
+  <script src="js/attention.js?v=83"></script>
+  <script src="js/nav.js?v=83"></script>
+  <script src="js/entry-gate.js?v=83"></script>
 </body>
 </html>

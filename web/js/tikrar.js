@@ -112,6 +112,8 @@
     orderingRecording: false,
     orderingRecordingStopping: false,
     orderingAutoRecordAttempted: false,
+    orderingPreReciting: false,
+    orderingPrevAnchorRecited: false,
     orderingTimedOut: false,
     orderingRecordedUrl: null,
     orderingMediaRecorder: null,
@@ -342,6 +344,7 @@
       this.orderingRecordingPending = false;
       this.orderingRecording = false;
       this.orderingRecordingStopping = false;
+      this.orderingPreReciting = false;
       this.orderingRecordingChunks = [];
     },
 
@@ -367,10 +370,51 @@
       this.orderingIndex = 0;
       this.orderingPhase = 'ready';
       this.orderingAutoRecordAttempted = false;
+      this.orderingPreReciting = false;
+      this.orderingPrevAnchorRecited = false;
       this.orderingTimedOut = false;
       this.orderingChain = this.orderingSteps.length ? [this.orderingSteps[0].anchor] : [];
       this.stage = 'ordering';
       if (shouldPaint) this.paint();
+    },
+
+    playOrderingPrevAnchorThenRecord(anchor) {
+      if (!anchor || !this.orderingPreReciting) return;
+      const audio = this.ensureAudio();
+      const session = this.orderingRecordingSession;
+      this.playing = true;
+
+      const proceedToRecord = () => {
+        if (session !== this.orderingRecordingSession || !this.orderingPreReciting) return;
+        this.orderingPreReciting = false;
+        this.playing = false;
+        audio.onended = null;
+        audio.onerror = null;
+        this.orderingAutoRecordAttempted = true;
+        if (this.stage === 'ordering' && this.orderingPhase === 'ready') {
+          this.startOrderingRecording();
+        }
+      };
+
+      audio.onended = proceedToRecord;
+      audio.onerror = proceedToRecord;
+      audio.src = audioUrl(anchor.surah, anchor.ayah);
+      try {
+        const p = audio.play();
+        if (p && typeof p.catch === 'function') {
+          p.catch(() => proceedToRecord());
+        }
+      } catch (e) {
+        proceedToRecord();
+      }
+    },
+
+    skipOrderingPreRecite() {
+      if (!this.orderingPreReciting) return;
+      this.orderingPreReciting = false;
+      this.stopAudio();
+      this.orderingAutoRecordAttempted = true;
+      this.startOrderingRecording();
     },
 
     async startOrderingRecording() {
@@ -574,6 +618,7 @@
       this.orderingIndex += 1;
       this.orderingPhase = 'ready';
       this.orderingAutoRecordAttempted = false;
+      this.orderingPreReciting = false;
       this.orderingTimedOut = false;
 
       if (this.orderingIndex >= this.orderingSteps.length) {
@@ -619,6 +664,32 @@
           ? '❌ Incorrect! Restarting pass from the first verse...'
           : '❌ تلاوة غير صحيحة! سيتم إعادة الجولة من أول آية...',
         true
+      );
+      this.startOrderingTest(false, true);
+    },
+
+    onOrderingHelp() {
+      if (this.orderingPhase !== 'recording') return;
+      this.stopAudio();
+      this.cleanupOrderingRecording();
+      this.orderingPhase = 'help';
+      this.paint();
+    },
+
+    onOrderingHelpDone() {
+      if (this.orderingPhase !== 'help') return;
+      this.stopAudio();
+      this.cleanupOrderingRecording();
+      this.orderingAttempts += 1;
+      if (window.AudioEngine && typeof AudioEngine.playUndo === 'function') {
+        AudioEngine.playUndo();
+      }
+      const isEn = isEnglish();
+      showToast(
+        isEn
+          ? '🔄 Restarting pass from the first verse...'
+          : '🔄 سيتم إعادة الجولة من أول آية...',
+        false
       );
       this.startOrderingTest(false, true);
     },
@@ -1247,7 +1318,21 @@
         : (idx === 0 ? `<span class="tikrar-backward-tag">${escHtml(isEn ? 'First ayah on page' : 'أول آية في الصفحة')}</span>` : '');
 
       let phaseHtml = '';
-      if (this.orderingRecordingPending) {
+      if (this.orderingPreReciting) {
+        phaseHtml = `
+          <div class="attn-quiz-rec-box">
+            <div class="recording-pulse-badge" style="background:rgba(15,118,110,0.12); color:#0f766e; border-color:rgba(15,118,110,0.28); margin-bottom:0.65rem;">
+              <span>🔊</span>
+              <span>${escHtml(isEn ? 'Listening to the last ayah of the previous page...' : 'جارٍ تلاوة آخر آية من الصفحة السابقة...')}</span>
+            </div>
+            <p class="hint" style="margin:0 0 0.75rem; text-align:center;">
+              ${escHtml(isEn ? 'Recording will start automatically right after the Qari finishes.' : 'سيبدأ التسجيل تلقائياً فور انتهاء القارئ.')}
+            </p>
+            <button type="button" class="btn btn-ghost btn-sm" id="btn-tikrar-quiz-skip-prerecite">
+              ⏭️ ${escHtml(isEn ? 'Skip & Record Now' : 'تخطي وبدء التسجيل الآن')}
+            </button>
+          </div>`;
+      } else if (this.orderingRecordingPending) {
         phaseHtml = `
           <div class="attn-quiz-rec-box">
             <div class="consolidation-spinner" aria-hidden="true"></div>
@@ -1263,8 +1348,44 @@
             <div class="studio-wave-wrap" style="width:100%; max-width:360px; margin:0.4rem auto;">
               <canvas id="tikrar-quiz-recording-wave" class="studio-wave-canvas" width="360" height="52"></canvas>
             </div>
-            <button type="button" class="btn btn-danger btn-stop-record" id="btn-tikrar-quiz-stop-record" style="margin-top:0.65rem; min-width:210px;">
-              ⏹️ ${escHtml(isEn ? 'Done Reciting' : 'تم التسميع')}
+            <div class="rh-rec-primary-zone">
+              <button type="button" class="btn btn-danger btn-stop-record rh-btn-stop-main" id="btn-tikrar-quiz-stop-record">
+                ⏹️ ${escHtml(isEn ? 'Done Reciting' : 'تم التسميع')}
+              </button>
+            </div>
+            <div class="rh-rec-help-zone">
+              <button type="button" class="btn rh-btn-help-safe" id="btn-tikrar-quiz-help">
+                💡 ${escHtml(isEn ? 'Stuck? Show Ayah' : 'تعثرت؟ كشف الآية')}
+              </button>
+            </div>
+          </div>`;
+      } else if (this.orderingPhase === 'help') {
+        phaseHtml = `
+          <div class="studio-autostop-banner" role="status" style="margin-bottom:0.85rem;">
+            <span class="studio-autostop-icon">💡</span>
+            <div class="studio-autostop-copy">
+              <strong>${escHtml(isEn ? 'Ayah revealed (Timer stopped)' : 'تم كشف الآية (توقف المؤقت)')}</strong>
+              <span>${escHtml(isEn ? 'Review the verse below. When you are done, the pass will restart from the beginning.' : 'راجع الآية أدناه، وعند الانتهاء ستُعاد الجولة من البداية.')}</span>
+            </div>
+          </div>
+          <div class="attn-quiz-reveal-box" dir="rtl">
+            <div class="attn-quiz-reveal-label">
+              <span>📖 ${escHtml(isEn ? 'Next ayah:' : 'الآية التالية:')}</span>
+              <span class="tikrar-attempt-chip">${escHtml(step.expected.surahName)} · ${escHtml(isEn ? `v.${step.expected.ayah}` : `آية ${step.expected.ayah}`)}</span>
+            </div>
+            <p class="attn-quiz-reveal-text">﴿ ${escHtml(step.expected.text)} ﴾</p>
+          </div>
+          <div class="attn-quiz-qari-row">
+            <button type="button" class="btn btn-ghost btn-sm${this.playing ? ' hidden' : ''}" id="btn-tikrar-quiz-qari">
+              🔊 ${escHtml(isEn ? 'Listen to Qari' : 'استمع للقارئ')}
+            </button>
+            <button type="button" class="btn btn-ghost btn-sm${!this.playing ? ' hidden' : ''}" id="btn-tikrar-quiz-stop-qari">
+              ⏹️ ${escHtml(isEn ? 'Stop Qari' : 'إيقاف القارئ')}
+            </button>
+          </div>
+          <div class="consolidation-actions" style="justify-content:center; margin-top:0.9rem;">
+            <button type="button" class="btn btn-primary btn-record-main" id="btn-tikrar-quiz-help-done">
+              ✓ ${escHtml(isEn ? 'Done — Restart Pass' : 'تمت المراجعة — إعادة الجولة من البداية')}
             </button>
           </div>`;
       } else if (this.orderingPhase === 'review') {
@@ -1580,21 +1701,30 @@
         !this.orderingRecording &&
         !this.orderingRecordingPending &&
         !this.orderingRecordingStopping &&
-        !this.orderingAutoRecordAttempted &&
+        !this.orderingPreReciting &&
         this.orderingSteps.length > 0 &&
         this.orderingIndex < this.orderingSteps.length
       ) {
-        this.orderingAutoRecordAttempted = true;
-        setTimeout(() => {
-          if (
-            this.stage === 'ordering' &&
-            this.orderingPhase === 'ready' &&
-            !this.orderingRecording &&
-            !this.orderingRecordingPending
-          ) {
-            this.startOrderingRecording();
-          }
-        }, 0);
+        const curStep = this.orderingSteps[this.orderingIndex];
+        if (curStep && curStep.isPrevPageAnchor && !this.orderingPrevAnchorRecited) {
+          this.orderingPrevAnchorRecited = true;
+          this.orderingPreReciting = true;
+          this.paint();
+          this.playOrderingPrevAnchorThenRecord(curStep.anchor);
+        } else if (!this.orderingAutoRecordAttempted) {
+          this.orderingAutoRecordAttempted = true;
+          setTimeout(() => {
+            if (
+              this.stage === 'ordering' &&
+              this.orderingPhase === 'ready' &&
+              !this.orderingRecording &&
+              !this.orderingRecordingPending &&
+              !this.orderingPreReciting
+            ) {
+              this.startOrderingRecording();
+            }
+          }, 0);
+        }
       }
     },
 
@@ -1658,11 +1788,20 @@
       });
 
       // Oral "What Comes Next?" challenge bindings
+      const quizSkipPreBtn = document.getElementById('btn-tikrar-quiz-skip-prerecite');
+      if (quizSkipPreBtn) quizSkipPreBtn.addEventListener('click', () => this.skipOrderingPreRecite());
+
       const quizStartRecBtn = document.getElementById('btn-tikrar-quiz-start-record');
       if (quizStartRecBtn) quizStartRecBtn.addEventListener('click', () => this.startOrderingRecording());
 
       const quizStopRecBtn = document.getElementById('btn-tikrar-quiz-stop-record');
       if (quizStopRecBtn) quizStopRecBtn.addEventListener('click', () => this.stopOrderingRecording(false));
+
+      const quizHelpBtn = document.getElementById('btn-tikrar-quiz-help');
+      if (quizHelpBtn) quizHelpBtn.addEventListener('click', () => this.onOrderingHelp());
+
+      const quizHelpDoneBtn = document.getElementById('btn-tikrar-quiz-help-done');
+      if (quizHelpDoneBtn) quizHelpDoneBtn.addEventListener('click', () => this.onOrderingHelpDone());
 
       const quizQariBtn = document.getElementById('btn-tikrar-quiz-qari');
       if (quizQariBtn) {

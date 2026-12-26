@@ -1518,8 +1518,6 @@ const PRAYER_SESSIONS = [
   { key: 'fajr', labelKey: 'prayer_fajr', nameAr: 'الفجر', icon: '🌅' },
   { key: 'dhuhr', labelKey: 'prayer_dhuhr', nameAr: 'الظهر', icon: '☀️' },
   { key: 'asr', labelKey: 'prayer_asr', nameAr: 'العصر', icon: '🌤️' },
-  { key: 'maghrib', labelKey: 'prayer_maghrib', nameAr: 'المغرب', icon: '🌇' },
-  { key: 'isha', labelKey: 'prayer_isha', nameAr: 'العشاء', icon: '🌙' },
 ];
 
 function prayerSessionName(session) {
@@ -1658,43 +1656,32 @@ const AntiProcrastination = {
       case 'fajr':
         return {
           key: 'fajr',
-          targetMins: 60,
-          lockMins: 90,
-          targetLabel: isEn ? '7:00 AM' : '7:00 ص',
-          lockLabel: isEn ? '7:30 AM' : '7:30 ص',
+          targetMins: 180,
+          lockMins: 210,
+          targetLabel: isEn ? '9:00 AM' : '9:00 ص',
+          lockLabel: isEn ? '9:30 AM' : '9:30 ص',
           name: isEn ? 'Fajr' : 'الفجر',
           icon: '🌅',
         };
       case 'dhuhr':
         return {
           key: 'dhuhr',
-          targetMins: 480,
-          lockMins: 510,
-          targetLabel: isEn ? '2:00 PM' : '2:00 م',
-          lockLabel: isEn ? '2:30 PM' : '2:30 م',
+          targetMins: 690,
+          lockMins: 720,
+          targetLabel: isEn ? '5:30 PM' : '5:30 م',
+          lockLabel: isEn ? '6:00 PM' : '6:00 م',
           name: isEn ? 'Dhuhr' : 'الظهر',
           icon: '☀️',
         };
       case 'asr':
         return {
           key: 'asr',
-          targetMins: 660,
-          lockMins: 690,
-          targetLabel: isEn ? '5:00 PM' : '5:00 م',
-          lockLabel: isEn ? '5:30 PM' : '5:30 م',
+          targetMins: 690,
+          lockMins: 720,
+          targetLabel: isEn ? '5:30 PM' : '5:30 م',
+          lockLabel: isEn ? '6:00 PM' : '6:00 م',
           name: isEn ? 'Asr' : 'العصر',
           icon: '🌤️',
-        };
-      case 'maghrib':
-      case 'isha':
-        return {
-          key: 'maghrib',
-          targetMins: 960,
-          lockMins: 990,
-          targetLabel: isEn ? '10:00 PM' : '10:00 م',
-          lockLabel: isEn ? '10:30 PM' : '10:30 م',
-          name: isEn ? 'Maghrib & Isha' : 'المغرب والعشاء',
-          icon: '🌙',
         };
       case 'RABT':
         // Rabt day starts at 6:00 AM (0m): deadline 11:30 AM (330m), grace ends 12:00 PM (360m).
@@ -1766,10 +1753,9 @@ const AntiProcrastination = {
 
     const slots = [
       { key: 'fajr', title: isEn ? 'Fajr' : 'الفجر', icon: '🌅', state: this.getLockState('fajr') },
-      { key: 'dhuhr', title: isEn ? 'Dhuhr' : 'الظهر', icon: '☀️', state: this.getLockState('dhuhr') },
       { key: 'RABT', title: isEn ? 'Rabt' : 'الربط', icon: '🔗', state: this.getLockState('RABT') },
+      { key: 'dhuhr', title: isEn ? 'Dhuhr' : 'الظهر', icon: '☀️', state: this.getLockState('dhuhr') },
       { key: 'asr', title: isEn ? 'Asr' : 'العصر', icon: '🌤️', state: this.getLockState('asr') },
-      { key: 'maghrib', title: isEn ? 'Isha' : 'العشاء', icon: '🌙', state: this.getLockState('maghrib') },
     ];
 
     let activeAssigned = false;
@@ -2171,7 +2157,7 @@ function renderDashboardUI() {
       } else {
         const attnPages = Array.isArray(task.attention_pages) ? task.attention_pages : [];
         const attnBadge = attnPages.length > 0
-          ? `<span class="task-flag" style="background:#fff7ed; color:#c2410c; border-color:#fdba74;">🏥 ${attnPages.length}</span>`
+          ? `<span class="task-flag" style="background:#fff7ed; color:#c2410c; border-color:#fdba74;">📌 ${attnPages.length}</span>`
           : '';
         statusPill = (task.is_completed
           ? `<span class="task-status done">✓ ${isEn ? 'Done' : 'مكتمل'}</span>`
@@ -2207,7 +2193,7 @@ function renderDashboardUI() {
           carriedFlag = `<span class="task-flag" style="background:#dcfce7; color:#15803d; border-color:#bbf7d0;">✓</span>`;
         } else {
           let activeSlotBadge = '';
-          for (const slotKey of ['fajr', 'dhuhr', 'asr', 'maghrib']) {
+          for (const slotKey of ['fajr', 'dhuhr', 'asr']) {
             const lock = AntiProcrastination.getLockState(slotKey);
             if (!lock.isLocked) {
               const cd = AntiProcrastination.formatCountdown(lock.minsRemaining);
@@ -2510,7 +2496,7 @@ function getTaskDeadlineChipHtml(taskType, isAllDone) {
     return `<span class="compact-deadline-chip">⏰ ${isEn ? `${lock.targetLabel} (${cd})` : `${lock.targetLabel} • متبقي ${cd}`}</span>`;
   }
   if (taskType === 'MURAJAAH') {
-    for (const slotKey of ['fajr', 'dhuhr', 'asr', 'maghrib']) {
+    for (const slotKey of ['fajr', 'dhuhr', 'asr']) {
       const lock = AntiProcrastination.getLockState(slotKey);
       if (!lock.isLocked) {
         const cd = AntiProcrastination.formatCountdown(lock.minsRemaining);
@@ -3085,10 +3071,10 @@ function renderChipsList(taskType, task, activePage, activeSession) {
     const lockClass = lock.isLocked ? 'is-locked' : '';
     const attentionClass = isAttention ? 'is-attention' : '';
     const lockTitle = isAttention
-      ? ` title="🏥 صفحة في العناية الخاصة — لا تُسمّع هنا حتى تُتقن"`
+      ? ` title="📌 صفحة في العناية الخاصة — لا تُسمّع هنا حتى تُتقن"`
       : (lock.isLocked ? ` title="🔒 فات موعد هذا الورد (${lock.name}) لليوم"` : '');
     const lockBadge = isAttention
-      ? '<span class="attention-chip-badge" aria-hidden="true">🏥</span>'
+      ? '<span class="attention-chip-badge" aria-hidden="true">📌</span>'
       : (lock.isLocked ? '<span style="font-size:0.65rem; margin-left:2px;">🔒</span>' : '');
 
     return `
@@ -4559,7 +4545,7 @@ function renderAttentionLockedStage(taskType, task, activePage, attentionSet, co
   stage.innerHTML = `
     <div class="attention-locked-stage">
       <div class="attention-locked-card">
-        <div class="attention-locked-icon" aria-hidden="true">🏥</div>
+        <div class="attention-locked-icon" aria-hidden="true">📌</div>
         <div class="attention-locked-copy">
           <span class="attention-locked-eyebrow">${isEn ? 'Special Attention Page' : 'صفحة في العناية الخاصة'}</span>
           <h2>${esc(pageTitle)} ${isEn ? 'is in Special Attention' : 'محجوزة الآن لبرنامج الإتقان'}</h2>
@@ -4580,7 +4566,7 @@ function renderAttentionLockedStage(taskType, task, activePage, attentionSet, co
 
       <div class="attention-locked-actions">
         <a href="attention.html?page=${activePage}" class="btn btn-primary attention-locked-cta">
-          🏥 ${isEn ? 'Open it in Special Attention' : 'الانتقال إلى الصفحة في العناية'}
+          📌 ${isEn ? 'Open it in Special Attention' : 'الانتقال إلى الصفحة في العناية'}
         </a>
         ${nextPage !== null ? `
           <button type="button" id="btn-attention-continue" class="btn btn-ghost">

@@ -7,11 +7,10 @@ declare(strict_types=1);
  * Rules:
  *   - Logical day starts at 06:00 AM.
  *   - Any task with a deadline locks 30 minutes after target (grace period).
- *   - Muraja'ah is divided into 5 prayer slots:
- *       * Fajr:          target 07:00 AM, locks at 07:30 AM
- *       * Zuhr (Dhuhr):  target 02:00 PM (14:00), locks at 02:30 PM (14:30)
- *       * Asr:           target 05:00 PM (17:00), locks at 05:30 PM (17:30)
- *       * Maghrib & Isha: target 10:00 PM (22:00), locks at 10:30 PM (22:30)
+ *   - Muraja'ah is divided into 3 prayer slots:
+ *       * Fajr:          target 09:00 AM, locks at 09:30 AM
+ *       * Zuhr (Dhuhr):  target 05:30 PM (17:30), locks at 06:00 PM (18:00)
+ *       * Asr:           target 05:30 PM (17:30), locks at 06:00 PM (18:00)
  *   - Rabt:
  *       * Complete Rabt: target 11:30 AM (11:30), locks at 12:00 PM (12:00)
  *   - Hifz Jadid & Tikrar Ams:
@@ -54,8 +53,8 @@ if (!defined('RH_APM_LOADED')) {
     }
 
     /**
-     * Maps a Muraja'ah page to one of the 5 prayer slots:
-     * 'fajr', 'dhuhr', 'asr', 'maghrib', 'isha'
+     * Maps a Muraja'ah page to one of the 3 prayer slots:
+     * 'fajr', 'dhuhr', 'asr'
      */
     function rh_apm_get_prayer_slot(int $startPage, int $endPage, int $page): string
     {
@@ -63,11 +62,11 @@ if (!defined('RH_APM_LOADED')) {
             return 'fajr';
         }
         $totalPages = $endPage - $startPage + 1;
-        $base = (int) floor($totalPages / 5);
-        $remainder = $totalPages % 5;
+        $base = (int) floor($totalPages / 3);
+        $remainder = $totalPages % 3;
 
         $cursor = $startPage;
-        $slots = ['fajr', 'dhuhr', 'asr', 'maghrib', 'isha'];
+        $slots = ['fajr', 'dhuhr', 'asr'];
 
         foreach ($slots as $index => $slotKey) {
             $size = $base + ($index < $remainder ? 1 : 0);
@@ -79,7 +78,7 @@ if (!defined('RH_APM_LOADED')) {
             $cursor += $size;
         }
 
-        return 'isha';
+        return 'asr';
     }
 
     /**
@@ -111,17 +110,17 @@ if (!defined('RH_APM_LOADED')) {
             return null;
         }
 
-        // 2. Muraja'ah prayer slots
+        // 2. Muraja'ah prayer slots (Fajr, Dhuhr, Asr)
         if ($taskType === 'MURAJAAH') {
             if ($page === null || $startPage === null || $endPage === null) {
-                // If checking the whole task after 10:30 PM
-                if ($minutes >= 990) {
+                // Whole task locks at 6:00 PM (720m since 6:00 AM)
+                if ($minutes >= 720) {
                     return [
                         'locked'     => true,
                         'code'       => 'MURAJAAH_ALL_LOCKED',
-                        'lock_time'  => '10:30 PM',
-                        'message_ar' => 'انتهت جميع جلسات المراجعة لليوم وأُغلقت في 10:30 م لمحاربة التسويف.',
-                        'message_en' => 'All Murajaah sessions for today expired and locked at 10:30 PM to eliminate procrastination.',
+                        'lock_time'  => '6:00 PM',
+                        'message_ar' => 'انتهت جميع جلسات المراجعة لليوم وأُغلقت في 6:00 م لمحاربة التسويف.',
+                        'message_en' => 'All Murajaah sessions for today expired and locked at 6:00 PM to eliminate procrastination.',
                     ];
                 }
                 return null;
@@ -131,54 +130,40 @@ if (!defined('RH_APM_LOADED')) {
 
             switch ($slot) {
                 case 'fajr':
-                    // Target 7:00 AM (60m), Lock 7:30 AM (90m)
-                    if ($minutes >= 90) {
+                    // Target 9:00 AM (180m), Lock 9:30 AM (210m)
+                    if ($minutes >= 210) {
                         return [
                             'locked'     => true,
                             'code'       => 'FAJR_SESSION_LOCKED',
-                            'lock_time'  => '7:30 AM',
-                            'message_ar' => "انتهت نافذة جلسة الفجر (ص {$page}) وأُغلقت في الساعة 7:30 ص لمحاربة التسويف. يمكنك متابعة الجلسات التالية المفتوحة.",
-                            'message_en' => "The Fajr session window (p. {$page}) locked at 7:30 AM to combat procrastination. You can continue with later open prayer sessions.",
+                            'lock_time'  => '9:30 AM',
+                            'message_ar' => "انتهت نافذة جلسة الفجر (ص {$page}) وأُغلقت في الساعة 9:30 ص لمحاربة التسويف. يمكنك متابعة الجلسات التالية المفتوحة.",
+                            'message_en' => "The Fajr session window (p. {$page}) locked at 9:30 AM to combat procrastination. You can continue with later open prayer sessions.",
                         ];
                     }
                     break;
 
                 case 'dhuhr':
-                    // Target 2:00 PM (480m), Lock 2:30 PM (510m)
-                    if ($minutes >= 510) {
+                    // Target 5:30 PM (690m), Lock 6:00 PM (720m)
+                    if ($minutes >= 720) {
                         return [
                             'locked'     => true,
                             'code'       => 'DHUHR_SESSION_LOCKED',
-                            'lock_time'  => '2:30 PM',
-                            'message_ar' => "انتهت نافذة جلسة الظهر (ص {$page}) وأُغلقت في الساعة 2:30 م لمحاربة التسويف. يمكنك متابعة الجلسات التالية المفتوحة.",
-                            'message_en' => "The Dhuhr session window (p. {$page}) locked at 2:30 PM to combat procrastination. You can continue with later open prayer sessions.",
+                            'lock_time'  => '6:00 PM',
+                            'message_ar' => "انتهت نافذة جلسة الظهر (ص {$page}) وأُغلقت في الساعة 6:00 م لمحاربة التسويف. استعد لورد الغد عند 6:00 ص!",
+                            'message_en' => "The Dhuhr session window (p. {$page}) locked at 6:00 PM to combat procrastination. Prepare for tomorrow's tasks at 6:00 AM!",
                         ];
                     }
                     break;
 
                 case 'asr':
-                    // Target 5:00 PM (660m), Lock 5:30 PM (690m)
-                    if ($minutes >= 690) {
+                    // Target 5:30 PM (690m), Lock 6:00 PM (720m)
+                    if ($minutes >= 720) {
                         return [
                             'locked'     => true,
                             'code'       => 'ASR_SESSION_LOCKED',
-                            'lock_time'  => '5:30 PM',
-                            'message_ar' => "انتهت نافذة جلسة العصر (ص {$page}) وأُغلقت في الساعة 5:30 م لمحاربة التسويف. يمكنك متابعة الجلسات التالية المفتوحة.",
-                            'message_en' => "The Asr session window (p. {$page}) locked at 5:30 PM to combat procrastination. You can continue with later open prayer sessions.",
-                        ];
-                    }
-                    break;
-
-                case 'maghrib':
-                case 'isha':
-                    // Target 10:00 PM (960m), Lock 10:30 PM (990m)
-                    if ($minutes >= 990) {
-                        return [
-                            'locked'     => true,
-                            'code'       => 'EVENING_SESSION_LOCKED',
-                            'lock_time'  => '10:30 PM',
-                            'message_ar' => "انتهت نافذة جلسات المساء (المغرب والعشاء) وأُغلقت في 10:30 م لمحاربة التسويف. استعد لورد الغد عند 6:00 ص!",
-                            'message_en' => "The evening prayer sessions (Maghrib & Isha) locked at 10:30 PM to combat procrastination. Prepare for tomorrow's tasks at 6:00 AM!",
+                            'lock_time'  => '6:00 PM',
+                            'message_ar' => "انتهت نافذة جلسة العصر (ص {$page}) وأُغلقت في الساعة 6:00 م لمحاربة التسويف. استعد لورد الغد عند 6:00 ص!",
+                            'message_en' => "The Asr session window (p. {$page}) locked at 6:00 PM to combat procrastination. Prepare for tomorrow's tasks at 6:00 AM!",
                         ];
                     }
                     break;
