@@ -21,6 +21,7 @@ require_once __DIR__ . '/../../config/auth.php';
 require_once __DIR__ . '/_tafreet.php';
 require_once __DIR__ . '/_attention.php';
 require_once __DIR__ . '/_rollover.php';
+require_once __DIR__ . '/_ramadan.php';
 
 function json_out(int $code, array $payload): void
 {
@@ -225,6 +226,27 @@ try {
     }
 
     rh_attention_ensure_daily_row($pdo, $userId, $today);
+
+    if ($taskRow && !empty($isTaskDone) && function_exists('rh_process_tafreet_recovery')) {
+        $targetDate = (string) ($taskRow['task_date'] ?? $today);
+        $isRamadan = rh_ramadan_is_enabled($pdo, $userId);
+        $coreTypesIn = $isRamadan
+            ? "('MURAJAAH')"
+            : "('HIFZ_JADID', 'TIKRAR_AMS', 'RABT', 'MURAJAAH')";
+        $checkAllDone = $pdo->prepare(
+            "SELECT COUNT(*) AS `total_core`,
+                    SUM(CASE WHEN `is_completed` = 1 THEN 1 ELSE 0 END) AS `completed_core`
+             FROM `daily_task_logs`
+             WHERE `user_id` = :u AND `task_date` = :d
+               AND `task_type` IN {$coreTypesIn}"
+        );
+        $checkAllDone->execute([':u' => $userId, ':d' => $targetDate]);
+        $doneRow = $checkAllDone->fetch(PDO::FETCH_ASSOC);
+        $attnSatisfied = rh_attention_is_satisfied_for_date($pdo, $userId, $targetDate);
+        if ($attnSatisfied && $doneRow && (int) $doneRow['total_core'] > 0 && (int) $doneRow['total_core'] === (int) $doneRow['completed_core']) {
+            rh_process_tafreet_recovery($pdo, $userId, $today);
+        }
+    }
 
     $pdo->commit();
 

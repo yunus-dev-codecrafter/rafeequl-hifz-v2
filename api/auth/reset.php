@@ -97,6 +97,7 @@ try {
 
     // 3. Reset user table fields to default baseline (0 current page, NEW user, default 6 days / 100 pages target)
     $today = function_exists('rh_today') ? rh_today() : date('Y-m-d');
+    $yesterday = date('Y-m-d', strtotime('-1 day', strtotime($today)));
     $stmt = $pdo->prepare("
         UPDATE `users`
         SET `current_hifz_page` = 0,
@@ -109,7 +110,7 @@ try {
             `ramadan_mode` = 0,
             `ramadan_mode_since` = NULL,
             `tafreet_count` = 0,
-            `last_tafreet_check_date` = :today,
+            `last_tafreet_check_date` = :yesterday,
             `clean_streak_days` = 0,
             `total_tafreet_redeemed` = 0,
             `last_streak_completed_date` = NULL,
@@ -117,7 +118,7 @@ try {
             `gate_mistake_locked_at` = NULL
         WHERE `id` = :u
     ");
-    $stmt->execute([':u' => $userId, ':today' => $today]);
+    $stmt->execute([':u' => $userId, ':yesterday' => $yesterday]);
 
     $pdo->commit();
 

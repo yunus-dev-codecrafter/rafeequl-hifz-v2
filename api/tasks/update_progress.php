@@ -28,7 +28,7 @@ function json_out(int $code, array $payload): void
 // Schema changes are handled by config/migrate_v8.php (and setup.php).
 // No DDL runs in this request path.
 
-/** Today's row for a task type, else the earliest pending (rollover) row. */
+/** Earliest pending (rollover) row first, else today's row for a task type. */
 function findLogRow(PDO $pdo, int $userId, string $type, string $today): ?array
 {
     $select = rh_task_log_select($pdo);
@@ -36,14 +36,15 @@ function findLogRow(PDO $pdo, int $userId, string $type, string $today): ?array
              FROM `daily_task_logs`
              WHERE `user_id` = :u AND `task_type` = :t';
 
-    $stmt = $pdo->prepare($base . ' AND `task_date` = :d ORDER BY `id` ASC LIMIT 1');
+    // Strict day-lock: always finish an earlier uncompleted day's task before today's.
+    $stmt = $pdo->prepare($base . ' AND `task_date` < :d AND `is_completed` = 0 ORDER BY `task_date` ASC, `id` ASC LIMIT 1');
     $stmt->execute([':u' => $userId, ':t' => $type, ':d' => $today]);
     $row = $stmt->fetch();
     if ($row) {
         return rh_apply_rollover($pdo, $row, $today);
     }
 
-    $stmt = $pdo->prepare($base . ' AND `task_date` <= :d AND `is_completed` = 0 ORDER BY `task_date` ASC, `id` ASC LIMIT 1');
+    $stmt = $pdo->prepare($base . ' AND `task_date` = :d ORDER BY `id` ASC LIMIT 1');
     $stmt->execute([':u' => $userId, ':t' => $type, ':d' => $today]);
     $row = $stmt->fetch();
     return $row ? rh_apply_rollover($pdo, $row, $today) : null;
@@ -641,12 +642,15 @@ try {
     $targetDate = isset($row['task_date']) ? (string) $row['task_date'] : $today;
     require_once __DIR__ . '/_tafreet.php';
     if (function_exists('rh_process_tafreet_recovery')) {
+        $coreTypesIn = $ramadanMode
+            ? "('MURAJAAH')"
+            : "('HIFZ_JADID', 'TIKRAR_AMS', 'RABT', 'MURAJAAH')";
         $checkAllDone = $pdo->prepare(
             "SELECT COUNT(*) AS `total_core`,
                     SUM(CASE WHEN `is_completed` = 1 THEN 1 ELSE 0 END) AS `completed_core`
              FROM `daily_task_logs`
              WHERE `user_id` = :u AND `task_date` = :d
-               AND `task_type` IN ('HIFZ_JADID', 'TIKRAR_AMS', 'RABT', 'MURAJAAH')"
+               AND `task_type` IN {$coreTypesIn}"
         );
         $checkAllDone->execute([':u' => $userId, ':d' => $targetDate]);
         $doneRow = $checkAllDone->fetch();

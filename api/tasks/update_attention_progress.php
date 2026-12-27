@@ -20,6 +20,7 @@ require_once __DIR__ . '/_hifz.php';
 require_once __DIR__ . '/_rollover.php';
 require_once __DIR__ . '/_tafreet.php';
 require_once __DIR__ . '/_attention.php';
+require_once __DIR__ . '/_ramadan.php';
 
 function json_out(int $code, array $payload): void
 {
@@ -170,6 +171,10 @@ try {
         $syncedDates = rh_attention_sync_page_to_daily_tasks($pdo, $userId, $pageNumber, $today);
         $targetDate = rh_attention_mark_page_completed($pdo, $userId, $today);
         if (function_exists('rh_process_tafreet_recovery')) {
+            $isRamadan = rh_ramadan_is_enabled($pdo, $userId);
+            $coreTypesIn = $isRamadan
+                ? "('MURAJAAH')"
+                : "('HIFZ_JADID', 'TIKRAR_AMS', 'RABT', 'MURAJAAH')";
             $datesToCheck = array_values(array_unique(array_merge([$targetDate], $syncedDates)));
             foreach ($datesToCheck as $checkDate) {
                 $checkAllDone = $pdo->prepare(
@@ -177,7 +182,7 @@ try {
                             SUM(CASE WHEN `is_completed` = 1 THEN 1 ELSE 0 END) AS `completed_core`
                      FROM `daily_task_logs`
                      WHERE `user_id` = :u AND `task_date` = :d
-                       AND `task_type` IN ('HIFZ_JADID', 'TIKRAR_AMS', 'RABT', 'MURAJAAH')"
+                       AND `task_type` IN {$coreTypesIn}"
                 );
                 $checkAllDone->execute([':u' => $userId, ':d' => $checkDate]);
                 $doneRow = $checkAllDone->fetch(PDO::FETCH_ASSOC);

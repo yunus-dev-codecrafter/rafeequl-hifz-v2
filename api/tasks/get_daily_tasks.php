@@ -682,10 +682,11 @@ try {
 
         if (empty($latestByType)) {
             // Day lock was triggered by special_attention_daily while no core daily_task_logs
-            // rows exist (e.g. after a plan change or reset). Generate today's fresh tasks so
-            // activities never appear falsely inactive.
+            // rows exist (e.g. after a plan change or reset). Attach the fallback tasks to
+            // $coreDisplayDate ($activeDate) so completing them counts as catch-up for the
+            // locked day and keeps the user on the catch-up view until tomorrow's 6:00 AM.
             foreach ($fresh as $type => $bounds) {
-                $row = findExistingTask($pdo, $userId, $type, $realToday);
+                $row = findExistingTask($pdo, $userId, $type, $coreDisplayDate);
                 if ($row === null) {
                     if ($type === 'MURAJAAH') {
                         $nextStartOverride = ($lastCompletedEnd > 0 && !$cycleCompleted) ? ($lastCompletedEnd + 1) : null;
@@ -695,9 +696,9 @@ try {
                         }
                         $bounds = $chunk;
                     }
-                    $row = insertTask($pdo, $userId, $type, $bounds, $realToday);
+                    $row = insertTask($pdo, $userId, $type, $bounds, $coreDisplayDate);
                 }
-                $tasks[] = formatTask($row, $realToday, $pdo, $userId);
+                $tasks[] = formatTask($row, $coreDisplayDate, $pdo, $userId);
             }
         } else {
             foreach ($latestByType as $r) {

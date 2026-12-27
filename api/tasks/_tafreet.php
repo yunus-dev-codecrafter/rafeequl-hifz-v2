@@ -342,6 +342,8 @@ if (!function_exists('rh_evaluate_tafreet')) {
         try {
             $stmt = $pdo->prepare(
                 'SELECT `id`, `tafreet_count`, `last_tafreet_check_date`, `created_at`,
+                        `user_type`,
+                        COALESCE(`last_tikrar_page`, 0) AS `last_tikrar_page`,
                         COALESCE(`clean_streak_days`, 0) AS `clean_streak_days`,
                         COALESCE(`total_tafreet_redeemed`, 0) AS `total_tafreet_redeemed`,
                         `last_streak_completed_date`,
@@ -357,6 +359,7 @@ if (!function_exists('rh_evaluate_tafreet')) {
 
             $ramadanMode = ((int) ($user['ramadan_mode'] ?? 0)) === 1;
             $ramadanModeSince = !empty($user['ramadan_mode_since']) ? (string) $user['ramadan_mode_since'] : null;
+            $hasMurajaahPool = ((string) ($user['user_type'] ?? '') === 'COMPLETE') || ((int) ($user['last_tikrar_page'] ?? 0) >= 1);
 
             $currentStreak = rh_clamp_clean_streak((int) $user['clean_streak_days']);
             $totalRedeemed = (int) $user['total_tafreet_redeemed'];
@@ -374,11 +377,15 @@ if (!function_exists('rh_evaluate_tafreet')) {
                 $rollExprHeal = $hasRolloverHeal ? 'MAX(COALESCE(`last_rollover_date`, `task_date`))' : 'MAX(`task_date`)';
                 $lateCondHeal = $hasRolloverHeal ? '(`is_completed` = 0 OR (`last_rollover_date` IS NOT NULL AND `last_rollover_date` > `task_date`))' : '`is_completed` = 0';
 
+                $healCoreTypes = $ramadanMode
+                    ? "('MURAJAAH')"
+                    : "('HIFZ_JADID', 'TIKRAR_AMS', 'RABT', 'MURAJAAH')";
+
                 $failedDatesMap = [];
                 $failStmt = $pdo->prepare(
                     "SELECT DISTINCT `task_date` FROM `daily_task_logs`
                      WHERE `user_id` = :u
-                       AND `task_type` IN ('HIFZ_JADID', 'TIKRAR_AMS', 'RABT', 'MURAJAAH')
+                       AND `task_type` IN {$healCoreTypes}
                        AND $lateCondHeal"
                 );
                 $failStmt->execute([':u' => $userId]);
@@ -393,7 +400,7 @@ if (!function_exists('rh_evaluate_tafreet')) {
                             {$rollExprHeal} AS `latest_completion_date`
                      FROM `daily_task_logs`
                      WHERE `user_id` = :u
-                       AND `task_type` IN ('HIFZ_JADID', 'TIKRAR_AMS', 'RABT', 'MURAJAAH')
+                       AND `task_type` IN {$healCoreTypes}
                      GROUP BY `task_date`
                      HAVING `total_core` > 0
                         AND `total_core` = `completed_core`"
@@ -590,7 +597,12 @@ if (!function_exists('rh_evaluate_tafreet')) {
                         $allCompletedLateToday = true;
                     }
                 } elseif ($attnRowOnDate) {
-                    $dayCompleted = $attnCompletedOnTime;
+                    if ($isRamadanDay && $hasMurajaahPool) {
+                        // In Ramadan Mode, both daily Muraja'ah and Attention are required when a Muraja'ah pool exists.
+                        $dayCompleted = false;
+                    } else {
+                        $dayCompleted = $attnCompletedOnTime;
+                    }
                     if ((int) $attnRowOnDate['completed_count'] > 0) {
                         $anyProgressOnDate = true;
                     }
@@ -666,7 +678,7 @@ if (!function_exists('rh_evaluate_tafreet')) {
                     $pendingLockCheck = $pdo->prepare(
                         "SELECT COUNT(*) FROM `daily_task_logs`
                          WHERE `user_id` = :u AND `task_date` < :cd
-                           AND `task_type` IN ('HIFZ_JADID', 'TIKRAR_AMS', 'RABT', 'MURAJAAH')
+                           AND `task_type` IN {$coreTypesForDate}
                            AND `is_completed` = 0"
                     );
                     $pendingLockCheck->execute([':u' => $userId, ':cd' => $checkDate]);
