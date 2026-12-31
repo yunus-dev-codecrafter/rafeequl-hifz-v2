@@ -92,7 +92,8 @@ if (!defined('RH_APM_LOADED')) {
         ?int $page = null,
         ?int $startPage = null,
         ?int $endPage = null,
-        ?string $clientTimeIso = null
+        ?string $clientTimeIso = null,
+        bool $ramadanMode = false
     ): ?array {
         $minutes = rh_apm_minutes_since_6am($clientTimeIso);
 
@@ -110,8 +111,23 @@ if (!defined('RH_APM_LOADED')) {
             return null;
         }
 
-        // 2. Muraja'ah prayer slots (Fajr, Dhuhr, Asr)
+        // 2. Muraja'ah:
+        //    - In Ramadan Mode: no Fajr/Dhuhr/Asr spread; hard lock at 4:00 PM (600m since 6:00 AM), no grace period.
+        //    - Normal Mode: divided into Fajr (9:30 AM), Dhuhr & Asr (6:00 PM).
         if ($taskType === 'MURAJAAH') {
+            if ($ramadanMode) {
+                if ($minutes >= 600) {
+                    return [
+                        'locked'     => true,
+                        'code'       => 'RAMADAN_MURAJAAH_LOCKED',
+                        'lock_time'  => '4:00 PM',
+                        'message_ar' => 'انتهى وقت المراجعة في وضع رمضان وأُغلقت في الساعة 4:00 م تماماً (بدون فترة سماح). نراك غداً عند 6:00 ص!',
+                        'message_en' => 'Ramadan Mode Murajaah closed strictly at 4:00 PM (no grace period). See you tomorrow at 6:00 AM!',
+                    ];
+                }
+                return null;
+            }
+
             if ($page === null || $startPage === null || $endPage === null) {
                 // Whole task locks at 6:00 PM (720m since 6:00 AM)
                 if ($minutes >= 720) {

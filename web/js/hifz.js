@@ -119,8 +119,16 @@
 
     // Version 3
     if (version === HIFZ_STATE_VERSION && Array.isArray(raw.verses)) {
-      if (raw.verses.length !== total) return null;
-      const verses = raw.verses.map((v) => (Number(v) >= 1 ? 1 : 0));
+      let rawVerses = raw.verses;
+      if (Number(page) === 48 && rawVerses.length === 1 && total > 1) {
+        if (raw.complete) {
+          rawVerses = new Array(total).fill(1);
+        } else {
+          return null;
+        }
+      }
+      if (rawVerses.length !== total) return null;
+      const verses = rawVerses.map((v) => (Number(v) >= 1 ? 1 : 0));
       const finalPass = Number(raw.final_pass || raw.page_pass) >= 1 ? 1 : 0;
       const allVersesDone = verses.length > 0 && verses.every((v) => v === 1);
       const attnReps = Math.max(0, Math.min(5, Number(raw.attn_reps) || 0));
@@ -367,15 +375,21 @@
       sections.forEach((section) => {
         for (let ayah = Number(section.fromAyah); ayah <= Number(section.toAyah); ayah++) {
           const surah = Number(section.surahId);
-          verses.push({
-            page,
-            surah,
-            ayah,
-            surahName: hifzSurahName(surah),
-            text: this.getVerseText(surah, ayah),
-            key: `${surah}:${ayah}`,
-            isPrevPage: false,
-          });
+          const text = this.getVerseText(surah, ayah);
+          const sName = hifzSurahName(surah);
+          if (typeof expandAyahSegments === 'function') {
+            verses.push(...expandAyahSegments(surah, ayah, text, page, sName, { isPrevPage: false }));
+          } else {
+            verses.push({
+              page,
+              surah,
+              ayah,
+              surahName: sName,
+              text,
+              key: `${surah}:${ayah}`,
+              isPrevPage: false,
+            });
+          }
         }
       });
       return verses;
@@ -389,12 +403,18 @@
       const lastSection = sections[sections.length - 1];
       const surah = Number(lastSection.surahId);
       const ayah = Number(lastSection.toAyah);
+      const text = this.getVerseText(surah, ayah);
+      const sName = hifzSurahName(surah);
+      if (typeof expandAyahSegments === 'function') {
+        const segs = expandAyahSegments(surah, ayah, text, prevPage, sName, { isPrevPage: true });
+        return segs[segs.length - 1] || null;
+      }
       return {
         page: prevPage,
         surah,
         ayah,
-        surahName: hifzSurahName(surah),
-        text: this.getVerseText(surah, ayah),
+        surahName: sName,
+        text,
         key: `${surah}:${ayah}`,
         isPrevPage: true,
       };
@@ -408,12 +428,18 @@
       const firstSection = sections[0];
       const surah = Number(firstSection.surahId);
       const ayah = Number(firstSection.fromAyah);
+      const text = this.getVerseText(surah, ayah);
+      const sName = hifzSurahName(surah);
+      if (typeof expandAyahSegments === 'function') {
+        const segs = expandAyahSegments(surah, ayah, text, nextPage, sName, { isNextPage: true });
+        return segs[0] || null;
+      }
       return {
         page: nextPage,
         surah,
         ayah,
-        surahName: hifzSurahName(surah),
-        text: this.getVerseText(surah, ayah),
+        surahName: sName,
+        text,
         key: `${surah}:${ayah}`,
         isNextPage: true,
       };
@@ -922,7 +948,7 @@
     /* ------------------------------------------------------------------ */
 
     QUIZ_TOTAL_ROUNDS: ATTN_QUIZ_TOTAL_ROUNDS,
-    QUIZ_TIME_LIMIT_MS: 30000,
+    QUIZ_TIME_LIMIT_MS: 60000,
 
     clearQuizTimers() {
       if (this.quizTimerId) { clearInterval(this.quizTimerId); this.quizTimerId = null; }
@@ -1035,16 +1061,27 @@
         }
       };
 
-      audio.onended = proceedToRecord;
-      audio.onerror = proceedToRecord;
-      audio.src = audioUrl(anchor.surah, anchor.ayah);
-      try {
-        const p = audio.play();
-        if (p && typeof p.catch === 'function') {
-          p.catch(() => proceedToRecord());
+      if (typeof playQuranAudioSegment === 'function') {
+        playQuranAudioSegment(
+          audio,
+          audioUrl(anchor.surah, anchor.ayah),
+          anchor.audioStartSec,
+          anchor.audioEndSec,
+          proceedToRecord,
+          proceedToRecord
+        );
+      } else {
+        audio.onended = proceedToRecord;
+        audio.onerror = proceedToRecord;
+        audio.src = audioUrl(anchor.surah, anchor.ayah);
+        try {
+          const p = audio.play();
+          if (p && typeof p.catch === 'function') {
+            p.catch(() => proceedToRecord());
+          }
+        } catch (e) {
+          proceedToRecord();
         }
-      } catch (e) {
-        proceedToRecord();
       }
     },
 
@@ -1345,7 +1382,7 @@
         ? `<div class="tikrar-backward-trail" dir="rtl">
              <div class="tikrar-backward-trail-title">🔗 ${hifzEsc(isEn ? 'Chain so far:' : 'ما تم ربطه حتى الآن:')}</div>
              <div class="tikrar-backward-trail-chips">
-               ${this.quizChain.map((v, idx) => `<span>${hifzEsc(v.surahName)} ${hifzFormatNum(v.ayah)}</span>${idx < this.quizChain.length - 1 ? '<em>→</em>' : ''}`).join('')}
+               ${this.quizChain.map((v, idx) => `<span>${hifzEsc(typeof formatWaqfArabicLabel === 'function' ? formatWaqfArabicLabel(v, hifzFormatNum, true) : `${v.surahName} ${hifzFormatNum(v.ayah)}`)}</span>${idx < this.quizChain.length - 1 ? '<em>→</em>' : ''}`).join('')}
              </div>
            </div>`
         : '';
@@ -1382,7 +1419,7 @@
           <div class="attn-quiz-rec-box is-recording">
             <div class="recording-pulse-badge" style="margin-bottom:0.5rem;">
               <span class="recording-dot"></span>
-              <span>${hifzEsc(isEn ? 'Recite the next ayah now (30s limit)...' : 'سمّع الآية التالية غيباً الآن (٣٠ ثانية)...')}</span>
+              <span>${hifzEsc(isEn ? 'Recite the next ayah now (60s limit)...' : 'سمّع الآية التالية غيباً الآن (٦٠ ثانية)...')}</span>
             </div>
             <div class="studio-wave-wrap" style="width:100%; max-width:360px; margin:0.4rem auto;">
               <canvas id="quiz-recording-wave" class="studio-wave-canvas" width="360" height="52"></canvas>
@@ -1410,7 +1447,7 @@
           <div class="attn-quiz-reveal-box" dir="rtl">
             <div class="attn-quiz-reveal-label">
               <span>📖 ${hifzEsc(isEn ? 'Next ayah:' : 'الآية التالية:')}</span>
-              <span class="tikrar-attempt-chip">${hifzEsc(step.expected.surahName)} · ${hifzEsc(isEn ? `v.${step.expected.ayah}` : `آية ${hifzFormatNum(step.expected.ayah)}`)}</span>
+              <span class="tikrar-attempt-chip">${hifzEsc(step.expected.surahName)} · ${hifzEsc(typeof formatWaqfArabicLabel === 'function' && step.expected.isWaqfSegment ? formatWaqfArabicLabel(step.expected, hifzFormatNum, false) : (isEn ? `v.${step.expected.ayah}` : `آية ${hifzFormatNum(step.expected.ayah)}`))}</span>
             </div>
             <p class="attn-quiz-reveal-text">﴿ ${hifzEsc(step.expected.text)} ﴾</p>
           </div>
@@ -1432,7 +1469,7 @@
           ? `<div class="studio-autostop-banner" role="status" style="margin-bottom:0.85rem;">
                <span class="studio-autostop-icon">⏱️</span>
                <div class="studio-autostop-copy">
-                 <strong>${hifzEsc(isEn ? '30 seconds elapsed' : 'انتهت الـ ٣٠ ثانية')}</strong>
+                 <strong>${hifzEsc(isEn ? '60 seconds elapsed' : 'انتهت الـ ٦٠ ثانية')}</strong>
                  <span>${hifzEsc(isEn ? 'Recording stopped automatically. Compare your recitation with the verse below.' : 'توقف التسجيل تلقائياً. استمع لتلاوتك وطابقها مع الآية الصحيحة أدناه.')}</span>
                </div>
              </div>`
@@ -1455,7 +1492,7 @@
           <div class="attn-quiz-reveal-box" dir="rtl">
             <div class="attn-quiz-reveal-label">
               <span>📖 ${hifzEsc(isEn ? 'Correct next ayah:' : 'الآية الصحيحة التالية:')}</span>
-              <span class="tikrar-attempt-chip">${hifzEsc(step.expected.surahName)} · ${hifzEsc(isEn ? `v.${step.expected.ayah}` : `آية ${hifzFormatNum(step.expected.ayah)}`)}</span>
+              <span class="tikrar-attempt-chip">${hifzEsc(step.expected.surahName)} · ${hifzEsc(typeof formatWaqfArabicLabel === 'function' && step.expected.isWaqfSegment ? formatWaqfArabicLabel(step.expected, hifzFormatNum, false) : (isEn ? `v.${step.expected.ayah}` : `آية ${hifzFormatNum(step.expected.ayah)}`))}</span>
             </div>
             <p class="attn-quiz-reveal-text">﴿ ${hifzEsc(step.expected.text)} ﴾</p>
           </div>
@@ -1481,11 +1518,11 @@
           <div class="attn-quiz-rec-box">
             <p class="hint" style="margin:0 0 0.85rem; text-align:center;">
               ${hifzEsc(isEn
-                ? 'Think of the next ayah, then open the recorder. You will have 30 seconds to recite it.'
-                : 'استحضر الآية التالية في ذهنك، ثم افتح المسجل؛ سيكون لديك ٣٠ ثانية لتسميعها.')}
+                ? 'Think of the next ayah, then open the recorder. You will have 60 seconds to recite it.'
+                : 'استحضر الآية التالية في ذهنك، ثم افتح المسجل؛ سيكون لديك ٦٠ ثانية لتسميعها.')}
             </p>
             <button type="button" class="btn btn-primary btn-record-main" id="btn-quiz-start-record">
-              🎙️ ${hifzEsc(isEn ? 'Open Recorder & Recite (30s)' : 'افتح المسجل وابدأ التسميع (٣٠ ث)')}
+              🎙️ ${hifzEsc(isEn ? 'Open Recorder & Recite (60s)' : 'افتح المسجل وابدأ التسميع (٦٠ ث)')}
             </button>
           </div>`;
       }
@@ -1495,8 +1532,8 @@
           <div class="consolidation-stage-head">
             <h2>🎙️ ${hifzEsc(isEn ? 'What Comes Next? Oral Test' : 'اختبار: ما الآية التي بعدها؟')}</h2>
             <p class="hint">${hifzEsc(isEn
-              ? `Recite the next ayah from memory within 30s, then compare with the correct verse. Any mistake resets the round. Complete ${totalRounds} clean rounds to proceed.`
-              : `سمّع الآية التالية غيباً خلال ٣٠ ثانية ثم طابق تسجيلك مع الآية الصحيحة. أي خطأ يُعيد الجولة من البداية. أتمم ${hifzFormatNum(totalRounds)} جولات نظيفة للمتابعة.`)}</p>
+              ? `Recite the next ayah from memory within 60s, then compare with the correct verse. Any mistake resets the round. Complete ${totalRounds} clean rounds to proceed.`
+              : `سمّع الآية التالية غيباً خلال ٦٠ ثانية ثم طابق تسجيلك مع الآية الصحيحة. أي خطأ يُعيد الجولة من البداية. أتمم ${hifzFormatNum(totalRounds)} جولات نظيفة للمتابعة.`)}</p>
           </div>
 
           <!-- 10 Round Circles -->
@@ -1512,7 +1549,7 @@
                 <em class="tikrar-attempt-chip">${hifzEsc(isEn ? `Ayah ${this.quizIndex + 1}/${totalLinks}` : `آية ${hifzFormatNum(this.quizIndex + 1)}/${hifzFormatNum(totalLinks)}`)}</em>
               </span>
               <span class="tikrar-timer-pill" id="attn-quiz-timer-pill">
-                ⏱️ <strong id="attn-quiz-timer-num">${hifzEsc(isEn ? '30s' : `${hifzFormatNum(30)} ث`)}</strong>
+                ⏱️ <strong id="attn-quiz-timer-num">${hifzEsc(isEn ? '60s' : `${hifzFormatNum(60)} ث`)}</strong>
               </span>
             </div>
             <div class="tikrar-timer-track">
@@ -1533,7 +1570,7 @@
           <div class="tikrar-drill-box" dir="rtl">
             <div class="tikrar-drill-head">
               <span class="tikrar-drill-pill">🔗 ${hifzEsc(isEn ? 'What comes next?' : 'ما الآية التي بعدها؟')}</span>
-              <span class="tikrar-drill-pill">${hifzEsc(step.anchor.surahName)} · ${hifzEsc(isEn ? `v.${step.anchor.ayah}` : `آية ${hifzFormatNum(step.anchor.ayah)}`)}</span>
+              <span class="tikrar-drill-pill">${hifzEsc(step.anchor.surahName)} · ${hifzEsc(typeof formatWaqfArabicLabel === 'function' && step.anchor.isWaqfSegment ? formatWaqfArabicLabel(step.anchor, hifzFormatNum, false) : (isEn ? `v.${step.anchor.ayah}` : `آية ${hifzFormatNum(step.anchor.ayah)}`))}</span>
             </div>
             <div class="tikrar-drill-card tikrar-backward-card">
               <div class="tikrar-backward-anchor-label">
@@ -1875,6 +1912,7 @@
       this.playing = false;
       this.playingIndex = -1;
       if (this.audio) {
+        if (typeof stopQuranAudioSegment === 'function') stopQuranAudioSegment(this.audio);
         this.audio.onended = null;
         this.audio.onerror = null;
         try { this.audio.pause(); } catch (e) {}
@@ -1967,15 +2005,27 @@
         const current = document.querySelector(`.consolidation-ayah[data-ayah-key="${String(verse.key).replace(/"/g, '\\"')}"]`);
         if (current) current.classList.add('is-playing');
 
-        audio.onended = () => playAt(index + 1);
-        audio.onerror = () => {
+        const onSegErr = () => {
           showToast(hifzT('page_audio_error', {}, 'تعذر تشغيل التلاوة. تأكد من الاتصال.'), true);
           this.stopAudio();
         };
-        audio.src = audioUrl(verse.surah, verse.ayah);
-        const p = audio.play();
-        if (p && typeof p.catch === 'function') {
-          p.catch(() => this.stopAudio());
+        if (typeof playQuranAudioSegment === 'function') {
+          playQuranAudioSegment(
+            audio,
+            audioUrl(verse.surah, verse.ayah),
+            verse.audioStartSec,
+            verse.audioEndSec,
+            () => playAt(index + 1),
+            onSegErr
+          );
+        } else {
+          audio.onended = () => playAt(index + 1);
+          audio.onerror = onSegErr;
+          audio.src = audioUrl(verse.surah, verse.ayah);
+          const p = audio.play();
+          if (p && typeof p.catch === 'function') {
+            p.catch(() => this.stopAudio());
+          }
         }
       };
 
@@ -2721,8 +2771,8 @@
             const isPrev = !!v.isPrevPage;
             const isTarget = !isFinal && !isPrev && targetVerse && v.key === targetVerse.key;
             const refTitle = isPrev
-              ? `${hifzT('hifz_prev_page_verse_badge', {}, 'آخر آية من الصفحة السابقة')} (ص ${v.page}) • ${v.surahName} ${hifzT('page_ayah_word', {}, 'آية')} ${v.ayah}`
-              : `${v.surahName} • ${hifzT('page_ayah_word', {}, 'آية')} ${v.ayah}`;
+              ? `${hifzT('hifz_prev_page_verse_badge', {}, 'آخر آية من الصفحة السابقة')} (ص ${v.page}) • ${v.surahName} ${typeof formatWaqfArabicLabel === 'function' ? formatWaqfArabicLabel(v, hifzFormatNum, false) : `${hifzT('page_ayah_word', {}, 'آية')} ${v.ayah}`}`
+              : `${v.surahName} • ${typeof formatWaqfArabicLabel === 'function' ? formatWaqfArabicLabel(v, hifzFormatNum, false) : `${hifzT('page_ayah_word', {}, 'آية')} ${v.ayah}`}`;
             return `
               <div class="consolidation-ayah ${isPrev ? 'is-prev-page-ayah' : ''} ${isTarget ? 'is-target-ayah' : ''}" data-ayah-key="${hifzEsc(v.key)}">
                 <div class="hifz-audit-ayah-head">
@@ -2981,7 +3031,7 @@
 
           <div class="hifz-ayah-showcase${this.playing ? ' is-playing' : ''}" dir="rtl">
             <div class="hifz-ayah-ornament" aria-hidden="true">
-              <span>${hifzEsc(verse.surahName)} · ﴿${hifzFormatNum(verse.ayah)}﴾</span>
+              <span>${hifzEsc(verse.isWaqfSegment && typeof formatWaqfArabicLabel === 'function' ? `${verse.surahName} · ${formatWaqfArabicLabel(verse, hifzFormatNum, false)}` : `${verse.surahName} · ﴿${hifzFormatNum(verse.ayah)}﴾`)}</span>
             </div>
             <p class="hifz-verse-text ${this.textHidden ? 'is-hidden' : ''}" id="hifz-verse-text">
               ${hifzEsc(verse.text || '…')} <span class="hifz-ayah-end">﴿${hifzFormatNum(verse.ayah)}﴾</span>

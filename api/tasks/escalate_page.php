@@ -22,6 +22,7 @@ require_once __DIR__ . '/_tafreet.php';
 require_once __DIR__ . '/_attention.php';
 require_once __DIR__ . '/_rollover.php';
 require_once __DIR__ . '/_ramadan.php';
+require_once __DIR__ . '/_strong.php';
 
 function json_out(int $code, array $payload): void
 {
@@ -87,8 +88,11 @@ try {
     }
 
     rh_attention_ensure_schema($pdo);
+    rh_strong_ensure_schema($pdo);
 
     $pdo->beginTransaction();
+
+    rh_strong_clear_page($pdo, $userId, $pageNumber);
 
     // 1. Insert or update in special_attention_pages
     $stmt = $pdo->prepare(

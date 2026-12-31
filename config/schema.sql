@@ -555,3 +555,20 @@ CREATE TABLE IF NOT EXISTS `special_attention_pages` (
         FOREIGN KEY (`user_id`) REFERENCES `users` (`id`)
         ON DELETE CASCADE ON UPDATE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- 17. strong_pages table (v22: Pages that passed on 1st recording for 3 consecutive cycles)
+CREATE TABLE IF NOT EXISTS `strong_pages` (
+    `id` INT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    `user_id` INT NOT NULL,
+    `page_number` SMALLINT UNSIGNED NOT NULL,
+    `consecutive_passes` TINYINT UNSIGNED NOT NULL DEFAULT 0,
+    `is_starred` TINYINT(1) NOT NULL DEFAULT 0,
+    `starred_at` DATETIME NULL DEFAULT NULL,
+    `last_passed_at` DATE NULL DEFAULT NULL,
+    `updated_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    UNIQUE KEY `uq_strong_user_page` (`user_id`, `page_number`),
+    KEY `idx_strong_user_starred` (`user_id`, `is_starred`),
+    CONSTRAINT `fk_strong_pages_user`
+        FOREIGN KEY (`user_id`) REFERENCES `users` (`id`)
+        ON DELETE CASCADE ON UPDATE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

@@ -812,6 +812,7 @@ async function loadSharedData() {
     sharedState.cycle = tasksRes.cycle || null;
     sharedState.tafreet = tasksRes.tafreet || null;
     sharedState.absence = tasksRes.absence || null;
+    sharedState.strongPages = tasksRes.strong_pages || {};
     sharedState.ramadanMode = Boolean(tasksRes.ramadan_mode);
     sharedState.ramadanModeSince = tasksRes.ramadan_mode_since || null;
     try {
@@ -1747,6 +1748,17 @@ const AntiProcrastination = {
           name: isEn ? 'Rabt Task' : 'مهمة الربط',
           icon: '🔗',
         };
+      case 'RAMADAN_MURAJAAH':
+        // Ramadan Mode Muraja'ah: ends strictly at 4:00 PM (600m since 6:00 AM), no grace period.
+        return {
+          key: 'RAMADAN_MURAJAAH',
+          targetMins: 600,
+          lockMins: 600,
+          targetLabel: isEn ? '4:00 PM' : '4:00 م',
+          lockLabel: isEn ? '4:00 PM' : '4:00 م',
+          name: isEn ? "Ramadan Muraja'ah" : 'مراجعة رمضان',
+          icon: '🌙',
+        };
       default:
         return null;
     }
@@ -1787,6 +1799,9 @@ const AntiProcrastination = {
       return this.getLockState('RABT');
     }
     if (taskType === 'MURAJAAH' && task) {
+      if (sharedState && sharedState.ramadanMode) {
+        return this.getLockState('RAMADAN_MURAJAAH');
+      }
       const sessions = buildPrayerSessions(task, task.completed_pages || []);
       const activeSession = sessions.find((s) => !s.isEmpty && page >= s.start && page <= s.end);
       if (activeSession) {
@@ -1804,12 +1819,16 @@ const AntiProcrastination = {
     const now = new Date();
     const timeStr = now.toLocaleTimeString(isEn ? 'en-US' : 'ar-SA', { hour: '2-digit', minute: '2-digit' });
 
-    const slots = [
-      { key: 'fajr', title: isEn ? 'Fajr' : 'الفجر', icon: '🌅', state: this.getLockState('fajr') },
-      { key: 'RABT', title: isEn ? 'Rabt' : 'الربط', icon: '🔗', state: this.getLockState('RABT') },
-      { key: 'dhuhr', title: isEn ? 'Dhuhr' : 'الظهر', icon: '☀️', state: this.getLockState('dhuhr') },
-      { key: 'asr', title: isEn ? 'Asr' : 'العصر', icon: '🌤️', state: this.getLockState('asr') },
-    ];
+    const slots = (sharedState && sharedState.ramadanMode)
+      ? [
+          { key: 'RAMADAN_MURAJAAH', title: isEn ? "Ramadan Muraja'ah (Ends 4:00 PM)" : 'مراجعة رمضان (تنتهي 4:00 م)', icon: '🌙', state: this.getLockState('RAMADAN_MURAJAAH') },
+        ]
+      : [
+          { key: 'fajr', title: isEn ? 'Fajr' : 'الفجر', icon: '🌅', state: this.getLockState('fajr') },
+          { key: 'RABT', title: isEn ? 'Rabt' : 'الربط', icon: '🔗', state: this.getLockState('RABT') },
+          { key: 'dhuhr', title: isEn ? 'Dhuhr' : 'الظهر', icon: '☀️', state: this.getLockState('dhuhr') },
+          { key: 'asr', title: isEn ? 'Asr' : 'العصر', icon: '🌤️', state: this.getLockState('asr') },
+        ];
 
     let activeAssigned = false;
     const slotsHtml = slots.map((s) => {
@@ -2330,24 +2349,25 @@ function renderDashboardUI() {
     `;
   }).join('');
 
-  // Append Compulsory Daily Special Attention Card (1+ page/day satisfies daily duty)
+  // Append Compulsory Daily Special Attention Card (1+ page/day, or 2+ in Ramadan Mode)
+  const saRequired = Math.max(1, Number((saDaily && saDaily.required_today) || (sharedState.ramadanMode ? 2 : 1)));
   const attentionTitle = isEn ? 'Special Care' : 'العناية الخاصة';
   const attentionSub = saDoneToday && saCompletedToday > 0
     ? (attentionCount > 0
-      ? (isEn ? `Daily duty done (${saCompletedToday}/1) — ${attentionCount} more optional` : `أتممت واجب اليوم (${saCompletedToday}/١) — متبقي ${attentionCount} للمتابعة الاختيارية`)
+      ? (isEn ? `Daily duty done (${saCompletedToday}/${saRequired}) — ${attentionCount} more optional` : `أتممت واجب اليوم (${saCompletedToday}/${saRequired}) — متبقي ${attentionCount} للمتابعة الاختيارية`)
       : (isEn ? 'All Special Care pages mastered today ✓' : 'أتممت واجب اليوم واكتملت قائمة العناية ✓'))
     : (attentionCount > 0
-      ? (isEn ? 'Compulsory daily task: master at least 1 page today (or more)' : 'مهمة يومية إلزامية: أتقن صفحة واحدة على الأقل اليوم')
-      : (isEn ? 'Pages deferred for focused re-memorization via New Memorization flow' : 'صفحات متعثرة لإتقانها بالحفظ الجديد (١+ صفحة يومياً عند وجودها)'));
+      ? (isEn ? `Compulsory daily task: master at least ${saRequired} page${saRequired > 1 ? 's' : ''} today` : `مهمة يومية إلزامية: أتقن ${saRequired === 2 ? 'صفحتين على الأقل' : 'صفحة واحدة على الأقل'} اليوم`)
+      : (isEn ? 'Pages deferred for focused re-memorization via New Memorization flow' : `صفحات متعثرة لإتقانها بالحفظ الجديد (${saRequired}+ يومياً عند وجودها)`));
 
   const attentionStatus = saDoneToday
     ? (saCompletedToday > 0 ? (isEn ? `✓ ${saCompletedToday} today` : `✓ ${saCompletedToday} اليوم`) : (isEn ? 'All clear ✓' : 'لا توجد ✓'))
-    : (isEn ? `0/1 today (${attentionCount} due)` : `0/١ اليوم (${attentionCount} معلقة)`);
+    : (isEn ? `${saCompletedToday}/${saRequired} today (${attentionCount} due)` : `${saCompletedToday}/${saRequired} اليوم (${attentionCount} معلقة)`);
   const attentionArrow = isEn ? 'Open Special Care →' : 'فتح العناية الخاصة ←';
   const attentionFlag = saDoneToday
     ? '<span class="task-flag" style="background:#dcfce7; color:#15803d; border-color:#bbf7d0;">✓</span>'
     : `<span class="task-flag" style="background:#fef3c7; color:#92400e; border-color:#fcd34d;">⚠️ ${attentionCount}</span>`;
-  const attentionPct = saDoneToday ? 100 : 0;
+  const attentionPct = saDoneToday ? 100 : (saRequired > 0 ? Math.min(99, Math.round((saCompletedToday / saRequired) * 100)) : 0);
 
   const attentionCardHtml = `
     <a href="attention.html" data-category="daily" class="task-card is-bento task-amber ${saDoneToday ? 'is-completed' : ''} ${!saDoneToday && attentionCount > 0 ? 'is-attention-urgent' : ''}">
@@ -2361,10 +2381,10 @@ function renderDashboardUI() {
       <p class="task-sub">${esc(attentionSub)}</p>
       <div class="task-range">
         <span>${esc(attentionStatus)}</span>
-        <span class="task-status ${saDoneToday ? 'done' : ''}">${saDoneToday ? (isEn ? 'Done' : 'مكتمل') : (isEn ? '1 page min' : 'مطلوب ١')}</span>
+        <span class="task-status ${saDoneToday ? 'done' : ''}">${saDoneToday ? (isEn ? 'Done' : 'مكتمل') : (isEn ? `${saRequired} page${saRequired > 1 ? 's' : ''} min` : `مطلوب ${saRequired}`)}</span>
       </div>
       <div class="progress-wrap">
-        <div class="progress-header"><span>${isEn ? 'Daily Target (1+)' : 'واجب اليوم (١+)'}</span><span>${saActiveDaily ? `${Math.min(1, saCompletedToday)}/1 (${attentionCount} ${isEn ? 'queue' : 'في القائمة'})` : (isEn ? 'Empty' : 'فارغة')}</span></div>
+        <div class="progress-header"><span>${isEn ? `Daily Target (${saRequired}+)` : `واجب اليوم (${saRequired}+)`}</span><span>${saActiveDaily ? `${Math.min(saRequired, saCompletedToday)}/${saRequired} (${attentionCount} ${isEn ? 'queue' : 'في القائمة'})` : (isEn ? 'Empty' : 'فارغة')}</span></div>
         <div class="progress-bar"><div class="progress-fill fill-amber" style="width:${attentionPct}%"></div></div>
       </div>
       <span class="task-arrow">${esc(attentionArrow)}</span>
@@ -2446,6 +2466,7 @@ async function initDedicatedTaskPage(taskType) {
 
 function renderPrayerPlan(taskType, task, activePage) {
   if (taskType !== 'MURAJAAH') return '';
+  if (sharedState && sharedState.ramadanMode) return '';
 
   const sessions = buildPrayerSessions(task, task.completed_pages || []);
   if (!sessions.length) return '';
@@ -2583,6 +2604,14 @@ function getTaskDeadlineChipHtml(taskType, isAllDone) {
     return `<span class="compact-deadline-chip">⏰ ${isEn ? `${lock.targetLabel} (${cd})` : `${lock.targetLabel} • متبقي ${cd}`}</span>`;
   }
   if (taskType === 'MURAJAAH') {
+    if (sharedState && sharedState.ramadanMode) {
+      const lock = AntiProcrastination.getLockState('RAMADAN_MURAJAAH');
+      if (lock.isLocked) {
+        return `<span class="compact-deadline-chip is-locked">🔒 ${isEn ? 'Closed (4:00 PM)' : 'مقفلة (4:00 م)'}</span>`;
+      }
+      const cd = AntiProcrastination.formatCountdown(lock.minsRemaining);
+      return `<span class="compact-deadline-chip">🌙 ${isEn ? `Ends 4:00 PM (${cd})` : `تنتهي 4:00 م • متبقي ${cd}`}</span>`;
+    }
     for (const slotKey of ['fajr', 'dhuhr', 'asr']) {
       const lock = AntiProcrastination.getLockState(slotKey);
       if (!lock.isLocked) {
@@ -2600,9 +2629,12 @@ function getTaskDeadlineChipHtml(taskType, isAllDone) {
 
 function renderMurajaahHeader({ taskType = 'MURAJAAH', taskTitle, completedCount, totalPages, percent, isAllDone, fillClass }) {
   const isMurajaah = taskType === 'MURAJAAH';
+  const isRamadanMurajaah = isMurajaah && Boolean(sharedState && sharedState.ramadanMode);
   const isEn = window.I18N && window.I18N.lang === 'en';
   const headMeta = isMurajaah
-    ? (window.I18N ? I18N.t('murajaah_head_meta', { pages: totalPages }) : `${totalPages} صفحة · خطة الصلوات الخمس`)
+    ? (isRamadanMurajaah
+      ? (isEn ? `${totalPages} pages · Ramadan schedule (6 breaks, ends 4:00 PM)` : `${totalPages} صفحة · نظام رمضان (٦ استراحات، ينتهي 4:00 م)`)
+      : (window.I18N ? I18N.t('murajaah_head_meta', { pages: totalPages }) : `${totalPages} صفحة · خطة الصلوات الخمس`))
     : (isEn ? `${totalPages} linked pages · Due 11:30 AM` : `${totalPages} صفحة · نافذة الربط المستمرة`);
   const planBtn = window.I18N ? I18N.t('murajaah_plan_button') : 'الخطة';
   const allPagesBtn = window.I18N ? I18N.t('murajaah_all_pages_button') : 'كل الصفحات';
@@ -2624,7 +2656,7 @@ function renderMurajaahHeader({ taskType = 'MURAJAAH', taskTitle, completedCount
             <strong>${percent}%</strong>
           </div>
           <div class="murajaah-head-actions">
-            ${isMurajaah ? `<button type="button" id="btn-open-plan" class="btn btn-ghost murajaah-head-btn" title="${esc(planBtn)}">${esc(planBtn)}</button>` : ''}
+            ${(isMurajaah && !isRamadanMurajaah) ? `<button type="button" id="btn-open-plan" class="btn btn-ghost murajaah-head-btn" title="${esc(planBtn)}">${esc(planBtn)}</button>` : ''}
             <button type="button" id="btn-open-all-pages" class="btn btn-ghost murajaah-head-btn" title="${esc(allPagesBtn)}">${esc(allPagesBtn)}</button>
           </div>
         </div>
@@ -2694,6 +2726,100 @@ function renderSessionRail(activePage, sessions) {
   }).join('');
 
   return `<div class="session-rail" id="session-rail" aria-label="${esc(aria)}">${pills}</div>`;
+}
+
+let ramadanBreakTickerId = null;
+
+function getRamadanBreakState(task) {
+  if (!sharedState || !sharedState.ramadanMode || !task || task.task_type !== 'MURAJAAH') {
+    return {
+      active: false,
+      inBreak: false,
+      remainingSec: 0,
+      breaksUsed: 0,
+      totalBreaks: 6,
+      nextBreakAt: null,
+      breakUntilMs: 0,
+    };
+  }
+  const rb = task.ramadan_break || null;
+  const breakUntilMs = rb && rb.break_until ? Date.parse(rb.break_until) : 0;
+  const remainingSec = breakUntilMs > Date.now()
+    ? Math.max(0, Math.ceil((breakUntilMs - Date.now()) / 1000))
+    : 0;
+  return {
+    active: true,
+    inBreak: remainingSec > 0,
+    remainingSec,
+    breaksUsed: rb ? Number(rb.breaks_used || 0) : 0,
+    totalBreaks: rb ? Number(rb.total_breaks || 6) : 6,
+    nextBreakAt: rb && rb.next_break_at_completed != null ? Number(rb.next_break_at_completed) : null,
+    breakUntilMs,
+  };
+}
+
+function formatBreakTimer(totalSec) {
+  const s = Math.max(0, Math.floor(totalSec));
+  const m = Math.floor(s / 60);
+  const rem = s % 60;
+  return `${String(m).padStart(2, '0')}:${String(rem).padStart(2, '0')}`;
+}
+
+function renderRamadanBreakBanner(task, breakState) {
+  if (!breakState || !breakState.active) return '';
+  const isEn = window.I18N && window.I18N.lang === 'en';
+  const doneCount = Number(task.completed_count || 0);
+  if (breakState.inBreak) {
+    const timerStr = formatBreakTimer(breakState.remainingSec);
+    return `
+      <div class="ramadan-break-banner is-active" id="ramadan-break-banner" role="status">
+        <div class="ramadan-break-icon" aria-hidden="true">☕🌙</div>
+        <div class="ramadan-break-copy">
+          <strong>${esc(isEn ? `Break Time (${breakState.breaksUsed}/${breakState.totalBreaks})` : `استراحة المراجعة (${breakState.breaksUsed}/${breakState.totalBreaks})`)}</strong>
+          <span>${esc(isEn
+            ? 'Remaining pages are paused until this 45-minute break ends. The timer continues even if you close or refresh the app.'
+            : 'الصفحات المتبقية مقفلة مؤقتاً حتى انتهاء الاستراحة (٤٥ دقيقة). المؤقت مستمر حتى لو أغلقت التطبيق أو حدّثته.')}</span>
+        </div>
+        <div class="ramadan-break-timer" id="ramadan-break-timer">${esc(timerStr)}</div>
+      </div>`;
+  }
+  const pagesToNext = breakState.nextBreakAt !== null ? Math.max(0, breakState.nextBreakAt - doneCount) : 0;
+  const infoText = breakState.nextBreakAt !== null && pagesToNext > 0
+    ? (isEn
+      ? `Breaks: ${breakState.breaksUsed}/${breakState.totalBreaks} · Next 45m break after ${pagesToNext} page${pagesToNext === 1 ? '' : 's'}`
+      : `الاستراحات: ${breakState.breaksUsed}/${breakState.totalBreaks} · الاستراحة القادمة (٤٥ د) بعد ${pagesToNext} صفحة`)
+    : (isEn
+      ? `Breaks: ${breakState.breaksUsed}/${breakState.totalBreaks} · Ends strictly at 4:00 PM`
+      : `الاستراحات: ${breakState.breaksUsed}/${breakState.totalBreaks} · تنتهي المراجعة 4:00 م تماماً`);
+  return `
+    <div class="ramadan-break-banner is-info" id="ramadan-break-banner">
+      <span aria-hidden="true">🌙</span>
+      <span>${esc(infoText)}</span>
+    </div>`;
+}
+
+function startRamadanBreakTicker(task) {
+  if (ramadanBreakTickerId) {
+    clearInterval(ramadanBreakTickerId);
+    ramadanBreakTickerId = null;
+  }
+  const st = getRamadanBreakState(task);
+  if (!st.inBreak) return;
+
+  ramadanBreakTickerId = setInterval(() => {
+    const cur = getRamadanBreakState(task);
+    const timerEl = document.getElementById('ramadan-break-timer');
+    const stageTimerEl = document.getElementById('ramadan-stage-break-timer');
+    if (!cur.inBreak) {
+      clearInterval(ramadanBreakTickerId);
+      ramadanBreakTickerId = null;
+      renderTaskPage('MURAJAAH');
+      return;
+    }
+    const formatted = formatBreakTimer(cur.remainingSec);
+    if (timerEl) timerEl.textContent = formatted;
+    if (stageTimerEl) stageTimerEl.textContent = formatted;
+  }, 1000);
 }
 
 function renderMurajaahSessionPages(session) {
@@ -2790,6 +2916,14 @@ function selectTaskPage(taskType, page, isDone, shouldScroll = true) {
         : `🔒 هذا الورد (${lock.name}) فات وقته ومقفل لليوم ولا يمكن دخوله.`, true);
       return;
     }
+  }
+  const breakState = getRamadanBreakState(taskForLock);
+  if (breakState.inBreak && !isDone) {
+    const tStr = formatBreakTimer(breakState.remainingSec);
+    showToast(window.I18N && window.I18N.lang === 'en'
+      ? `☕ Break in progress (${tStr} left). Remaining pages unlock when the break ends.`
+      : `☕ أنت في فترة استراحة (متبقي ${tStr}). ستُفتح الصفحات المتبقية بعد انتهاء الاستراحة.`, true);
+    return;
   }
   if (typeof PageAuditor !== 'undefined' && PageAuditor.cleanupRecording) {
     PageAuditor.cleanupRecording(true);
@@ -3029,9 +3163,12 @@ function renderTaskPage(taskType) {
   const prayerPlanHtml = renderPrayerPlan(taskType, task, activePage);
 
   const isMurajaah = taskType === 'MURAJAAH';
+  const isRamadanMurajaah = isMurajaah && Boolean(sharedState && sharedState.ramadanMode);
   const isRabt = taskType === 'RABT';
   const isCompactTask = isMurajaah || isRabt;
-  const usesPrayerPlan = isMurajaah;
+  const usesPrayerPlan = isMurajaah && !isRamadanMurajaah;
+  const ramadanBreakState = isRamadanMurajaah ? getRamadanBreakState(task) : null;
+  const ramadanBreakHtml = isRamadanMurajaah ? renderRamadanBreakBanner(task, ramadanBreakState) : '';
   const prayerSessions = usesPrayerPlan ? buildPrayerSessions(task, completedList) : [];
   const activeSession = usesPrayerPlan
     ? (prayerSessions.find((s) => !s.isEmpty && activePage >= s.start && activePage <= s.end)
@@ -3068,16 +3205,31 @@ function renderTaskPage(taskType) {
   const rolloverNotice = rolloverNoticeHtml(task);
 
   const pageHtml = isMurajaah
-    ? `
-      ${rolloverNotice}
-      ${headerHtml}
-      ${renderSessionRail(activePage, prayerSessions)}
-      ${renderMurajaahSessionPages(activeSession)}
-      <div class="murajaah-plan-main">${prayerPlanHtml}</div>
-      <div class="recitation-stage is-compact" id="recitation-stage"></div>
-      ${renderMurajaahPlanSheet(prayerPlanHtml)}
-      ${renderMurajaahPagesSheet(chipsHint)}
-    `
+    ? (isRamadanMurajaah
+      ? `
+        ${rolloverNotice}
+        ${headerHtml}
+        ${ramadanBreakHtml}
+        <div class="session-pages" id="session-pages">
+          <div class="session-pages-head">
+            <span class="session-pages-title">🌙 ${esc(window.I18N && window.I18N.lang === 'en' ? 'Ramadan Muraja\'ah Pages' : 'صفحات مراجعة رمضان')}</span>
+            <span class="session-pages-count">${completedCount} / ${totalPages}</span>
+          </div>
+          <div class="session-subgroups" id="task-page-chips"></div>
+        </div>
+        <div class="recitation-stage is-compact" id="recitation-stage"></div>
+        ${renderMurajaahPagesSheet(chipsHint)}
+      `
+      : `
+        ${rolloverNotice}
+        ${headerHtml}
+        ${renderSessionRail(activePage, prayerSessions)}
+        ${renderMurajaahSessionPages(activeSession)}
+        <div class="murajaah-plan-main">${prayerPlanHtml}</div>
+        <div class="recitation-stage is-compact" id="recitation-stage"></div>
+        ${renderMurajaahPlanSheet(prayerPlanHtml)}
+        ${renderMurajaahPagesSheet(chipsHint)}
+      `)
     : (isRabt
       ? `
         ${rolloverNotice}
@@ -3160,30 +3312,59 @@ function renderTaskPage(taskType) {
   }
 }
 
+function getStrongPageMeta(page) {
+  const map = (sharedState && sharedState.strongPages) ? sharedState.strongPages : {};
+  const entry = map[String(page)] || map[Number(page)] || null;
+  if (!entry) return { consecutive_passes: 0, is_starred: false };
+  return {
+    consecutive_passes: Number(entry.consecutive_passes) || 0,
+    is_starred: Boolean(entry.is_starred),
+  };
+}
+
 function renderChipsList(taskType, task, activePage, activeSession) {
   const completedList = task.completed_pages || [];
   const attentionSet = new Set(((task && task.attention_pages) || []).map(Number));
+  const isRamadanMurajaah = taskType === 'MURAJAAH' && Boolean(sharedState && sharedState.ramadanMode);
+  const ramadanBreakState = isRamadanMurajaah ? getRamadanBreakState(task) : null;
 
   const buildChip = (p) => {
     const isAttention = attentionSet.has(p);
     const isDone = !isAttention && completedList.includes(p);
     const isActive = p === activePage;
     const mistakeCount = sharedState.badges[p] || 0;
+    const strongMeta = !isAttention ? getStrongPageMeta(p) : { consecutive_passes: 0, is_starred: false };
     const lock = (typeof AntiProcrastination !== 'undefined' && !isAttention)
       ? AntiProcrastination.checkPageLock(taskType, p, task)
       : { isLocked: false };
+    const isBreakLocked = !isAttention && !isDone && Boolean(ramadanBreakState && ramadanBreakState.inBreak);
+    const chipLocked = lock.isLocked || isBreakLocked;
 
-    const lockClass = lock.isLocked ? 'is-locked' : '';
+    const lockClass = chipLocked ? 'is-locked' : '';
     const attentionClass = isAttention ? 'is-attention' : '';
+    const starredClass = strongMeta.is_starred ? 'is-starred' : '';
+    const isEnChip = window.I18N && window.I18N.lang === 'en';
     const lockTitle = isAttention
       ? ` title="📌 صفحة في العناية الخاصة — لا تُسمّع هنا حتى تُتقن"`
-      : (lock.isLocked ? ` title="🔒 فات موعد هذا الورد (${lock.name}) لليوم"` : '');
+      : (isBreakLocked
+        ? ` title="${esc(isEnChip ? '☕ Locked during 45-minute break' : '☕ مقفلة أثناء الاستراحة (٤٥ دقيقة)')}"`
+        : (lock.isLocked
+          ? ` title="🔒 فات موعد هذا الورد (${lock.name}) لليوم"`
+          : (strongMeta.is_starred
+            ? ` title="${isEnChip ? '⭐ Strong Hifz — recording optional' : '⭐ صفحة متقنة — التسجيل اختياري'}"`
+            : (strongMeta.consecutive_passes > 0
+              ? ` title="${isEnChip ? `First-try pass streak: ${strongMeta.consecutive_passes}/3` : `سلسلة النجاح من أول تسجيل: ${strongMeta.consecutive_passes}/3`}"`
+              : ''))));
     const lockBadge = isAttention
       ? '<span class="attention-chip-badge" aria-hidden="true">📌</span>'
-      : (lock.isLocked ? '<span style="font-size:0.65rem; margin-left:2px;">🔒</span>' : '');
+      : (isBreakLocked
+        ? '<span style="font-size:0.65rem; margin-left:2px;">☕</span>'
+        : (lock.isLocked
+          ? '<span style="font-size:0.65rem; margin-left:2px;">🔒</span>'
+          : (strongMeta.is_starred ? '<span class="strong-chip-star" aria-hidden="true">⭐</span>' : '')));
 
     return `
-      <button type="button" class="page-chip ${isActive ? 'active' : ''} ${isDone ? 'is-done' : ''} ${lockClass} ${attentionClass}" data-page="${p}" data-locked="${lock.isLocked ? '1' : '0'}" data-attention="${isAttention ? '1' : '0'}"${lockTitle}>
+      <button type="button" class="page-chip ${isActive ? 'active' : ''} ${isDone ? 'is-done' : ''} ${lockClass} ${attentionClass} ${starredClass}" data-page="${p}" data-locked="${lock.isLocked ? '1' : '0'}" data-break-locked="${isBreakLocked ? '1' : '0'}" data-attention="${isAttention ? '1' : '0'}"${lockTitle}>
         ${lockBadge}${p}
         ${mistakeCount > 0 ? `<span class="mistake-badge">${mistakeCount}</span>` : ''}
       </button>`;
@@ -3197,6 +3378,14 @@ function renderChipsList(taskType, task, activePage, activeSession) {
         if (!Number.isFinite(pageNum)) return;
         if (btn.dataset.attention === '1') {
           selectTaskPage(taskType, pageNum, false, taskType === 'MURAJAAH' || taskType === 'RABT');
+          return;
+        }
+        if (btn.dataset.breakLocked === '1') {
+          const st = getRamadanBreakState(task);
+          const tStr = formatBreakTimer(st.remainingSec);
+          showToast(window.I18N && window.I18N.lang === 'en'
+            ? `☕ Break in progress (${tStr} left). Remaining pages unlock when the break ends.`
+            : `☕ أنت في فترة استراحة (متبقي ${tStr}). ستُفتح الصفحات المتبقية بعد انتهاء الاستراحة.`, true);
           return;
         }
         if (btn.dataset.locked === '1') {
@@ -3218,7 +3407,13 @@ function renderChipsList(taskType, task, activePage, activeSession) {
   if (chipsWrap) {
     let html = '';
     if (taskType === 'MURAJAAH') {
-      if (activeSession && !activeSession.isEmpty) {
+      if (isRamadanMurajaah) {
+        let chips = '';
+        for (let p = task.start_page; p <= task.end_page; p++) {
+          chips += buildChip(p);
+        }
+        html = `<div class="page-chips page-chips-strip">${chips}</div>`;
+      } else if (activeSession && !activeSession.isEmpty) {
         if (activeSession.total > 1 && activeSession.afterCount > 0) {
           const beforeLabel = window.I18N ? I18N.t('session_part_before') : 'قبل الصلاة';
           const afterLabel = window.I18N ? I18N.t('session_part_after') : 'بعد الصلاة';
@@ -3271,6 +3466,9 @@ function renderChipsList(taskType, task, activePage, activeSession) {
       allWrap.innerHTML = html;
       bindChips(allWrap);
     }
+  }
+  if (isRamadanMurajaah) {
+    startRamadanBreakTicker(task);
   }
 }
 
@@ -4487,14 +4685,27 @@ const PageAuditor = {
           📖 ${esc(t('page_reveal_without_record', 'كشف نص الصفحة مباشرة بدون تسجيل'))}
         </button>`;
 
+      const strongMeta = getStrongPageMeta(page);
+      const strongBadgeHtml = strongMeta.is_starred
+        ? `<span class="studio-strong-pill">⭐ ${esc(isEn ? 'Strong Hifz (Recording Optional)' : 'صفحة متقنة (التسجيل اختياري)')}</span>`
+        : (strongMeta.consecutive_passes > 0
+          ? `<span class="studio-streak-pill">⭐ ${strongMeta.consecutive_passes}/3</span>`
+          : '');
+
       return StudioRecorderUI.renderIdleConsole({
-        topPillsHtml: `${attBadge}<span class="studio-page-pill">${pagePillText}</span>`,
-        title: isEn ? 'Recite Page from Memory' : 'تسميع الصفحة غيباً',
-        hint: this.hasTimeLimit(taskType)
+        topPillsHtml: `${strongBadgeHtml}${attBadge}<span class="studio-page-pill">${pagePillText}</span>`,
+        title: strongMeta.is_starred
+          ? (isEn ? 'Strong Page — Recording Optional ⭐' : 'صفحة متقنة — التسجيل اختياري ⭐')
+          : (isEn ? 'Recite Page from Memory' : 'تسميع الصفحة غيباً'),
+        hint: strongMeta.is_starred
           ? (isEn
-              ? 'Recite from memory (max 02:15 per attempt), then compare with the Mushaf.'
-              : 'سمّع من حفظك (الحد الأقصى ٠٢:١٥ للمحاولة) ثم طابق تلاوتك مع المصحف.')
-          : t('rabt_recorder_idle_hint', 'سمّع من حفظك ثم أوقف التسجيل لمطابقة تلاوتك مع المصحف الذكي.'),
+              ? 'You passed this page on the 1st recording for 3 consecutive cycles. You can tap Done directly or record if you wish.'
+              : 'أتممت هذه الصفحة من أول تسجيل في ٣ دورات متتالية. يمكنك الضغط على إتمام مباشرة أو التسجيل للمراجعة.')
+          : (this.hasTimeLimit(taskType)
+            ? (isEn
+                ? 'Recite from memory (max 02:15 per attempt), then compare with the Mushaf.'
+                : 'سمّع من حفظك (الحد الأقصى ٠٢:١٥ للمحاولة) ثم طابق تلاوتك مع المصحف.')
+            : t('rabt_recorder_idle_hint', 'سمّع من حفظك ثم أوقف التسجيل لمطابقة تلاوتك مع المصحف الذكي.')),
         startBtnHtml: recordBtnHtml,
         revealBtnHtml,
       });
@@ -4735,6 +4946,22 @@ function renderActivePageStage(taskType, task, activePage) {
     : { isLocked: false, isGrace: false };
 
   const isRabtOrMurajaah = taskType === 'RABT' || taskType === 'MURAJAAH';
+  const ramadanBreakState = getRamadanBreakState(task);
+  if (ramadanBreakState.inBreak && !isPageDone) {
+    const isEnBrk = window.I18N && window.I18N.lang === 'en';
+    const tStr = formatBreakTimer(ramadanBreakState.remainingSec);
+    stage.innerHTML = `
+      <div class="ramadan-break-stage-card">
+        <div class="ramadan-break-stage-icon" aria-hidden="true">☕🌙</div>
+        <h3>${esc(isEnBrk ? `Break Time (${ramadanBreakState.breaksUsed}/${ramadanBreakState.totalBreaks})` : `وقت الاستراحة (${ramadanBreakState.breaksUsed}/${ramadanBreakState.totalBreaks})`)}</h3>
+        <p>${esc(isEnBrk
+          ? 'Rest and refresh! Remaining pages are locked until the 45-minute break finishes.'
+          : 'ارتَح قليلاً ثم واصل المراجعة! الصفحات المتبقية مقفلة حتى انتهاء مدة الاستراحة (٤٥ دقيقة).')}</p>
+        <div class="ramadan-break-stage-timer" id="ramadan-stage-break-timer">${esc(tStr)}</div>
+        <p class="hint">${esc(isEnBrk ? 'This timer keeps running even if you refresh or close the app.' : 'المؤقت يستمر في العمل حتى لو أغلقت التطبيق أو قمت بتحديث الصفحة.')}</p>
+      </div>`;
+    return;
+  }
   let auditorHtml = '';
   if (isRabtOrMurajaah) {
     PageAuditor.syncPage(taskType, activePage, isPageDone);
@@ -4742,11 +4969,18 @@ function renderActivePageStage(taskType, task, activePage) {
   }
 
   const pageTitle = window.I18N ? I18N.t('stage_page_label', { page: activePage }) : `📖 صفحة ${activePage}`;
-  const statusPill = isPageDone
+  const isEnStage = window.I18N && window.I18N.lang === 'en';
+  const strongStageMeta = isRabtOrMurajaah ? getStrongPageMeta(activePage) : { consecutive_passes: 0, is_starred: false };
+  const strongStagePill = strongStageMeta.is_starred
+    ? `<span class="strong-star-pill" title="${esc(isEnStage ? 'Strong Hifz — recording optional' : 'صفحة متقنة — التسجيل اختياري')}">⭐ ${isEnStage ? 'Strong' : 'متقنة'}</span>`
+    : (strongStageMeta.consecutive_passes > 0
+      ? `<span class="strong-streak-pill" title="${esc(isEnStage ? '1st-try pass streak' : 'سلسلة النجاح من أول تسجيل')}">⭐ ${strongStageMeta.consecutive_passes}/3</span>`
+      : '');
+  const statusPill = (isPageDone
     ? `<span class="task-status done">${window.I18N ? I18N.t('stage_page_recited') : '✓ تمت تلاوتها'}</span>`
-    : `<span class="task-status">${window.I18N ? I18N.t('stage_page_pending') : 'بانتظار التلاوة'}</span>`;
+    : `<span class="task-status">${window.I18N ? I18N.t('stage_page_pending') : 'بانتظار التلاوة'}</span>`) + strongStagePill;
   const isMurajaah = taskType === 'MURAJAAH';
-  const prayerSessions = isMurajaah
+  const prayerSessions = isMurajaah && !(sharedState && sharedState.ramadanMode)
     ? buildPrayerSessions(task, completedList)
     : [];
   const activePrayer = prayerSessions.find((s) => !s.isEmpty && activePage >= s.start && activePage <= s.end) || null;
@@ -4968,12 +5202,25 @@ function renderActivePageStage(taskType, task, activePage) {
   if (completeBtn) {
     completeBtn.addEventListener('click', async () => {
       completeBtn.disabled = true;
+      let recordingAttempts = 0;
+      if (isRabtOrMurajaah && typeof PageAuditor !== 'undefined') {
+        const att = PageAuditor.getAttempts(taskType, activePage);
+        const hasRecordedThisPage = Boolean(PageAuditor.recordedAudioUrl && PageAuditor.currentPage === activePage);
+        if (att >= 2) {
+          recordingAttempts = att;
+        } else if (hasRecordedThisPage && att === 1) {
+          recordingAttempts = 1;
+        } else if (att >= 1) {
+          recordingAttempts = att;
+        }
+      }
       try {
         const res = await API.call('tasks/update_progress.php', {
           method: 'POST',
           body: {
             task_type: taskType,
             completed_page: activePage,
+            recording_attempts: recordingAttempts,
             client_time: AntiProcrastination.getLocalIsoString(),
           },
           redirectOn401: true,
@@ -4985,6 +5232,15 @@ function renderActivePageStage(taskType, task, activePage) {
         } else {
           AudioEngine.playSuccess();
           showToast(window.I18N ? I18N.t('page_completed_toast', { page: activePage }) : `تم تسجيل إتمام صفحة ${activePage} بنجاح ✓`);
+        }
+
+        if (res.strong_page && res.strong_page.just_starred) {
+          setTimeout(() => {
+            AudioEngine.playCelebration();
+            showToast(window.I18N
+              ? I18N.t('strong_page_just_starred', { page: activePage })
+              : `⭐ مبارك! أتممت صفحة ${activePage} من أول تسجيل ٣ دورات متتالية، وأصبحت صفحة قوية لا يشترط تسجيلها!`);
+          }, 900);
         }
 
         if (res.recovery && res.recovery.just_redeemed) {
@@ -5375,6 +5631,147 @@ function formatPageVerseSummary(pageNumber, isEnglish = false) {
       : (isEnglish ? `vv. ${sec.fromAyah}–${sec.toAyah}` : `الآيات ${sec.fromAyah}–${sec.toAyah}`);
     return `${prefix} (${range})`;
   }).join(isEnglish ? ' • ' : '، ');
+}
+
+// Ayah Al-Dayn (2:282, Page 48) split into 15 Mushaf waqf (مواقف) segments
+// with exact Mishary Alafasy recitation timestamps (in seconds).
+const AYAH_AL_DAYN_MAWAQIF = [
+  { startSec: 0.00, endSec: 16.45, text: 'يَٰٓأَيُّهَا ٱلَّذِينَ ءَامَنُوٓا۟ إِذَا تَدَايَنتُم بِدَيْنٍ إِلَىٰٓ أَجَلٍۢ مُّسَمًّۭى فَٱكْتُبُوهُ ۚ' },
+  { startSec: 16.46, endSec: 21.43, text: 'وَلْيَكْتُب بَّيْنَكُمْ كَاتِبٌۢ بِٱلْعَدْلِ ۚ' },
+  { startSec: 21.45, endSec: 29.32, text: 'وَلَا يَأْبَ كَاتِبٌ أَن يَكْتُبَ كَمَا عَلَّمَهُ ٱللَّهُ ۚ' },
+  { startSec: 29.32, endSec: 39.31, text: 'فَلْيَكْتُبْ وَلْيُمْلِلِ ٱلَّذِى عَلَيْهِ ٱلْحَقُّ وَلْيَتَّقِ ٱللَّهَ رَبَّهُۥ وَلَا يَبْخَسْ مِنْهُ شَيْـًۭٔا ۚ' },
+  { startSec: 39.34, endSec: 51.98, text: 'فَإِن كَانَ ٱلَّذِى عَلَيْهِ ٱلْحَقُّ سَفِيهًا أَوْ ضَعِيفًا أَوْ لَا يَسْتَطِيعُ أَن يُمِلَّ هُوَ فَلْيُمْلِلْ وَلِيُّهُۥ بِٱلْعَدْلِ ۚ' },
+  { startSec: 51.98, endSec: 56.63, text: 'وَٱسْتَشْهِدُوا۟ شَهِيدَيْنِ مِن رِّجَالِكُمْ ۖ' },
+  { startSec: 56.66, endSec: 73.64, text: 'فَإِن لَّمْ يَكُونَا رَجُلَيْنِ فَرَجُلٌۭ وَٱمْرَأَتَانِ مِمَّن تَرْضَوْنَ مِنَ ٱلشُّهَدَآءِ أَن تَضِلَّ إِحْدَىٰهُمَا فَتُذَكِّرَ إِحْدَىٰهُمَا ٱلْأُخْرَىٰ ۚ' },
+  { startSec: 73.64, endSec: 78.63, text: 'وَلَا يَأْبَ ٱلشُّهَدَآءُ إِذَا مَا دُعُوا۟ ۚ' },
+  { startSec: 78.63, endSec: 88.69, text: 'وَلَا تَسْـَٔمُوٓا۟ أَن تَكْتُبُوهُ صَغِيرًا أَوْ كَبِيرًا إِلَىٰٓ أَجَلِهِۦ ۚ' },
+  { startSec: 88.72, endSec: 98.39, text: 'ذَٰلِكُمْ أَقْسَطُ عِندَ ٱللَّهِ وَأَقْوَمُ لِلشَّهَٰدَةِ وَأَدْنَىٰٓ أَلَّا تَرْتَابُوٓا۟ ۖ' },
+  { startSec: 98.39, endSec: 113.03, text: 'إِلَّآ أَن تَكُونَ تِجَٰرَةً حَاضِرَةًۭ تُدِيرُونَهَا بَيْنَكُمْ فَلَيْسَ عَلَيْكُمْ جُنَاحٌ أَلَّا تَكْتُبُوهَا ۗ' },
+  { startSec: 113.05, endSec: 118.30, text: 'وَأَشْهِدُوٓا۟ إِذَا تَبَايَعْتُمْ ۚ' },
+  { startSec: 118.31, endSec: 126.64, text: 'وَلَا يُضَآرَّ كَاتِبٌۭ وَلَا شَهِيدٌۭ ۚ' },
+  { startSec: 126.64, endSec: 132.87, text: 'وَإِن تَفْعَلُوا۟ فَإِنَّهُۥ فُسُوقٌۢ بِكُمْ ۗ' },
+  { startSec: 132.90, endSec: 144.69, text: 'وَٱتَّقُوا۟ ٱللَّهَ ۖ وَيُعَلِّمُكُمُ ٱللَّهُ ۗ وَٱللَّهُ بِكُلِّ شَىْءٍ عَلِيمٌۭ' },
+];
+
+function expandAyahSegments(surah, ayah, fullText, page, surahName, extra = {}) {
+  if (Number(surah) === 2 && Number(ayah) === 282) {
+    const total = AYAH_AL_DAYN_MAWAQIF.length;
+    return AYAH_AL_DAYN_MAWAQIF.map((seg, idx) => ({
+      page,
+      surah: 2,
+      ayah: 282,
+      segmentIndex: idx + 1,
+      segmentTotal: total,
+      surahName,
+      text: seg.text,
+      key: `2:282#${idx + 1}`,
+      audioStartSec: seg.startSec,
+      audioEndSec: seg.endSec,
+      isWaqfSegment: true,
+      ...extra,
+    }));
+  }
+  return [{
+    page,
+    surah: Number(surah),
+    ayah: Number(ayah),
+    surahName,
+    text: fullText,
+    key: `${surah}:${ayah}`,
+    ...extra,
+  }];
+}
+
+function formatWaqfArabicLabel(verse, formatNumFn, compact = false) {
+  const fmt = typeof formatNumFn === 'function' ? formatNumFn : (n) => String(n);
+  if (verse && verse.isWaqfSegment) {
+    if (compact) {
+      return `${verse.surahName} ${fmt(verse.ayah)} (${fmt(verse.segmentIndex)}/${fmt(verse.segmentTotal)})`;
+    }
+    return `آية ${fmt(verse.ayah)} (موقف ${fmt(verse.segmentIndex)}/${fmt(verse.segmentTotal)})`;
+  }
+  return compact
+    ? `${verse.surahName} ${fmt(verse.ayah)}`
+    : `آية ${fmt(verse.ayah)}`;
+}
+
+function stopQuranAudioSegment(audio) {
+  if (audio && typeof audio._segCleanup === 'function') {
+    audio._segCleanup();
+    audio._segCleanup = null;
+  }
+}
+
+function playQuranAudioSegment(audio, src, startSec, endSec, onEnded, onError) {
+  if (!audio) return;
+  stopQuranAudioSegment(audio);
+
+  const hasRange = Number.isFinite(startSec) && Number.isFinite(endSec) && endSec > startSec;
+  if (!hasRange) {
+    audio.onended = onEnded || null;
+    audio.onerror = onError || null;
+    if (audio.src !== src) audio.src = src;
+    try {
+      const p = audio.play();
+      if (p && typeof p.catch === 'function') p.catch(() => { if (onError) onError(); });
+    } catch (e) {
+      if (onError) onError();
+    }
+    return;
+  }
+
+  let finished = false;
+  const cleanup = () => {
+    audio.removeEventListener('timeupdate', onTimeUpdate);
+    audio.removeEventListener('loadedmetadata', onLoadedMeta);
+    audio.removeEventListener('ended', onNativeEnded);
+    audio.removeEventListener('error', onNativeError);
+    if (audio._segCleanup === cleanup) audio._segCleanup = null;
+  };
+  const finish = (isErr = false) => {
+    if (finished) return;
+    finished = true;
+    cleanup();
+    try { audio.pause(); } catch (e) {}
+    if (isErr) {
+      if (onError) onError();
+    } else if (onEnded) {
+      onEnded();
+    }
+  };
+  const onTimeUpdate = () => {
+    if (!finished && audio.currentTime >= endSec - 0.04) {
+      finish(false);
+    }
+  };
+  const seekAndPlay = () => {
+    if (finished) return;
+    try { audio.currentTime = startSec; } catch (e) {}
+    try {
+      const p = audio.play();
+      if (p && typeof p.catch === 'function') p.catch(() => finish(true));
+    } catch (e) {
+      finish(true);
+    }
+  };
+  const onLoadedMeta = () => seekAndPlay();
+  const onNativeEnded = () => finish(false);
+  const onNativeError = () => finish(true);
+
+  audio._segCleanup = cleanup;
+  audio.onended = null;
+  audio.onerror = null;
+  audio.addEventListener('timeupdate', onTimeUpdate);
+  audio.addEventListener('ended', onNativeEnded);
+  audio.addEventListener('error', onNativeError);
+
+  const sameSrc = audio.src === src || (audio.currentSrc && audio.currentSrc === src);
+  if (sameSrc && audio.readyState >= 1) {
+    seekAndPlay();
+  } else {
+    audio.addEventListener('loadedmetadata', onLoadedMeta, { once: true });
+    audio.src = src;
+  }
 }
 
 let modalShowAllAyahs = false;

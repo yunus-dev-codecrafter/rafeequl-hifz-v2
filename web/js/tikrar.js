@@ -207,15 +207,25 @@
       sections.forEach((section) => {
         for (let ayah = Number(section.fromAyah); ayah <= Number(section.toAyah); ayah++) {
           const sId = Number(section.surahId);
-          verses.push({
-            index: idx++,
-            page,
-            surah: sId,
-            ayah,
-            surahName: surahName(sId),
-            text: this.getVerseText(sId, ayah),
-            key: `${sId}:${ayah}`,
-          });
+          const text = this.getVerseText(sId, ayah);
+          const sName = surahName(sId);
+          if (typeof expandAyahSegments === 'function') {
+            const segs = expandAyahSegments(sId, ayah, text, page, sName);
+            segs.forEach((seg) => {
+              seg.index = idx++;
+              verses.push(seg);
+            });
+          } else {
+            verses.push({
+              index: idx++,
+              page,
+              surah: sId,
+              ayah,
+              surahName: sName,
+              text,
+              key: `${sId}:${ayah}`,
+            });
+          }
         }
       });
       return verses;
@@ -229,12 +239,18 @@
       const lastSection = sections[sections.length - 1];
       const surah = Number(lastSection.surahId);
       const ayah = Number(lastSection.toAyah);
+      const text = this.getVerseText(surah, ayah);
+      const sName = surahName(surah);
+      if (typeof expandAyahSegments === 'function') {
+        const segs = expandAyahSegments(surah, ayah, text, prevPage, sName, { isPrevPage: true });
+        return segs[segs.length - 1] || null;
+      }
       return {
         page: prevPage,
         surah,
         ayah,
-        surahName: surahName(surah),
-        text: this.getVerseText(surah, ayah),
+        surahName: sName,
+        text,
         key: `${surah}:${ayah}`,
         isPrevPage: true,
       };
@@ -396,16 +412,27 @@
         }
       };
 
-      audio.onended = proceedToRecord;
-      audio.onerror = proceedToRecord;
-      audio.src = audioUrl(anchor.surah, anchor.ayah);
-      try {
-        const p = audio.play();
-        if (p && typeof p.catch === 'function') {
-          p.catch(() => proceedToRecord());
+      if (typeof playQuranAudioSegment === 'function') {
+        playQuranAudioSegment(
+          audio,
+          audioUrl(anchor.surah, anchor.ayah),
+          anchor.audioStartSec,
+          anchor.audioEndSec,
+          proceedToRecord,
+          proceedToRecord
+        );
+      } else {
+        audio.onended = proceedToRecord;
+        audio.onerror = proceedToRecord;
+        audio.src = audioUrl(anchor.surah, anchor.ayah);
+        try {
+          const p = audio.play();
+          if (p && typeof p.catch === 'function') {
+            p.catch(() => proceedToRecord());
+          }
+        } catch (e) {
+          proceedToRecord();
         }
-      } catch (e) {
-        proceedToRecord();
       }
     },
 
@@ -1038,6 +1065,7 @@
       this.playing = false;
       this.playingIndex = -1;
       if (this.audio) {
+        if (typeof stopQuranAudioSegment === 'function') stopQuranAudioSegment(this.audio);
         this.audio.onended = null;
         this.audio.onerror = null;
         try { this.audio.pause(); } catch (e) {}
@@ -1103,15 +1131,27 @@
         const current = document.querySelector(`.consolidation-ayah[data-ayah-key="${String(verse.key).replace(/"/g, '\\"')}"]`);
         if (current) current.classList.add('is-playing');
 
-        audio.onended = () => playAt(index + 1);
-        audio.onerror = () => {
+        const onSegErr = () => {
           showToast(t('page_audio_error', {}, 'تعذر تشغيل التلاوة. تأكد من الاتصال.'), true);
           this.stopAudio();
         };
-        audio.src = audioUrl(verse.surah, verse.ayah);
-        const p = audio.play();
-        if (p && typeof p.catch === 'function') {
-          p.catch(() => this.stopAudio());
+        if (typeof playQuranAudioSegment === 'function') {
+          playQuranAudioSegment(
+            audio,
+            audioUrl(verse.surah, verse.ayah),
+            verse.audioStartSec,
+            verse.audioEndSec,
+            () => playAt(index + 1),
+            onSegErr
+          );
+        } else {
+          audio.onended = () => playAt(index + 1);
+          audio.onerror = onSegErr;
+          audio.src = audioUrl(verse.surah, verse.ayah);
+          const p = audio.play();
+          if (p && typeof p.catch === 'function') {
+            p.catch(() => this.stopAudio());
+          }
         }
       };
 
@@ -1296,7 +1336,7 @@
               <div class="tikrar-backward-chain-list">
                 ${chain.map((v, cIdx) => `
                   <div class="tikrar-backward-chain-item">
-                    <span class="tikrar-backward-chain-badge">${escHtml(v.surahName)} · ${escHtml(t('page_ayah_word', {}, 'آية'))} ${v.ayah}</span>
+                    <span class="tikrar-backward-chain-badge">${escHtml(v.surahName)} · ${escHtml(typeof formatWaqfArabicLabel === 'function' && v.isWaqfSegment ? formatWaqfArabicLabel(v, null, false) : `${t('page_ayah_word', {}, 'آية')} ${v.ayah}`)}</span>
                     <p>${escHtml(v.text)}</p>
                     ${cIdx < chain.length - 1 ? `<div class="tikrar-backward-arrow" aria-hidden="true">↓ بعدها</div>` : ''}
                   </div>
@@ -1371,7 +1411,7 @@
           <div class="attn-quiz-reveal-box" dir="rtl">
             <div class="attn-quiz-reveal-label">
               <span>📖 ${escHtml(isEn ? 'Next ayah:' : 'الآية التالية:')}</span>
-              <span class="tikrar-attempt-chip">${escHtml(step.expected.surahName)} · ${escHtml(isEn ? `v.${step.expected.ayah}` : `آية ${step.expected.ayah}`)}</span>
+              <span class="tikrar-attempt-chip">${escHtml(step.expected.surahName)} · ${escHtml(typeof formatWaqfArabicLabel === 'function' && step.expected.isWaqfSegment ? formatWaqfArabicLabel(step.expected, null, false) : (isEn ? `v.${step.expected.ayah}` : `آية ${step.expected.ayah}`))}</span>
             </div>
             <p class="attn-quiz-reveal-text">﴿ ${escHtml(step.expected.text)} ﴾</p>
           </div>
@@ -1416,7 +1456,7 @@
           <div class="attn-quiz-reveal-box" dir="rtl">
             <div class="attn-quiz-reveal-label">
               <span>📖 ${escHtml(isEn ? 'Correct next ayah:' : 'الآية الصحيحة التالية:')}</span>
-              <span class="tikrar-attempt-chip">${escHtml(step.expected.surahName)} · ${escHtml(isEn ? `v.${step.expected.ayah}` : `آية ${step.expected.ayah}`)}</span>
+              <span class="tikrar-attempt-chip">${escHtml(step.expected.surahName)} · ${escHtml(typeof formatWaqfArabicLabel === 'function' && step.expected.isWaqfSegment ? formatWaqfArabicLabel(step.expected, null, false) : (isEn ? `v.${step.expected.ayah}` : `آية ${step.expected.ayah}`))}</span>
             </div>
             <p class="attn-quiz-reveal-text">﴿ ${escHtml(step.expected.text)} ﴾</p>
           </div>
@@ -1490,7 +1530,7 @@
                 🔗 ${escHtml(isEn ? 'What comes AFTER this ayah?' : 'ما الآية التي بعدها؟')}
               </span>
               <span class="tikrar-drill-pill" style="background:rgba(15, 118, 110, 0.09); color:#0f766e; border-color:rgba(15, 118, 110, 0.22);">
-                ${escHtml(anchor.surahName)} · ${escHtml(isEn ? `v.${anchor.ayah}` : `آية ${anchor.ayah}`)}
+                ${escHtml(anchor.surahName)} · ${escHtml(typeof formatWaqfArabicLabel === 'function' && anchor.isWaqfSegment ? formatWaqfArabicLabel(anchor, null, false) : (isEn ? `v.${anchor.ayah}` : `آية ${anchor.ayah}`))}
               </span>
             </div>
 
@@ -1523,7 +1563,7 @@
                 🔗 ${escHtml(isEn ? 'Connected forward so far:' : 'ما تم ربطه حتى الآن:')}
               </div>
               <div class="tikrar-backward-trail-chips">
-                ${chain.map((v) => `<span>${escHtml(v.surahName)} ${v.ayah}</span>`).join(' <em aria-hidden="true">→</em> ')}
+                ${chain.map((v) => `<span>${escHtml(typeof formatWaqfArabicLabel === 'function' ? formatWaqfArabicLabel(v, null, true) : `${v.surahName} ${v.ayah}`)}</span>`).join(' <em aria-hidden="true">→</em> ')}
               </div>
             </div>
           ` : ''}
@@ -1628,7 +1668,7 @@
           <div id="recitation-page" class="consolidation-page-text" dir="rtl" style="margin-top:1rem;">
             ${this.verses.map((v) => `
               <div class="consolidation-ayah" data-ayah-key="${escHtml(v.key)}">
-                <div class="consolidation-ayah-ref">${escHtml(v.surahName)} • ${escHtml(t('page_ayah_word', {}, 'آية'))} ${v.ayah}</div>
+                <div class="consolidation-ayah-ref">${escHtml(v.surahName)} • ${escHtml(typeof formatWaqfArabicLabel === 'function' && v.isWaqfSegment ? formatWaqfArabicLabel(v, null, false) : `${t('page_ayah_word', {}, 'آية')} ${v.ayah}`)}</div>
                 <p>${escHtml(v.text || '…')}</p>
               </div>
             `).join('')}

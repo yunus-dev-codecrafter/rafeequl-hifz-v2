@@ -13,6 +13,7 @@ require_once __DIR__ . '/_hifz.php';
 require_once __DIR__ . '/_tafreet.php';
 require_once __DIR__ . '/_attention.php';
 require_once __DIR__ . '/_ramadan.php';
+require_once __DIR__ . '/_strong.php';
 
 const TASK_TITLES = [
     'HIFZ_JADID' => ['ar' => 'الحفظ الجديد',     'en' => 'New Memorization'],
@@ -320,6 +321,7 @@ try {
     // -----------------------------------------------------------------------
 
     rh_ramadan_ensure_schema($pdo);
+    rh_ramadan_ensure_break_schema($pdo);
 
     $stmt = $pdo->prepare(
         'SELECT `id`, `name`, `user_type`, `current_hifz_page`, `daily_murajaah_target_pages`,
@@ -816,6 +818,26 @@ try {
         }
     }
 
+    // Ramadan Mode: attach persistent 6-break (45m) state to MURAJAAH task
+    if ($ramadanMode) {
+        foreach ($tasks as $idx => $taskItem) {
+            if (($taskItem['task_type'] ?? '') !== 'MURAJAAH') {
+                continue;
+            }
+            $breakRow = null;
+            if (!empty($taskItem['id'])) {
+                try {
+                    $bStmt = $pdo->prepare('SELECT `ramadan_break_until`, `ramadan_breaks_used` FROM `daily_task_logs` WHERE `id` = :id LIMIT 1');
+                    $bStmt->execute([':id' => (int) $taskItem['id']]);
+                    $breakRow = $bStmt->fetch(PDO::FETCH_ASSOC) ?: null;
+                } catch (Throwable $t) {}
+            }
+            $tTotal = (int) ($taskItem['total_pages'] ?? 0);
+            $tDone = (int) ($taskItem['completed_count'] ?? 0);
+            $tasks[$idx]['ramadan_break'] = rh_ramadan_build_break_payload($breakRow, $tTotal, $tDone);
+        }
+    }
+
     // Task 4 - active mistakes only, response-only (not persisted)
     if ($activeMistakes > 0) {
         $tasks[] = [
@@ -834,12 +856,33 @@ try {
         ];
     }
 
+    // Strong Hifz (Starred Pages) map for Rabt & Muraja'ah
+    $strongPagesMap = rh_strong_get_range_map($pdo, $userId, $realToday);
+    foreach ($tasks as $idx => $taskItem) {
+        $tType = (string) ($taskItem['task_type'] ?? '');
+        if ($tType !== 'RABT' && $tType !== 'MURAJAAH') {
+            continue;
+        }
+        $rs = (int) ($taskItem['start_page'] ?? 0);
+        $re = (int) ($taskItem['end_page'] ?? 0);
+        $taskStrong = [];
+        if ($rs >= 1 && $re >= $rs) {
+            foreach ($strongPagesMap as $pKey => $sMeta) {
+                $pNum = (int) $pKey;
+                if ($pNum >= $rs && $pNum <= $re) {
+                    $taskStrong[$pKey] = $sMeta;
+                }
+            }
+        }
+        $tasks[$idx]['strong_pages'] = !empty($taskStrong) ? $taskStrong : new stdClass();
+    }
+
     // Special Attention daily compulsory summary (1+ page/day required when active).
     // If an earlier Special Attention day is still pending lock, inspect that locked date;
     // otherwise inspect real today's completion so day-lock from Rabt/Murajaah never masks
     // today's completed Special Attention page.
     $attnSummaryDate = $lockedAttnDate ?? ($catchUpAttnDate ?? $realToday);
-    $specialAttentionDaily = rh_attention_daily_summary($pdo, $userId, $attnSummaryDate);
+    $specialAttentionDaily = rh_attention_daily_summary($pdo, $userId, $attnSummaryDate, $ramadanMode ? 2 : 1);
     $specialAttentionCount = (int) $specialAttentionDaily['pending_count'];
 
     json_out(200, [
@@ -848,6 +891,7 @@ try {
         'ramadan_mode' => $ramadanMode,
         'ramadan_mode_since' => $ramadanModeSince,
         'locked_tasks' => $ramadanMode ? ['HIFZ_JADID', 'TIKRAR_AMS', 'RABT'] : [],
+        'strong_pages' => !empty($strongPagesMap) ? $strongPagesMap : new stdClass(),
         'special_attention_count' => $specialAttentionCount,
         'special_attention_daily' => $specialAttentionDaily,
         'cycle'   => [

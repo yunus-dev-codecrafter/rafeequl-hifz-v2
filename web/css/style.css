@@ -11733,3 +11733,127 @@ body.focus-mode .hifz-phase-stepper {
   opacity: 0.55;
 }
 
+/* Strong Hifz (Starred Pages) */
+.page-chip.is-starred {
+  border-color: rgba(245, 158, 11, 0.55);
+  background: rgba(254, 243, 199, 0.45);
+}
+
+.page-chip.is-starred.is-done {
+  border-color: rgba(245, 158, 11, 0.7);
+}
+
+.strong-chip-star {
+  font-size: 0.65rem;
+  margin-inline-end: 2px;
+}
+
+.strong-star-pill,
+.studio-strong-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.2rem 0.65rem;
+  border-radius: 999px;
+  font-size: 0.76rem;
+  font-weight: 800;
+  background: rgba(254, 243, 199, 0.9);
+  color: #b45309;
+  border: 1px solid rgba(245, 158, 11, 0.45);
+  margin-inline-start: 0.35rem;
+}
+
+.strong-streak-pill,
+.studio-streak-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.2rem;
+  padding: 0.18rem 0.55rem;
+  border-radius: 999px;
+  font-size: 0.74rem;
+  font-weight: 700;
+  background: rgba(241, 245, 249, 0.9);
+  color: #475569;
+  border: 1px solid rgba(148, 163, 184, 0.4);
+  margin-inline-start: 0.35rem;
+}
+
+
+/* Ramadan Mode Break Banner & Stage Card */
+.ramadan-break-banner {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.7rem 1rem;
+  border-radius: 14px;
+  margin-bottom: 0.85rem;
+  font-size: 0.9rem;
+}
+
+.ramadan-break-banner.is-info {
+  background: rgba(15, 118, 110, 0.08);
+  border: 1px solid rgba(15, 118, 110, 0.22);
+  color: var(--text);
+}
+
+.ramadan-break-banner.is-active {
+  background: linear-gradient(135deg, rgba(254, 243, 199, 0.92), rgba(253, 230, 138, 0.88));
+  border: 1px solid rgba(217, 119, 6, 0.45);
+  color: #78350f;
+}
+
+.ramadan-break-icon {
+  font-size: 1.45rem;
+  flex-shrink: 0;
+}
+
+.ramadan-break-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  flex: 1;
+}
+
+.ramadan-break-copy span {
+  font-size: 0.82rem;
+  opacity: 0.9;
+}
+
+.ramadan-break-timer {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 1.25rem;
+  font-weight: 800;
+  background: rgba(255, 255, 255, 0.85);
+  color: #92400e;
+  padding: 0.35rem 0.75rem;
+  border-radius: 10px;
+  border: 1px solid rgba(217, 119, 6, 0.35);
+  flex-shrink: 0;
+}
+
+.ramadan-break-stage-card {
+  text-align: center;
+  padding: 2rem 1.25rem;
+  border-radius: 16px;
+  background: rgba(254, 243, 199, 0.45);
+  border: 1px dashed rgba(217, 119, 6, 0.45);
+  margin: 0.5rem 0;
+}
+
+.ramadan-break-stage-icon {
+  font-size: 2.2rem;
+  margin-bottom: 0.5rem;
+}
+
+.ramadan-break-stage-card h3 {
+  margin: 0 0 0.45rem;
+  color: #92400e;
+}
+
+.ramadan-break-stage-timer {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 2.25rem;
+  font-weight: 900;
+  color: #b45309;
+  margin: 0.85rem 0;
+}

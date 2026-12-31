@@ -164,14 +164,15 @@ try {
         }
     }
 
+    $isRamadan = rh_ramadan_is_enabled($pdo, $userId);
+    $attnRequiredPerDay = $isRamadan ? 2 : 1;
     $recoveryInfo = null;
     if ($newlyMastered) {
         // Mark the returning page as done in any matching active Rabt/Muraja'ah tasks
         // before evaluating daily completion and Tafreet recovery.
         $syncedDates = rh_attention_sync_page_to_daily_tasks($pdo, $userId, $pageNumber, $today);
-        $targetDate = rh_attention_mark_page_completed($pdo, $userId, $today);
+        $targetDate = rh_attention_mark_page_completed($pdo, $userId, $today, $attnRequiredPerDay);
         if (function_exists('rh_process_tafreet_recovery')) {
-            $isRamadan = rh_ramadan_is_enabled($pdo, $userId);
             $coreTypesIn = $isRamadan
                 ? "('MURAJAAH')"
                 : "('HIFZ_JADID', 'TIKRAR_AMS', 'RABT', 'MURAJAAH')";
@@ -197,7 +198,7 @@ try {
         rh_attention_ensure_daily_row($pdo, $userId, $today);
     }
 
-    $attentionDaily = rh_attention_daily_summary($pdo, $userId, $today);
+    $attentionDaily = rh_attention_daily_summary($pdo, $userId, $today, $attnRequiredPerDay);
 
     $pdo->commit();
 

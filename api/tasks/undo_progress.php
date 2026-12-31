@@ -176,7 +176,8 @@ try {
     $rabtBase   = max(0, min(10, (int) ($user['rabt_base_pages'] ?? 10)));
     $today      = rh_today();
 
-    if (in_array($taskType, ['HIFZ_JADID', 'TIKRAR_AMS', 'RABT'], true) && rh_ramadan_is_enabled($pdo, $userId)) {
+    $isRamadan = rh_ramadan_is_enabled($pdo, $userId);
+    if (in_array($taskType, ['HIFZ_JADID', 'TIKRAR_AMS', 'RABT'], true) && $isRamadan) {
         json_out(403, rh_ramadan_locked_error($taskType));
     }
 
@@ -289,7 +290,7 @@ try {
                     ]);
                 }
             } elseif ($taskType === 'MURAJAAH') {
-                $lock = rh_apm_check_lock('MURAJAAH', $page, $start, $end, $clientTime);
+                $lock = rh_apm_check_lock('MURAJAAH', $page, $start, $end, $clientTime, $isRamadan);
                 if ($lock !== null) {
                     $pdo->rollBack();
                     json_out(403, [

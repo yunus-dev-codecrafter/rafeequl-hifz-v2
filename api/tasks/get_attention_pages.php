@@ -14,6 +14,7 @@ require __DIR__ . '/../../config/database.php';
 require_once __DIR__ . '/../../config/auth.php';
 require_once __DIR__ . '/_hifz.php';
 require_once __DIR__ . '/_attention.php';
+require_once __DIR__ . '/_ramadan.php';
 
 function json_out(int $code, array $payload): void
 {
@@ -75,7 +76,8 @@ try {
                 );
             }
             $reconcileStmt->execute([':doneAt' => $reconcileNow, ':id' => $row['id']]);
-            rh_attention_mark_page_completed($pdo, $userId, $reconcileToday);
+            $isRamadan = rh_ramadan_is_enabled($pdo, $userId);
+            rh_attention_mark_page_completed($pdo, $userId, $reconcileToday, $isRamadan ? 2 : 1);
         } else {
             $pendingPages[] = $row;
         }

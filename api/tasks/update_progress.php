@@ -16,6 +16,7 @@ require_once __DIR__ . '/_anti_procrastination.php';
 require_once __DIR__ . '/_tafreet.php';
 require_once __DIR__ . '/_attention.php';
 require_once __DIR__ . '/_ramadan.php';
+require_once __DIR__ . '/_strong.php';
 
 function json_out(int $code, array $payload): void
 {
@@ -233,6 +234,7 @@ try {
     // -----------------------------------------------------------------------
 
     rh_ramadan_ensure_schema($pdo);
+    rh_ramadan_ensure_break_schema($pdo);
     $stmt = $pdo->prepare('SELECT `id`, `user_type`, `current_hifz_page`, COALESCE(`rabt_extra_pages`, 0) AS `rabt_extra_pages`, COALESCE(`rabt_base_pages`, 10) AS `rabt_base_pages`, COALESCE(`ramadan_mode`, 0) AS `ramadan_mode`, COALESCE(`murajaah_days`, 6) AS `murajaah_days`, COALESCE(`last_tikrar_page`, 0) AS `last_tikrar_page` FROM `users` WHERE `id` = :id');
     $stmt->execute([':id' => $userId]);
     $user = $stmt->fetch();
@@ -290,6 +292,7 @@ try {
     $newCurrent       = $current;
     $alreadyProcessed = false;
     $affectedTask     = null;
+    $strongPageInfo   = null;
 
     if ($taskType === 'HIFZ_JADID') {
         if ($completedPage > $current + 1) {
@@ -528,7 +531,7 @@ try {
                 $affectedTask = insertLogRow($pdo, $userId, 'RABT', $rabtStart, $rabtEnd, $today, $isTaskDone, $initialPages);
             } else {
                 // Muraja'ah
-                $lock = rh_apm_check_lock('MURAJAAH', $completedPage, $completedPage, $completedPage, $clientTime);
+                $lock = rh_apm_check_lock('MURAJAAH', $completedPage, $completedPage, $completedPage, $clientTime, $ramadanMode);
                 if ($lock !== null) {
                     $pdo->rollBack();
                     json_out(403, [
@@ -577,7 +580,7 @@ try {
                         ]);
                     }
                 } elseif ($taskType === 'MURAJAAH') {
-                    $lock = rh_apm_check_lock('MURAJAAH', $completedPage, $start, $end, $clientTime);
+                    $lock = rh_apm_check_lock('MURAJAAH', $completedPage, $start, $end, $clientTime, $ramadanMode);
                     if ($lock !== null) {
                         $pdo->rollBack();
                         json_out(403, [
@@ -587,6 +590,22 @@ try {
                             'error'     => $lock['message_ar'],
                             'error_en'  => $lock['message_en'],
                         ]);
+                    }
+                    if ($ramadanMode && !empty($row['ramadan_break_until'])) {
+                        $breakTs = strtotime((string) $row['ramadan_break_until']);
+                        if ($breakTs !== false && $breakTs > time()) {
+                            $remSec = $breakTs - time();
+                            $remMin = (int) ceil($remSec / 60);
+                            $pdo->rollBack();
+                            json_out(403, [
+                                'success'                 => false,
+                                'code'                    => 'RAMADAN_BREAK_ACTIVE',
+                                'break_until'             => date('c', $breakTs),
+                                'break_remaining_seconds' => $remSec,
+                                'error'                   => "أنت الآن في فترة استراحة (متبقي {$remMin} دقيقة). لا يمكنك متابعة الصفحات حتى تنتهي الاستراحة.",
+                                'error_en'                => "You are currently on a break ({$remMin}m remaining). Remaining pages unlock when the break ends.",
+                            ]);
+                        }
                     }
                 }
             }
@@ -630,10 +649,39 @@ try {
             if ($rolloverSet !== '') {
                 $row['last_rollover_date'] = $today;
             }
+
+            // Ramadan Mode: trigger a 45-minute break at each of the 6 page thresholds
+            if ($ramadanMode && $taskType === 'MURAJAAH' && !$alreadyProcessed && !$isTaskDone) {
+                $thresholds = rh_ramadan_break_thresholds($totalNeeded, RH_RAMADAN_MAX_BREAKS);
+                $breaksUsed = (int) ($row['ramadan_breaks_used'] ?? 0);
+                if (isset($thresholds[$breaksUsed]) && $totalDone >= $thresholds[$breaksUsed]) {
+                    $newBreakUntil = date('Y-m-d H:i:s', time() + RH_RAMADAN_BREAK_SECONDS);
+                    $newBreaksUsed = $breaksUsed + 1;
+                    $pdo->prepare(
+                        'UPDATE `daily_task_logs`
+                         SET `ramadan_break_until` = :bu, `ramadan_breaks_used` = :used
+                         WHERE `id` = :id'
+                    )->execute([
+                        ':bu'   => $newBreakUntil,
+                        ':used' => $newBreaksUsed,
+                        ':id'   => $row['id'],
+                    ]);
+                    $row['ramadan_break_until'] = $newBreakUntil;
+                    $row['ramadan_breaks_used'] = $newBreaksUsed;
+                }
+            }
+
             $affectedTask = $row;
             // Note: Muraja'ah cycle rollover (releasing rabt_extra_pages to Muraja'ah while
             // keeping the newest rabt_base_pages = 10 in Rabt) runs once atomically at the start
             // of the new cycle day in get_daily_tasks.php, avoiding double-deduction and undo issues.
+        }
+
+        if (!$alreadyProcessed && in_array($taskType, ['RABT', 'MURAJAAH'], true)) {
+            $recAttempts = isset($input['recording_attempts']) && is_numeric($input['recording_attempts'])
+                ? max(0, (int) $input['recording_attempts'])
+                : 0;
+            $strongPageInfo = rh_strong_record_completion($pdo, $userId, $completedPage, $recAttempts, $today);
         }
     }
 
@@ -662,6 +710,15 @@ try {
 
     $pdo->commit();
 
+    $formattedTask = $affectedTask !== null ? formatLogRow($affectedTask) : null;
+    if ($formattedTask !== null && $ramadanMode && $taskType === 'MURAJAAH') {
+        $formattedTask['ramadan_break'] = rh_ramadan_build_break_payload(
+            $affectedTask,
+            (int) ($formattedTask['total_pages'] ?? 0),
+            (int) ($formattedTask['completed_count'] ?? 0)
+        );
+    }
+
     json_out(200, [
         'success'           => true,
         'message'           => $alreadyProcessed ? 'Already processed.' : 'Task progress updated.',
@@ -672,7 +729,8 @@ try {
             'current_hifz_page' => $newCurrent,
             'last_tikrar_page'  => $lastTikrar,
         ],
-        'task'              => $affectedTask !== null ? formatLogRow($affectedTask) : null,
+        'task'              => $formattedTask,
+        'strong_page'       => $strongPageInfo,
         'recovery'          => $recoveryInfo,
     ]);
 } catch (PDOException $e) {

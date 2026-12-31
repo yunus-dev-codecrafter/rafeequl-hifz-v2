@@ -326,11 +326,14 @@ if (!function_exists('rh_attention_is_satisfied_for_date')) {
 }
 
 if (!function_exists('rh_attention_mark_page_completed')) {
-    function rh_attention_mark_page_completed(PDO $pdo, int $userId, string $today): string
+    function rh_attention_mark_page_completed(PDO $pdo, int $userId, string $today, int $requiredPerDay = 1): string
     {
+        $requiredPerDay = max(1, $requiredPerDay);
+        $pendingAfter = rh_attention_pending_count($pdo, $userId);
+
         // Complete the earliest pending locked day first; otherwise today's row.
         $stmt = $pdo->prepare(
-            'SELECT `id`, `task_date` FROM `special_attention_daily`
+            'SELECT `id`, `task_date`, `completed_count` FROM `special_attention_daily`
              WHERE `user_id` = :u AND `task_date` <= :t AND `is_completed` = 0
              ORDER BY `task_date` ASC, `id` ASC
              LIMIT 1'
@@ -341,13 +344,15 @@ if (!function_exists('rh_attention_mark_page_completed')) {
         if ($row) {
             $targetDate = (string) $row['task_date'];
             $isRollover = $targetDate < $today;
+            $newCount = ((int) $row['completed_count']) + 1;
+            $doneNow = ($newCount >= $requiredPerDay || $pendingAfter === 0) ? 1 : 0;
             $sql = 'UPDATE `special_attention_daily`
                     SET `completed_count` = `completed_count` + 1,
-                        `is_completed` = 1'
+                        `is_completed` = :done'
                 . ($isRollover ? ', `last_rollover_date` = :roll' : '')
                 . ' WHERE `id` = :id';
             $upd = $pdo->prepare($sql);
-            $params = [':id' => (int) $row['id']];
+            $params = [':done' => $doneNow, ':id' => (int) $row['id']];
             if ($isRollover) {
                 $params[':roll'] = $today;
             }
@@ -357,39 +362,43 @@ if (!function_exists('rh_attention_mark_page_completed')) {
 
         // If today's row (or catch-up target) already exists & is_completed=1, increment optional extra pages
         $todayStmt = $pdo->prepare(
-            'SELECT `id` FROM `special_attention_daily`
+            'SELECT `id`, `completed_count` FROM `special_attention_daily`
              WHERE `user_id` = :u AND `task_date` = :t
              LIMIT 1'
         );
         $todayStmt->execute([':u' => $userId, ':t' => $today]);
-        $todayId = $todayStmt->fetchColumn();
-        if ($todayId !== false && $todayId !== null) {
+        $todayRow = $todayStmt->fetch(PDO::FETCH_ASSOC);
+        if ($todayRow) {
+            $newCount = ((int) $todayRow['completed_count']) + 1;
+            $doneNow = ($newCount >= $requiredPerDay || $pendingAfter === 0) ? 1 : 0;
             $pdo->prepare(
                 'UPDATE `special_attention_daily`
-                 SET `completed_count` = `completed_count` + 1, `is_completed` = 1
+                 SET `completed_count` = `completed_count` + 1, `is_completed` = :done
                  WHERE `id` = :id'
-            )->execute([':id' => (int) $todayId]);
+            )->execute([':done' => $doneNow, ':id' => (int) $todayRow['id']]);
             return $today;
         }
 
+        $doneNow = (1 >= $requiredPerDay || $pendingAfter === 0) ? 1 : 0;
         $pdo->prepare(
             'INSERT INTO `special_attention_daily`
                 (`user_id`, `task_date`, `completed_count`, `is_completed`)
-             VALUES (:u, :t, 1, 1)'
-        )->execute([':u' => $userId, ':t' => $today]);
+             VALUES (:u, :t, 1, :done)'
+        )->execute([':u' => $userId, ':t' => $today, ':done' => $doneNow]);
 
         return $today;
     }
 }
 
 if (!function_exists('rh_attention_daily_summary')) {
-    function rh_attention_daily_summary(PDO $pdo, int $userId, string $activeDate): array
+    function rh_attention_daily_summary(PDO $pdo, int $userId, string $activeDate, int $requiredPerDay = 1): array
     {
+        $requiredPerDay = max(1, $requiredPerDay);
         $pendingCount = rh_attention_pending_count($pdo, $userId);
         $actualDone = rh_attention_pages_completed_on_date($pdo, $userId, $activeDate);
         $completedCount = $actualDone;
         $hasRow = false;
-        $isCompleted = $actualDone > 0 || $pendingCount === 0;
+        $isCompleted = ($actualDone >= $requiredPerDay) || $pendingCount === 0;
 
         try {
             $stmt = $pdo->prepare(
@@ -403,17 +412,24 @@ if (!function_exists('rh_attention_daily_summary')) {
                 $hasRow = true;
                 $rowCount = (int) $row['completed_count'];
                 $rowDone = ((int) $row['is_completed']) === 1;
-                if ($actualDone > 0 && (!$rowDone || $rowCount < $actualDone)) {
-                    $completedCount = max($rowCount, $actualDone);
+                $completedCount = max($rowCount, $actualDone);
+                $shouldBeDone = ($completedCount >= $requiredPerDay) || ($pendingCount === 0);
+                if ($shouldBeDone && !$rowDone) {
                     $isCompleted = true;
                     $pdo->prepare(
                         'UPDATE `special_attention_daily`
                          SET `completed_count` = :c, `is_completed` = 1
                          WHERE `id` = :id'
                     )->execute([':c' => $completedCount, ':id' => (int) $row['id']]);
+                } elseif ($rowCount < $actualDone) {
+                    $isCompleted = $shouldBeDone;
+                    $pdo->prepare(
+                        'UPDATE `special_attention_daily`
+                         SET `completed_count` = :c, `is_completed` = :d
+                         WHERE `id` = :id'
+                    )->execute([':c' => $completedCount, ':d' => $shouldBeDone ? 1 : 0, ':id' => (int) $row['id']]);
                 } else {
-                    $completedCount = max($rowCount, $actualDone);
-                    $isCompleted = $rowDone || $actualDone > 0;
+                    $isCompleted = $shouldBeDone;
                 }
             } elseif ($actualDone > 0 || $pendingCount > 0) {
                 // Ensure today's daily row exists and reflects any completed page today
@@ -421,7 +437,7 @@ if (!function_exists('rh_attention_daily_summary')) {
                 if ($created) {
                     $hasRow = true;
                     $completedCount = max((int) $created['completed_count'], $actualDone);
-                    $isCompleted = ((int) $created['is_completed']) === 1 || $actualDone > 0;
+                    $isCompleted = ($completedCount >= $requiredPerDay) || ($pendingCount === 0);
                 }
             }
         } catch (Throwable $t) {}
@@ -432,7 +448,7 @@ if (!function_exists('rh_attention_daily_summary')) {
             'is_compulsory'   => true,
             'is_completed'    => $isCompleted,
             'completed_today' => $completedCount,
-            'required_today'  => $isActive ? 1 : 0,
+            'required_today'  => $isActive ? $requiredPerDay : 0,
             'pending_count'   => $pendingCount,
             'task_date'       => $activeDate,
         ];

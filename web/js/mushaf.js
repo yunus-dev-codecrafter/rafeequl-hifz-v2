@@ -262,15 +262,26 @@
       body += '<p class="mushaf-ayat">';
       for (let ayah = section.fromAyah; ayah <= section.toAyah; ayah++) {
         const text = getAyahText(section.surahId, ayah);
-        const displayNumber = lang === 'ar' ? toArabicDigits(ayah) : String(ayah);
-        const label = t('mushaf_ayah_ref', { surah: surahName(section.surahId), ayah: displayNumber });
-        body +=
-          '<span class="mushaf-ayah" role="button" tabindex="0"' +
-            ' data-surah="' + section.surahId + '" data-ayah="' + ayah + '"' +
-            ' aria-label="' + esc(label) + '">' +
-            esc(text) +
-            ' <span class="mushaf-ayah-num" aria-hidden="true">' + toArabicDigits(ayah) + '</span>' +
-          '</span> ';
+        const segs = (typeof expandAyahSegments === 'function')
+          ? expandAyahSegments(section.surahId, ayah, text, page, surahName(section.surahId))
+          : [{ surah: section.surahId, ayah, text, isWaqfSegment: false }];
+        segs.forEach((seg) => {
+          const displayNumber = lang === 'ar' ? toArabicDigits(ayah) : String(ayah);
+          const label = seg.isWaqfSegment
+            ? surahName(section.surahId) + ' • آية ' + toArabicDigits(ayah) + ' (موقف ' + toArabicDigits(seg.segmentIndex) + '/' + toArabicDigits(seg.segmentTotal) + ')'
+            : t('mushaf_ayah_ref', { surah: surahName(section.surahId), ayah: displayNumber });
+          const segAttr = seg.isWaqfSegment ? ' data-segment="' + seg.segmentIndex + '"' : '';
+          const endBadge = (!seg.isWaqfSegment || seg.segmentIndex === seg.segmentTotal)
+            ? ' <span class="mushaf-ayah-num" aria-hidden="true">' + toArabicDigits(ayah) + '</span>'
+            : '';
+          body +=
+            '<span class="mushaf-ayah" role="button" tabindex="0"' +
+              ' data-surah="' + section.surahId + '" data-ayah="' + ayah + '"' + segAttr +
+              ' aria-label="' + esc(label) + '">' +
+              esc(seg.text) +
+              endBadge +
+            '</span> ';
+        });
       }
       body += '</p></section>';
     });
@@ -370,11 +381,12 @@
 
   /* ---------------- Ayah selection & actions ---------------- */
 
-  function highlightAyah(surah, ayah) {
+  function highlightAyah(surah, ayah, segment) {
     if (!els.page) return;
     els.page.querySelectorAll('.mushaf-ayah.is-active').forEach((el) => el.classList.remove('is-active'));
+    const segSelector = segment ? '[data-segment="' + segment + '"]' : '';
     const target = els.page.querySelector(
-      '.mushaf-ayah[data-surah="' + surah + '"][data-ayah="' + ayah + '"]'
+      '.mushaf-ayah[data-surah="' + surah + '"][data-ayah="' + ayah + '"]' + segSelector
     );
     if (target) target.classList.add('is-active');
   }
@@ -390,6 +402,12 @@
     if (!els.ayahRef) return;
     if (!state.active) {
       els.ayahRef.textContent = '';
+      return;
+    }
+    if (state.active.segment && typeof AYAH_AL_DAYN_MAWAQIF !== 'undefined') {
+      els.ayahRef.textContent =
+        surahName(state.active.surah) + ' • آية ' + toArabicDigits(state.active.ayah) +
+        ' (موقف ' + toArabicDigits(state.active.segment) + '/' + toArabicDigits(AYAH_AL_DAYN_MAWAQIF.length) + ')';
       return;
     }
     const displayNumber = isEnglish() ? String(state.active.ayah) : toArabicDigits(state.active.ayah);
@@ -409,8 +427,9 @@
 
   function selectAyah(surah, ayah, options) {
     const opts = options || {};
-    state.active = { surah, ayah };
-    highlightAyah(surah, ayah);
+    const segment = opts.segment || null;
+    state.active = { surah, ayah, segment };
+    highlightAyah(surah, ayah, segment);
     updateAyahBarText();
     updateAyahPlayButton();
 
@@ -418,8 +437,9 @@
     if (els.ayahMistake) els.ayahMistake.classList.toggle('hidden', !state.user);
 
     if (opts.scroll) {
+      const segSelector = segment ? '[data-segment="' + segment + '"]' : '';
       const target = els.page && els.page.querySelector(
-        '.mushaf-ayah[data-surah="' + surah + '"][data-ayah="' + ayah + '"]'
+        '.mushaf-ayah[data-surah="' + surah + '"][data-ayah="' + ayah + '"]' + segSelector
       );
       if (target && target.scrollIntoView) {
         target.scrollIntoView({ block: 'center', behavior: 'smooth' });
@@ -455,6 +475,7 @@
 
   function stopAudio() {
     if (state.audio) {
+      if (typeof stopQuranAudioSegment === 'function') stopQuranAudioSegment(state.audio);
       state.audio.onended = null;
       state.audio.onerror = null;
       try { state.audio.pause(); } catch (e) {}
@@ -477,16 +498,16 @@
     if (state.playMode === 'page') {
       // Keep the page clean while the whole page plays: highlight the current
       // ayah without opening the per-ayah action bar.
-      state.active = { surah: item.surah, ayah: item.ayah };
-      highlightAyah(item.surah, item.ayah);
+      state.active = { surah: item.surah, ayah: item.ayah, segment: item.segment || null };
+      highlightAyah(item.surah, item.ayah, item.segment || null);
       updateAyahBarText();
       updateAyahPlayButton();
     } else {
-      selectAyah(item.surah, item.ayah, { scroll: false });
+      selectAyah(item.surah, item.ayah, { scroll: false, segment: item.segment || null });
     }
 
     const audio = ensureAudio();
-    audio.onended = () => {
+    const onSegEnded = () => {
       state.playIndex += 1;
       if (state.playIndex < state.playlist.length) {
         playCurrent();
@@ -494,18 +515,28 @@
         stopAudio();
       }
     };
-    audio.onerror = () => {
+    const onSegError = () => {
       showToast(t('mushaf_audio_error'), true);
       stopAudio();
     };
 
-    audio.src = recitationUrl(item.surah, item.ayah);
-    const promise = audio.play();
-    if (promise && typeof promise.catch === 'function') {
-      promise.catch(() => {
-        showToast(t('mushaf_audio_error'), true);
-        stopAudio();
-      });
+    if (typeof playQuranAudioSegment === 'function') {
+      playQuranAudioSegment(
+        audio,
+        recitationUrl(item.surah, item.ayah),
+        item.audioStartSec,
+        item.audioEndSec,
+        onSegEnded,
+        onSegError
+      );
+    } else {
+      audio.onended = onSegEnded;
+      audio.onerror = onSegError;
+      audio.src = recitationUrl(item.surah, item.ayah);
+      const promise = audio.play();
+      if (promise && typeof promise.catch === 'function') {
+        promise.catch(onSegError);
+      }
     }
   }
 
@@ -517,7 +548,19 @@
     const playlist = [];
     getPageVerseSections(state.page).forEach((section) => {
       for (let ayah = section.fromAyah; ayah <= section.toAyah; ayah++) {
-        playlist.push({ surah: section.surahId, ayah });
+        if (section.surahId === 2 && ayah === 282 && typeof AYAH_AL_DAYN_MAWAQIF !== 'undefined') {
+          AYAH_AL_DAYN_MAWAQIF.forEach((seg, idx) => {
+            playlist.push({
+              surah: 2,
+              ayah: 282,
+              segment: idx + 1,
+              audioStartSec: seg.startSec,
+              audioEndSec: seg.endSec,
+            });
+          });
+        } else {
+          playlist.push({ surah: section.surahId, ayah });
+        }
       }
     });
     if (!playlist.length) return;
@@ -529,9 +572,10 @@
     playCurrent();
   }
 
-  function playAyah(surah, ayah) {
+  function playAyah(surah, ayah, segment) {
+    const seg = segment || null;
     const same = state.playMode && state.active &&
-      state.active.surah === surah && state.active.ayah === ayah;
+      state.active.surah === surah && state.active.ayah === ayah && (state.active.segment || null) === seg;
 
     stopAudio();
     if (same) {
@@ -539,8 +583,17 @@
       return;
     }
 
+    const item = { surah, ayah, segment: seg };
+    if (seg && surah === 2 && ayah === 282 && typeof AYAH_AL_DAYN_MAWAQIF !== 'undefined') {
+      const meta = AYAH_AL_DAYN_MAWAQIF[seg - 1];
+      if (meta) {
+        item.audioStartSec = meta.startSec;
+        item.audioEndSec = meta.endSec;
+      }
+    }
+
     state.playMode = 'ayah';
-    state.playlist = [{ surah, ayah }];
+    state.playlist = [item];
     state.playIndex = 0;
     updatePagePlayButton(false);
     playCurrent();
@@ -777,7 +830,7 @@
     if (els.ayahPlay) {
       els.ayahPlay.addEventListener('click', () => {
         if (!state.active) return;
-        playAyah(state.active.surah, state.active.ayah);
+        playAyah(state.active.surah, state.active.ayah, state.active.segment || null);
       });
     }
     if (els.ayahCopy) {
@@ -795,7 +848,8 @@
       els.page.addEventListener('click', (e) => {
         const ayah = e.target.closest ? e.target.closest('.mushaf-ayah') : null;
         if (!ayah) return;
-        selectAyah(parseInt(ayah.dataset.surah, 10), parseInt(ayah.dataset.ayah, 10), { scroll: false });
+        const seg = ayah.dataset.segment ? parseInt(ayah.dataset.segment, 10) : null;
+        selectAyah(parseInt(ayah.dataset.surah, 10), parseInt(ayah.dataset.ayah, 10), { scroll: false, segment: seg });
       });
 
       els.page.addEventListener('keydown', (e) => {
@@ -803,7 +857,8 @@
         const ayah = e.target.closest ? e.target.closest('.mushaf-ayah') : null;
         if (!ayah) return;
         e.preventDefault();
-        selectAyah(parseInt(ayah.dataset.surah, 10), parseInt(ayah.dataset.ayah, 10), { scroll: false });
+        const seg = ayah.dataset.segment ? parseInt(ayah.dataset.segment, 10) : null;
+        selectAyah(parseInt(ayah.dataset.surah, 10), parseInt(ayah.dataset.ayah, 10), { scroll: false, segment: seg });
       });
     }
 
