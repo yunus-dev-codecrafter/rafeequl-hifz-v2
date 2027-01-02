@@ -1,0 +1,356 @@
+/* ==========================================================================
+   Rafeequl Hifz — Zero-Scroll Mobile Compact Layout & Oral Quiz Polish
+   ========================================================================== */
+
+.oq-trail-details summary {
+  cursor: pointer;
+  list-style: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.oq-trail-details summary::-webkit-details-marker {
+  display: none;
+}
+
+.oq-trail-details summary::after {
+  content: '▾';
+  font-size: 0.85rem;
+  opacity: 0.7;
+  transition: transform 0.2s ease;
+}
+
+.oq-trail-details[open] summary::after {
+  transform: rotate(180deg);
+}
+
+.oq-rec-actions {
+  justify-content: center;
+  gap: 0.55rem;
+  flex-wrap: wrap;
+  margin-top: 0.55rem;
+}
+
+.oq-compact-banner {
+  margin-bottom: 0.65rem;
+  padding: 0.55rem 0.75rem;
+}
+
+@media (max-width: 768px) {
+  /* 1. Slim Header & Container */
+  .app-header {
+    padding: 0.38rem 0;
+  }
+
+  .header-inner {
+    padding: 0 0.75rem;
+  }
+
+  .header-action-btn {
+    width: 34px;
+    height: 34px;
+  }
+
+  .consolidation-container,
+  main.container {
+    padding-top: 0.4rem !important;
+    padding-left: 0.65rem !important;
+    padding-right: 0.65rem !important;
+    padding-bottom: 4.8rem !important;
+  }
+
+  /* 2. Compact Hero Cards (Keep task above the fold) */
+  .consolidation-hero {
+    padding: 0.6rem 0.8rem;
+    margin: 0.25rem 0 0.45rem;
+    border-radius: 14px;
+    gap: 0.65rem;
+  }
+
+  .consolidation-eyebrow {
+    display: none;
+  }
+
+  .consolidation-title {
+    font-size: 1.08rem;
+    margin: 0 0 0.15rem;
+  }
+
+  .consolidation-refs {
+    font-size: 0.78rem;
+  }
+
+  .consolidation-ring {
+    width: 52px;
+    height: 52px;
+  }
+
+  .attention-hero {
+    padding: 0.75rem 0.85rem;
+    margin-bottom: 0.65rem;
+    gap: 0.5rem;
+    border-radius: 14px;
+  }
+
+  .attention-eyebrow,
+  .attention-sub {
+    display: none;
+  }
+
+  .attention-title {
+    font-size: 1.12rem;
+    margin-bottom: 0;
+  }
+
+  .attention-stat-box {
+    padding: 0.4rem 0.7rem;
+    min-width: 88px;
+  }
+
+  .attention-stat-val {
+    font-size: 1.08rem;
+  }
+
+  .attention-practice-header {
+    margin-bottom: 0.45rem;
+    padding: 0.4rem 0.65rem;
+  }
+
+  .hero-command-card {
+    padding: 0.75rem 0.85rem;
+    margin-bottom: 0.65rem;
+    border-radius: 14px;
+  }
+
+  .hero-cmd-hint {
+    display: none;
+  }
+
+  .hero-cmd-title {
+    font-size: 1.12rem;
+    margin: 0.15rem 0;
+  }
+
+  .hero-ring-wrap {
+    width: 60px;
+    height: 60px;
+  }
+
+  .hero-stats-strip {
+    gap: 0.4rem;
+    margin-top: 0.5rem;
+  }
+
+  .hero-stat-pill {
+    padding: 0.4rem 0.55rem;
+  }
+
+  /* 3. Compact Meta, Stepper & Rail */
+  .consolidation-meta,
+  .hifz-meta {
+    padding: 0.35rem 0.55rem;
+    margin-bottom: 0.45rem;
+    font-size: 0.76rem;
+    gap: 0.35rem;
+  }
+
+  .tikrar-stepper,
+  .hifz-rail {
+    display: flex;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    gap: 0.3rem;
+    padding: 0.25rem 0.35rem;
+    margin-bottom: 0.45rem;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+  }
+
+  .tikrar-stepper::-webkit-scrollbar,
+  .hifz-rail::-webkit-scrollbar {
+    display: none;
+  }
+
+  .tikrar-step-btn,
+  .hifz-verse-chip {
+    flex: 0 0 auto;
+    padding: 0.3rem 0.55rem;
+    font-size: 0.75rem;
+  }
+
+  /* 4. Zero-Scroll Active Stage & Oral Quiz */
+  .consolidation-stage,
+  .oq-stage {
+    padding: 0.65rem 0.6rem;
+    border-radius: 14px;
+  }
+
+  .consolidation-stage-head,
+  .oq-stage-head {
+    margin-bottom: 0.35rem;
+  }
+
+  .consolidation-stage-head h2,
+  .oq-stage-head h2 {
+    font-size: 1rem;
+    margin: 0;
+  }
+
+  .oq-mobile-hide-hint {
+    display: none !important;
+  }
+
+  .attn-quiz-circles-row {
+    flex-wrap: nowrap;
+    justify-content: flex-start;
+    overflow-x: auto;
+    gap: 0.28rem;
+    margin: 0.3rem 0;
+    padding-bottom: 2px;
+    scrollbar-width: none;
+  }
+
+  .attn-quiz-circles-row::-webkit-scrollbar {
+    display: none;
+  }
+
+  .attn-quiz-circle {
+    flex: 0 0 auto;
+    width: 1.55rem;
+    height: 1.55rem;
+    font-size: 0.72rem;
+    border-width: 2px;
+  }
+
+  .tikrar-timer-box,
+  .oq-timer-box {
+    padding: 0.4rem 0.6rem;
+    margin: 0.3rem 0;
+    border-radius: 10px;
+  }
+
+  .tikrar-timer-top {
+    font-size: 0.78rem;
+    margin-bottom: 0.25rem;
+  }
+
+  .oq-slim-progress {
+    height: 4px !important;
+    margin: 0.25rem 0 0.45rem !important;
+  }
+
+  .tikrar-drill-box {
+    border-radius: 12px;
+  }
+
+  .tikrar-drill-head {
+    padding: 0.35rem 0.55rem;
+    gap: 0.35rem;
+  }
+
+  .tikrar-drill-pill {
+    font-size: 0.73rem;
+    padding: 0.18rem 0.45rem;
+  }
+
+  .tikrar-backward-card {
+    padding: 0.55rem 0.6rem;
+  }
+
+  .tikrar-backward-anchor-label {
+    font-size: 0.76rem;
+    margin-bottom: 0.3rem;
+  }
+
+  .oq-anchor-box,
+  .tikrar-backward-anchor-box {
+    padding: 0.5rem 0.6rem;
+    max-height: 24vh;
+    overflow-y: auto;
+    margin-bottom: 0.4rem;
+  }
+
+  .tikrar-drill-prompt-text,
+  .attn-quiz-reveal-text {
+    font-size: 1.12rem;
+    line-height: 1.78;
+  }
+
+  .attn-quiz-rec-box {
+    padding: 0.55rem 0.6rem;
+    margin-top: 0.4rem;
+    border-radius: 12px;
+  }
+
+  .studio-wave-wrap {
+    margin: 0.2rem auto !important;
+  }
+
+  .studio-wave-canvas {
+    height: 36px !important;
+  }
+
+  .oq-rec-actions {
+    width: 100%;
+    display: grid;
+    grid-template-columns: 1.3fr 1fr;
+    gap: 0.45rem;
+    margin-top: 0.45rem;
+  }
+
+  .oq-rec-actions .btn {
+    padding: 0.58rem 0.5rem;
+    font-size: 0.86rem;
+    min-width: 0 !important;
+    width: 100%;
+  }
+
+  .attn-quiz-reveal-box {
+    padding: 0.5rem 0.6rem;
+    margin-top: 0.4rem;
+    max-height: 22vh;
+    overflow-y: auto;
+  }
+
+  .attn-quiz-reveal-label {
+    font-size: 0.76rem;
+    margin-bottom: 0.25rem;
+  }
+
+  .attn-quiz-player-wrap {
+    margin-top: 0.45rem;
+    padding: 0.5rem 0.6rem;
+  }
+
+  .attn-quiz-player-head {
+    font-size: 0.78rem;
+  }
+
+  .attn-quiz-qari-row {
+    margin-top: 0.4rem;
+  }
+
+  .attn-quiz-judge-row {
+    gap: 0.45rem;
+    margin-top: 0.5rem;
+  }
+
+  .attn-quiz-judge-btn {
+    padding: 0.62rem 0.5rem;
+    font-size: 0.88rem;
+    border-radius: 10px;
+  }
+
+  .oq-trail-details {
+    margin-top: 0.45rem;
+    padding: 0.45rem 0.65rem;
+  }
+
+  /* 5. Compact Sticky Bottom Actions */
+  .stage-actions.is-sticky,
+  .hifz-actions {
+    padding: 0.45rem 0.65rem;
+    gap: 0.4rem;
+  }
+}

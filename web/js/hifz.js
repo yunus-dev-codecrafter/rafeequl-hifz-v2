@@ -257,28 +257,9 @@
     containerId: 'task-content',
     onCompleteCallback: null,
 
-    // "ما الآية التي بعدها؟" oral recitation quiz state (Special Attention only)
-    quizSteps: [],
-    quizIndex: 0,
+    // "ما الآية التي بعدها؟" oral recitation quiz engine (Special Attention only)
+    quizEngine: null,
     quizRoundsCompleted: 0,
-    quizPhase: 'ready', // 'ready' | 'recording' | 'review'
-    quizChain: [],
-    quizTimerId: null,
-    quizDeadline: 0,
-    quizRecordingPending: false,
-    quizRecording: false,
-    quizRecordingStopping: false,
-    quizAutoRecordAttempted: false,
-    quizPreReciting: false,
-    quizPrevAnchorRecited: false,
-    quizTimedOut: false,
-    quizRecordedUrl: null,
-    quizMediaRecorder: null,
-    quizMediaStream: null,
-    quizRecordingChunks: [],
-    quizRecordingSession: 0,
-    quizWaveCtrl: null,
-    quizStopWatchdogTimer: null,
 
     getContainer() {
       return document.getElementById(this.containerId || 'task-content');
@@ -950,643 +931,74 @@
     QUIZ_TOTAL_ROUNDS: ATTN_QUIZ_TOTAL_ROUNDS,
     QUIZ_TIME_LIMIT_MS: 60000,
 
-    clearQuizTimers() {
-      if (this.quizTimerId) { clearInterval(this.quizTimerId); this.quizTimerId = null; }
+    ensureQuizEngine() {
+      if (this.quizEngine) return this.quizEngine;
+      if (typeof window.OralQuizEngine !== 'function') return null;
+      this.quizEngine = new window.OralQuizEngine({
+        idPrefix: 'attn-oq',
+        totalRounds: this.QUIZ_TOTAL_ROUNDS,
+        timeLimitMs: this.QUIZ_TIME_LIMIT_MS,
+        showCircles: true,
+        isActive: () => !!(this.state && this.state.substage === 'attention_quiz'),
+        isPlaying: () => !!this.playing,
+        setPlaying: (v) => { this.playing = !!v; },
+        isRecordingSupported: () => this.isRecordingSupported(),
+        requestMic: () => this.requestMic(),
+        getBestMimeType: () => this.getBestMimeType(),
+        ensureAudio: () => this.ensureAudio(),
+        audioUrl: (s, a) => audioUrl(s, a),
+        stopAudio: () => this.stopAudio(),
+        playQariRange: (list) => this.playQariRange(list),
+        paint: () => this.paint(),
+        onRoundComplete: (roundsDone, totalRounds) => {
+          const isEn = hifzIsEnglish();
+          this.quizRoundsCompleted = roundsDone;
+          this.state.attn_quiz_rounds = Math.min(totalRounds, roundsDone);
+          if (roundsDone >= totalRounds) {
+            this.state.attn_quiz_rounds = totalRounds;
+            this.state.substage = 'attention_ladder';
+            this.persistNow();
+            showToast(isEn ? `🎉 All ${totalRounds} quiz rounds done! Starting the consolidation ladder.` : `🎉 أتممت ${hifzFormatNum(totalRounds)} جولات اختبار! بدء سُلّم التثبيت.`, false);
+            this.paint();
+          } else {
+            this.persistNow();
+            showToast(
+              isEn
+                ? `Round ${roundsDone} of ${totalRounds} done — next round!`
+                : `أتممت الجولة ${hifzFormatNum(roundsDone)} من ${hifzFormatNum(totalRounds)} — ابدأ الجولة التالية.`,
+              false
+            );
+            this.startQuizRound(false);
+          }
+        },
+      });
+      this.quizEngine.roundsCompleted = this.quizRoundsCompleted || 0;
+      return this.quizEngine;
     },
 
     cleanupQuizRecording() {
-      this.quizRecordingSession += 1;
-      this.clearQuizTimers();
-      if (this.quizWaveCtrl && typeof this.quizWaveCtrl.stop === 'function') {
-        this.quizWaveCtrl.stop();
-      }
-      this.quizWaveCtrl = null;
-      if (this.quizStopWatchdogTimer) {
-        clearTimeout(this.quizStopWatchdogTimer);
-        this.quizStopWatchdogTimer = null;
-      }
-      const recorder = this.quizMediaRecorder;
-      this.quizMediaRecorder = null;
-      if (recorder) {
-        recorder.ondataavailable = null;
-        recorder.onstop = null;
-        recorder.onerror = null;
-        if (recorder.state !== 'inactive') {
-          try { recorder.stop(); } catch (e) {}
-        }
-      }
-      if (this.quizMediaStream) {
-        this.quizMediaStream.getTracks().forEach((track) => track.stop());
-        this.quizMediaStream = null;
-      }
-      if (this.quizRecordedUrl) {
-        URL.revokeObjectURL(this.quizRecordedUrl);
-        this.quizRecordedUrl = null;
-      }
-      this.quizRecordingPending = false;
-      this.quizRecording = false;
-      this.quizRecordingStopping = false;
-      this.quizPreReciting = false;
-      this.quizRecordingChunks = [];
-    },
-
-    buildQuizSteps() {
-      const verses = this.verses || [];
-      if (!verses.length) return [];
-      const steps = [];
-      if (this.prevVerse) {
-        steps.push({ anchor: this.prevVerse, expected: verses[0], isPrevPageAnchor: true });
-      }
-      for (let i = 0; i < verses.length - 1; i++) {
-        steps.push({ anchor: verses[i], expected: verses[i + 1], isPrevPageAnchor: false });
-      }
-      return steps;
+      if (this.quizEngine) this.quizEngine.cleanupRecording();
     },
 
     startQuizRound(resetRounds = false) {
-      this.cleanupQuizRecording();
-      this.stopAudio();
+      const eng = this.ensureQuizEngine();
+      if (!eng) return;
       if (resetRounds) this.quizRoundsCompleted = 0;
-      this.quizSteps = this.buildQuizSteps();
-      this.quizIndex = 0;
-      this.quizPhase = 'ready';
-      this.quizAutoRecordAttempted = false;
-      this.quizPreReciting = false;
-      this.quizPrevAnchorRecited = false;
-      this.quizTimedOut = false;
-      this.quizChain = this.quizSteps.length ? [this.quizSteps[0].anchor] : [];
-      this.paint();
-    },
-
-    startQuizTimer() {
-      this.clearQuizTimers();
-      this.quizDeadline = Date.now() + this.QUIZ_TIME_LIMIT_MS;
-      const tick = () => {
-        const pill = document.getElementById('attn-quiz-timer-pill');
-        const numEl = document.getElementById('attn-quiz-timer-num');
-        const barEl = document.getElementById('attn-quiz-timer-bar');
-        if (!pill || !numEl || !barEl) { this.clearQuizTimers(); return; }
-        const remMs = Math.max(0, this.quizDeadline - Date.now());
-        const remSec = Math.ceil(remMs / 1000);
-        const pct = Math.max(0, Math.min(100, (remMs / this.QUIZ_TIME_LIMIT_MS) * 100));
-        numEl.textContent = hifzIsEnglish() ? `${remSec}s` : `${hifzFormatNum(remSec)} ث`;
-        barEl.style.width = `${pct.toFixed(1)}%`;
-        pill.classList.toggle('is-warn', remSec <= 10 && remSec > 5);
-        pill.classList.toggle('is-danger', remSec <= 5);
-        barEl.classList.toggle('is-warn', remSec <= 10 && remSec > 5);
-        barEl.classList.toggle('is-danger', remSec <= 5);
-        if (remMs <= 0 && this.quizRecording) {
-          this.stopQuizRecording(true);
-        }
-      };
-      tick();
-      this.quizTimerId = setInterval(tick, 100);
-    },
-
-    playQuizPrevAnchorThenRecord(anchor) {
-      if (!anchor || !this.quizPreReciting) return;
-      const audio = this.ensureAudio();
-      const session = this.quizRecordingSession;
-      this.playing = true;
-
-      const proceedToRecord = () => {
-        if (session !== this.quizRecordingSession || !this.quizPreReciting) return;
-        this.quizPreReciting = false;
-        this.playing = false;
-        audio.onended = null;
-        audio.onerror = null;
-        this.quizAutoRecordAttempted = true;
-        if (this.state && this.state.substage === 'attention_quiz' && this.quizPhase === 'ready') {
-          this.startQuizRecording();
-        }
-      };
-
-      if (typeof playQuranAudioSegment === 'function') {
-        playQuranAudioSegment(
-          audio,
-          audioUrl(anchor.surah, anchor.ayah),
-          anchor.audioStartSec,
-          anchor.audioEndSec,
-          proceedToRecord,
-          proceedToRecord
-        );
-      } else {
-        audio.onended = proceedToRecord;
-        audio.onerror = proceedToRecord;
-        audio.src = audioUrl(anchor.surah, anchor.ayah);
-        try {
-          const p = audio.play();
-          if (p && typeof p.catch === 'function') {
-            p.catch(() => proceedToRecord());
-          }
-        } catch (e) {
-          proceedToRecord();
-        }
-      }
-    },
-
-    skipQuizPreRecite() {
-      if (!this.quizPreReciting) return;
-      this.quizPreReciting = false;
-      this.stopAudio();
-      this.quizAutoRecordAttempted = true;
-      this.startQuizRecording();
-    },
-
-    async startQuizRecording() {
-      if (this.quizRecording || this.quizRecordingPending || this.quizPhase !== 'ready') return;
-      if (!this.isRecordingSupported()) {
-        showToast(hifzT('page_mic_unsupported', {}, 'التسجيل الصوتي غير مدعوم في هذا المتصفح.'), true);
-        return;
-      }
-      this.stopAudio();
-      this.cleanupQuizRecording();
-      this.quizTimedOut = false;
-
-      const session = this.quizRecordingSession;
-      this.quizRecordingPending = true;
-      this.paint();
-
-      let stream;
-      try {
-        stream = await this.requestMic();
-      } catch (err) {
-        if (session === this.quizRecordingSession) {
-          this.quizRecordingPending = false;
-          showToast(hifzT('page_mic_permission_denied', {}, 'تعذر الوصول إلى الميكروفون. يرجى السماح بالإذن لبدء التسميع.'), true);
-          this.paint();
-        }
-        return;
-      }
-
-      this.quizRecordingPending = false;
-      if (session !== this.quizRecordingSession) {
-        stream.getTracks().forEach((track) => track.stop());
-        return;
-      }
-
-      this.quizMediaStream = stream;
-      const chunks = this.quizRecordingChunks = [];
-      const mimeType = this.getBestMimeType();
-      let recorder;
-      try {
-        recorder = new MediaRecorder(stream, mimeType ? { mimeType } : {});
-      } catch (e) {
-        try {
-          recorder = new MediaRecorder(stream);
-        } catch (err) {
-          stream.getTracks().forEach((track) => track.stop());
-          this.quizMediaStream = null;
-          showToast(hifzT('page_recording_failed', {}, 'تعذر بدء التسجيل. يمكنك إعادة المحاولة.'), true);
-          this.paint();
-          return;
-        }
-      }
-      this.quizMediaRecorder = recorder;
-
-      recorder.ondataavailable = (e) => {
-        if (session !== this.quizRecordingSession) return;
-        if (e.data && e.data.size > 0) chunks.push(e.data);
-      };
-
-      recorder.onerror = () => {
-        if (session !== this.quizRecordingSession) return;
-        this.cleanupQuizRecording();
-        this.quizPhase = 'ready';
-        showToast(hifzT('page_recording_failed', {}, 'حدث خطأ أثناء التسجيل.'), true);
-        this.paint();
-      };
-
-      let finished = false;
-      const finalizeQuizRecording = (blob) => {
-        if (finished || session !== this.quizRecordingSession) return;
-        finished = true;
-        if (this.quizStopWatchdogTimer) {
-          clearTimeout(this.quizStopWatchdogTimer);
-          this.quizStopWatchdogTimer = null;
-        }
-        stream.getTracks().forEach((track) => track.stop());
-        if (this.quizMediaStream === stream) this.quizMediaStream = null;
-        if (this.quizMediaRecorder === recorder) this.quizMediaRecorder = null;
-        if (this.quizWaveCtrl && typeof this.quizWaveCtrl.stop === 'function') {
-          this.quizWaveCtrl.stop();
-        }
-        this.quizWaveCtrl = null;
-
-        if (blob && blob.size > 0) {
-          this.quizRecordedUrl = URL.createObjectURL(blob);
-        }
-        this.quizRecording = false;
-        this.quizRecordingStopping = false;
-        this.quizPhase = 'review';
-        this.paint();
-
-        const player = document.getElementById('quiz-recorded-audio');
-        if (this.quizRecordedUrl && player) {
-          player.src = this.quizRecordedUrl;
-          player.playbackRate = this.playbackRate || 1;
-          try {
-            const p = player.play();
-            if (p && typeof p.catch === 'function') p.catch(() => {});
-          } catch (e) {}
-        }
-      };
-
-      recorder.onstop = () => {
-        if (session !== this.quizRecordingSession) {
-          stream.getTracks().forEach((track) => track.stop());
-          if (this.quizMediaStream === stream) this.quizMediaStream = null;
-          return;
-        }
-        const finalMime = recorder.mimeType || mimeType || 'audio/webm';
-        const blob = new Blob(chunks, { type: finalMime });
-        finalizeQuizRecording(blob);
-      };
-
-      this.quizRecording = true;
-      this.quizPhase = 'recording';
-      try {
-        recorder.start(250);
-      } catch (e) {
-        stream.getTracks().forEach((track) => track.stop());
-        this.quizMediaStream = null;
-        this.quizMediaRecorder = null;
-        this.quizRecording = false;
-        this.quizPhase = 'ready';
-        showToast(hifzT('page_recording_failed', {}, 'تعذر بدء التسجيل.'), true);
-        this.paint();
-        return;
-      }
-
-      this.paint();
-      if (window.StudioRecorderUI && typeof StudioRecorderUI.startWaveform === 'function') {
-        this.quizWaveCtrl = StudioRecorderUI.startWaveform(
-          'quiz-recording-wave',
-          stream,
-          () => false,
-          () => this.quizRecording
-        );
-      }
-      this.startQuizTimer();
-    },
-
-    stopQuizRecording(isTimeout = false) {
-      if (this.quizRecordingStopping || !this.quizRecording) return;
-      this.quizTimedOut = !!isTimeout;
-      this.quizRecordingStopping = true;
-      this.clearQuizTimers();
-      if (this.quizWaveCtrl && typeof this.quizWaveCtrl.stop === 'function') {
-        this.quizWaveCtrl.stop();
-      }
-      this.quizWaveCtrl = null;
-      const stopBtn = document.getElementById('btn-quiz-stop-record');
-      if (stopBtn) {
-        stopBtn.disabled = true;
-        stopBtn.textContent = '⏳ ' + hifzT('page_recording_finishing', {}, 'جارٍ تجهيز التسجيل…');
-      }
-      this.quizRecording = false;
-      const recorder = this.quizMediaRecorder;
-      const stopSession = this.quizRecordingSession;
-      if (recorder && recorder.state !== 'inactive') {
-        if (this.quizStopWatchdogTimer) clearTimeout(this.quizStopWatchdogTimer);
-        this.quizStopWatchdogTimer = setTimeout(() => {
-          if (stopSession === this.quizRecordingSession && this.quizRecordingStopping) {
-            try {
-              if (typeof recorder.onstop === 'function') recorder.onstop();
-            } catch (err) {
-              this.quizRecordingStopping = false;
-              this.quizPhase = 'review';
-              this.paint();
-            }
-          }
-        }, 1200);
-        try {
-          recorder.stop();
-        } catch (e) {
-          try { recorder.onstop(); } catch (err) {
-            this.quizRecordingStopping = false;
-            this.quizPhase = 'review';
-            this.paint();
-          }
-        }
-        return;
-      }
-      if (this.quizMediaStream) {
-        this.quizMediaStream.getTracks().forEach((track) => track.stop());
-        this.quizMediaStream = null;
-      }
-      this.quizRecordingStopping = false;
-      this.quizPhase = 'review';
-      this.paint();
-    },
-
-    onQuizConfirmCorrect() {
-      const step = this.quizSteps[this.quizIndex];
-      if (!step || this.quizPhase !== 'review') return;
-      this.stopAudio();
-      this.cleanupQuizRecording();
-      this.quizChain.push(step.expected);
-      if (window.AudioEngine && typeof AudioEngine.playSuccess === 'function') AudioEngine.playSuccess();
-
-      const isEn = hifzIsEnglish();
-      this.quizIndex += 1;
-      this.quizPhase = 'ready';
-      this.quizAutoRecordAttempted = false;
-      this.quizPreReciting = false;
-      this.quizTimedOut = false;
-
-      if (this.quizIndex >= this.quizSteps.length) {
-        this.quizRoundsCompleted += 1;
-        this.state.attn_quiz_rounds = Math.min(this.QUIZ_TOTAL_ROUNDS, this.quizRoundsCompleted);
-        if (window.AudioEngine && typeof AudioEngine.playCelebration === 'function') AudioEngine.playCelebration();
-        if (this.quizRoundsCompleted >= this.QUIZ_TOTAL_ROUNDS) {
-          this.state.attn_quiz_rounds = this.QUIZ_TOTAL_ROUNDS;
-          this.state.substage = 'attention_ladder';
-          this.persistNow();
-          showToast(isEn ? `🎉 All ${this.QUIZ_TOTAL_ROUNDS} quiz rounds done! Starting the consolidation ladder.` : `🎉 أتممت ${hifzFormatNum(this.QUIZ_TOTAL_ROUNDS)} جولات اختبار! بدء سُلّم التثبيت.`, false);
-          this.paint();
-        } else {
-          this.persistNow();
-          showToast(
-            isEn
-              ? `Round ${this.quizRoundsCompleted} of ${this.QUIZ_TOTAL_ROUNDS} done — next round!`
-              : `أتممت الجولة ${hifzFormatNum(this.quizRoundsCompleted)} من ${hifzFormatNum(this.QUIZ_TOTAL_ROUNDS)} — ابدأ الجولة التالية.`,
-            false
-          );
-          this.startQuizRound(false);
-        }
-      } else {
-        this.paint();
-      }
-    },
-
-    onQuizConfirmWrong() {
-      if (this.quizPhase !== 'review') return;
-      this.stopAudio();
-      this.cleanupQuizRecording();
-      if (window.AudioEngine && typeof AudioEngine.playUndo === 'function') AudioEngine.playUndo();
-      const isEn = hifzIsEnglish();
-      showToast(
-        isEn
-          ? '❌ Incorrect! Restarting round from the first verse...'
-          : '❌ تلاوة غير صحيحة! سيتم إعادة الجولة من أول آية...',
-        true
-      );
-      this.startQuizRound(false);
-    },
-
-    onQuizHelp() {
-      if (this.quizPhase !== 'recording') return;
-      this.stopAudio();
-      this.cleanupQuizRecording();
-      this.quizPhase = 'help';
-      this.paint();
-    },
-
-    onQuizHelpDone() {
-      if (this.quizPhase !== 'help') return;
-      this.stopAudio();
-      this.cleanupQuizRecording();
-      if (window.AudioEngine && typeof AudioEngine.playUndo === 'function') AudioEngine.playUndo();
-      const isEn = hifzIsEnglish();
-      showToast(
-        isEn
-          ? '🔄 Restarting round from the first verse...'
-          : '🔄 سيتم إعادة الجولة من أول آية...',
-        false
-      );
-      this.startQuizRound(false);
+      eng.roundsCompleted = this.quizRoundsCompleted || 0;
+      eng.startRound(this.verses, this.prevVerse, resetRounds, true);
     },
 
     stageAttentionQuizHtml() {
+      const eng = this.ensureQuizEngine();
+      if (!eng) return '';
+      eng.roundsCompleted = this.quizRoundsCompleted || 0;
       const isEn = hifzIsEnglish();
-      const quizRounds = this.quizRoundsCompleted || 0;
-      const totalRounds = this.QUIZ_TOTAL_ROUNDS;
-      const step = this.quizSteps[this.quizIndex];
-      if (!step) return `<div class="consolidation-stage"><p class="hint" style="text-align:center;">${hifzEsc(isEn ? 'Loading quiz...' : 'جارٍ تحميل الاختبار…')}</p></div>`;
-
-      const totalLinks = this.quizSteps.length;
-      const pct = totalLinks > 0 ? Math.round((this.quizIndex / totalLinks) * 100) : 0;
-      const isFirst = this.quizIndex === 0;
-
-      // Circles row
-      const circlesHtml = Array.from({ length: totalRounds }, (_, i) => {
-        const done = i < quizRounds;
-        const active = i === quizRounds;
-        const cls = done ? 'attn-quiz-circle is-done' : (active ? 'attn-quiz-circle is-active' : 'attn-quiz-circle');
-        return `<div class="${cls}" title="${isEn ? `Round ${i + 1}` : `الجولة ${hifzFormatNum(i + 1)}`}">${done ? '✓' : hifzFormatNum(i + 1)}</div>`;
-      }).join('');
-
-      // Chain trail
-      const chainHtml = this.quizChain.length > 1
-        ? `<div class="tikrar-backward-trail" dir="rtl">
-             <div class="tikrar-backward-trail-title">🔗 ${hifzEsc(isEn ? 'Chain so far:' : 'ما تم ربطه حتى الآن:')}</div>
-             <div class="tikrar-backward-trail-chips">
-               ${this.quizChain.map((v, idx) => `<span>${hifzEsc(typeof formatWaqfArabicLabel === 'function' ? formatWaqfArabicLabel(v, hifzFormatNum, true) : `${v.surahName} ${hifzFormatNum(v.ayah)}`)}</span>${idx < this.quizChain.length - 1 ? '<em>→</em>' : ''}`).join('')}
-             </div>
-           </div>`
-        : '';
-
-      const anchorBadge = step.isPrevPageAnchor
-        ? `<span class="tikrar-attempt-chip" style="background:#fef3c7; color:#b45309;">📖 ${hifzEsc(isEn ? 'Last ayah of previous page' : 'آخر آية من الصفحة السابقة')}</span>`
-        : (isFirst
-            ? `<span class="tikrar-attempt-chip" style="background:#ecfdf5; color:#047857;">🟢 ${hifzEsc(isEn ? 'First ayah of page' : 'أول آية في الصفحة')}</span>`
-            : '');
-
-      let phaseHtml = '';
-      if (this.quizPreReciting) {
-        phaseHtml = `
-          <div class="attn-quiz-rec-box">
-            <div class="recording-pulse-badge" style="background:var(--accent-soft); color:var(--accent); border-color:var(--accent-soft-border); margin-bottom:0.65rem;">
-              <span>🔊</span>
-              <span>${hifzEsc(isEn ? 'Listening to the last ayah of the previous page...' : 'جارٍ تلاوة آخر آية من الصفحة السابقة...')}</span>
-            </div>
-            <p class="hint" style="margin:0 0 0.75rem; text-align:center;">
-              ${hifzEsc(isEn ? 'Recording will start automatically right after the Qari finishes.' : 'سيبدأ التسجيل تلقائياً فور انتهاء القارئ.')}
-            </p>
-            <button type="button" class="btn btn-ghost btn-sm" id="btn-quiz-skip-prerecite">
-              ⏭️ ${hifzEsc(isEn ? 'Skip & Record Now' : 'تخطي وبدء التسجيل الآن')}
-            </button>
-          </div>`;
-      } else if (this.quizRecordingPending) {
-        phaseHtml = `
-          <div class="attn-quiz-rec-box">
-            <div class="consolidation-spinner" aria-hidden="true"></div>
-            <p class="hint" style="margin:0.5rem 0 0;">${hifzEsc(hifzT('page_mic_requesting', {}, 'جارٍ تجهيز الميكروفون…'))}</p>
-          </div>`;
-      } else if (this.quizPhase === 'recording') {
-        phaseHtml = `
-          <div class="attn-quiz-rec-box is-recording">
-            <div class="recording-pulse-badge" style="margin-bottom:0.5rem;">
-              <span class="recording-dot"></span>
-              <span>${hifzEsc(isEn ? 'Recite the next ayah now (60s limit)...' : 'سمّع الآية التالية غيباً الآن (٦٠ ثانية)...')}</span>
-            </div>
-            <div class="studio-wave-wrap" style="width:100%; max-width:360px; margin:0.4rem auto;">
-              <canvas id="quiz-recording-wave" class="studio-wave-canvas" width="360" height="52"></canvas>
-            </div>
-            <div class="rh-rec-primary-zone">
-              <button type="button" class="btn btn-danger btn-stop-record rh-btn-stop-main" id="btn-quiz-stop-record">
-                ⏹️ ${hifzEsc(isEn ? 'Done Reciting' : 'تم التسميع')}
-              </button>
-            </div>
-            <div class="rh-rec-help-zone">
-              <button type="button" class="btn rh-btn-help-safe" id="btn-quiz-help">
-                💡 ${hifzEsc(isEn ? 'Stuck? Show Ayah' : 'تعثرت؟ كشف الآية')}
-              </button>
-            </div>
-          </div>`;
-      } else if (this.quizPhase === 'help') {
-        phaseHtml = `
-          <div class="studio-autostop-banner" role="status" style="margin-bottom:0.85rem;">
-            <span class="studio-autostop-icon">💡</span>
-            <div class="studio-autostop-copy">
-              <strong>${hifzEsc(isEn ? 'Ayah revealed (Timer stopped)' : 'تم كشف الآية (توقف المؤقت)')}</strong>
-              <span>${hifzEsc(isEn ? 'Review the verse below. When you are done, the round will restart from the beginning.' : 'راجع الآية أدناه، وعند الانتهاء ستُعاد الجولة من البداية.')}</span>
-            </div>
-          </div>
-          <div class="attn-quiz-reveal-box" dir="rtl">
-            <div class="attn-quiz-reveal-label">
-              <span>📖 ${hifzEsc(isEn ? 'Next ayah:' : 'الآية التالية:')}</span>
-              <span class="tikrar-attempt-chip">${hifzEsc(step.expected.surahName)} · ${hifzEsc(typeof formatWaqfArabicLabel === 'function' && step.expected.isWaqfSegment ? formatWaqfArabicLabel(step.expected, hifzFormatNum, false) : (isEn ? `v.${step.expected.ayah}` : `آية ${hifzFormatNum(step.expected.ayah)}`))}</span>
-            </div>
-            <p class="attn-quiz-reveal-text">﴿ ${hifzEsc(step.expected.text)} ﴾</p>
-          </div>
-          <div class="attn-quiz-qari-row">
-            <button type="button" class="btn btn-ghost btn-sm${this.playing ? ' hidden' : ''}" id="btn-quiz-qari">
-              🔊 ${hifzEsc(isEn ? 'Listen to Qari' : 'استمع للقارئ')}
-            </button>
-            <button type="button" class="btn btn-ghost btn-sm${!this.playing ? ' hidden' : ''}" id="btn-quiz-stop-qari">
-              ⏹️ ${hifzEsc(isEn ? 'Stop Qari' : 'إيقاف القارئ')}
-            </button>
-          </div>
-          <div class="consolidation-actions" style="justify-content:center; margin-top:0.9rem;">
-            <button type="button" class="btn btn-primary btn-record-main" id="btn-quiz-help-done">
-              ✓ ${hifzEsc(isEn ? 'Done — Restart Round' : 'تمت المراجعة — إعادة الجولة من البداية')}
-            </button>
-          </div>`;
-      } else if (this.quizPhase === 'review') {
-        const timeoutBanner = this.quizTimedOut
-          ? `<div class="studio-autostop-banner" role="status" style="margin-bottom:0.85rem;">
-               <span class="studio-autostop-icon">⏱️</span>
-               <div class="studio-autostop-copy">
-                 <strong>${hifzEsc(isEn ? '60 seconds elapsed' : 'انتهت الـ ٦٠ ثانية')}</strong>
-                 <span>${hifzEsc(isEn ? 'Recording stopped automatically. Compare your recitation with the verse below.' : 'توقف التسجيل تلقائياً. استمع لتلاوتك وطابقها مع الآية الصحيحة أدناه.')}</span>
-               </div>
-             </div>`
-          : '';
-        const speedPills = [1, 1.25, 1.5].map((sp) => `
-          <button type="button" class="studio-speed-pill${(this.playbackRate || 1) === sp ? ' active' : ''}" data-quiz-speed="${sp}">${sp}x</button>
-        `).join('');
-        const audioPlayerHtml = this.quizRecordedUrl
-          ? `<div class="attn-quiz-player-wrap">
-               <div class="attn-quiz-player-head">
-                 <span>🎧 ${hifzEsc(isEn ? 'Your recitation:' : 'تسجيل تلاوتك:')}</span>
-                 <div class="studio-speed-pills">${speedPills}</div>
-               </div>
-               <audio id="quiz-recorded-audio" class="studio-audio-el" controls src="${hifzEsc(this.quizRecordedUrl)}"></audio>
-             </div>`
-          : `<p class="hint" style="text-align:center;">${hifzEsc(isEn ? 'No audio captured.' : 'لم يتم التقاط صوت.')}</p>`;
-
-        phaseHtml = `
-          ${timeoutBanner}
-          <div class="attn-quiz-reveal-box" dir="rtl">
-            <div class="attn-quiz-reveal-label">
-              <span>📖 ${hifzEsc(isEn ? 'Correct next ayah:' : 'الآية الصحيحة التالية:')}</span>
-              <span class="tikrar-attempt-chip">${hifzEsc(step.expected.surahName)} · ${hifzEsc(typeof formatWaqfArabicLabel === 'function' && step.expected.isWaqfSegment ? formatWaqfArabicLabel(step.expected, hifzFormatNum, false) : (isEn ? `v.${step.expected.ayah}` : `آية ${hifzFormatNum(step.expected.ayah)}`))}</span>
-            </div>
-            <p class="attn-quiz-reveal-text">﴿ ${hifzEsc(step.expected.text)} ﴾</p>
-          </div>
-          ${audioPlayerHtml}
-          <div class="attn-quiz-qari-row">
-            <button type="button" class="btn btn-ghost btn-sm${this.playing ? ' hidden' : ''}" id="btn-quiz-qari">
-              🔊 ${hifzEsc(isEn ? 'Listen to Qari' : 'استمع للقارئ')}
-            </button>
-            <button type="button" class="btn btn-ghost btn-sm${!this.playing ? ' hidden' : ''}" id="btn-quiz-stop-qari">
-              ⏹️ ${hifzEsc(isEn ? 'Stop Qari' : 'إيقاف القارئ')}
-            </button>
-          </div>
-          <div class="attn-quiz-judge-row">
-            <button type="button" class="btn btn-primary attn-quiz-judge-btn is-correct" id="btn-quiz-correct">
-              ✓ ${hifzEsc(isEn ? 'Correct — Next' : 'صحيح — التالي')}
-            </button>
-            <button type="button" class="btn btn-danger attn-quiz-judge-btn is-wrong" id="btn-quiz-wrong">
-              ✕ ${hifzEsc(isEn ? 'Wrong — Reset' : 'خطأ — إعادة من الأول')}
-            </button>
-          </div>`;
-      } else {
-        phaseHtml = `
-          <div class="attn-quiz-rec-box">
-            <p class="hint" style="margin:0 0 0.85rem; text-align:center;">
-              ${hifzEsc(isEn
-                ? 'Think of the next ayah, then open the recorder. You will have 60 seconds to recite it.'
-                : 'استحضر الآية التالية في ذهنك، ثم افتح المسجل؛ سيكون لديك ٦٠ ثانية لتسميعها.')}
-            </p>
-            <button type="button" class="btn btn-primary btn-record-main" id="btn-quiz-start-record">
-              🎙️ ${hifzEsc(isEn ? 'Open Recorder & Recite (60s)' : 'افتح المسجل وابدأ التسميع (٦٠ ث)')}
-            </button>
-          </div>`;
-      }
-
-      return `
-        <section class="consolidation-stage">
-          <div class="consolidation-stage-head">
-            <h2>🎙️ ${hifzEsc(isEn ? 'What Comes Next? Oral Test' : 'اختبار: ما الآية التي بعدها؟')}</h2>
-            <p class="hint">${hifzEsc(isEn
-              ? `Recite the next ayah from memory within 60s, then compare with the correct verse. Any mistake resets the round. Complete ${totalRounds} clean rounds to proceed.`
-              : `سمّع الآية التالية غيباً خلال ٦٠ ثانية ثم طابق تسجيلك مع الآية الصحيحة. أي خطأ يُعيد الجولة من البداية. أتمم ${hifzFormatNum(totalRounds)} جولات نظيفة للمتابعة.`)}</p>
-          </div>
-
-          <!-- 10 Round Circles -->
-          <div class="attn-quiz-circles-row">
-            ${circlesHtml}
-          </div>
-
-          <!-- Timer box -->
-          <div class="tikrar-timer-box">
-            <div class="tikrar-timer-top">
-              <span class="tikrar-timer-label">
-                ${hifzEsc(isEn ? `Round ${quizRounds + 1} / ${totalRounds}` : `الجولة ${hifzFormatNum(quizRounds + 1)} من ${hifzFormatNum(totalRounds)}`)}
-                <em class="tikrar-attempt-chip">${hifzEsc(isEn ? `Ayah ${this.quizIndex + 1}/${totalLinks}` : `آية ${hifzFormatNum(this.quizIndex + 1)}/${hifzFormatNum(totalLinks)}`)}</em>
-              </span>
-              <span class="tikrar-timer-pill" id="attn-quiz-timer-pill">
-                ⏱️ <strong id="attn-quiz-timer-num">${hifzEsc(isEn ? '60s' : `${hifzFormatNum(60)} ث`)}</strong>
-              </span>
-            </div>
-            <div class="tikrar-timer-track">
-              <div class="tikrar-timer-bar" id="attn-quiz-timer-bar" style="width:100%;"></div>
-            </div>
-          </div>
-
-          <!-- Progress within round -->
-          <div class="consolidation-progress-line">
-            <span>${hifzEsc(isEn ? 'Round progress' : 'تقدم الجولة')}</span>
-            <strong>${pct}%</strong>
-          </div>
-          <div class="consolidation-progress">
-            <span style="width:${pct}%; background:#d97706;"></span>
-          </div>
-
-          <!-- Question card -->
-          <div class="tikrar-drill-box" dir="rtl">
-            <div class="tikrar-drill-head">
-              <span class="tikrar-drill-pill">🔗 ${hifzEsc(isEn ? 'What comes next?' : 'ما الآية التي بعدها؟')}</span>
-              <span class="tikrar-drill-pill">${hifzEsc(step.anchor.surahName)} · ${hifzEsc(typeof formatWaqfArabicLabel === 'function' && step.anchor.isWaqfSegment ? formatWaqfArabicLabel(step.anchor, hifzFormatNum, false) : (isEn ? `v.${step.anchor.ayah}` : `آية ${hifzFormatNum(step.anchor.ayah)}`))}</span>
-            </div>
-            <div class="tikrar-drill-card tikrar-backward-card">
-              <div class="tikrar-backward-anchor-label">
-                <span>📍 ${hifzEsc(isEn ? 'Current ayah' : 'الآية الحالية')}</span>
-                ${anchorBadge}
-              </div>
-              <div class="tikrar-drill-prompt-box tikrar-backward-anchor-box">
-                <p class="tikrar-drill-prompt-text">﴿ ${hifzEsc(step.anchor.text)} ﴾</p>
-              </div>
-              <div class="tikrar-backward-q-title">${hifzEsc(isEn ? 'Recite the ayah that comes directly after:' : 'سمّع الآية التي تأتي بعدها مباشرة:')}</div>
-              ${phaseHtml}
-            </div>
-          </div>
-
-          ${chainHtml}
-        </section>`;
+      return eng.renderHtml({
+        title: isEn ? 'What Comes Next? Oral Test' : 'اختبار: ما الآية التي بعدها؟',
+        subtitle: isEn
+          ? `Recite the next ayah from memory within 60s, then compare. Any mistake resets the round (${this.QUIZ_TOTAL_ROUNDS} clean rounds).`
+          : `سمّع الآية التالية غيباً خلال ٦٠ ثانية ثم طابق تسجيلك. أي خطأ يُعيد الجولة (${hifzFormatNum(this.QUIZ_TOTAL_ROUNDS)} جولات نظيفة).`,
+      });
     },
 
     clearLimitTimer() {
@@ -1921,13 +1333,13 @@
       if (recPlayer) {
         try { recPlayer.pause(); } catch (e) {}
       }
-      const quizRecPlayer = document.getElementById('quiz-recorded-audio');
+      const quizRecPlayer = document.getElementById('attn-oq-recorded-audio');
       if (quizRecPlayer) {
         try { quizRecPlayer.pause(); } catch (e) {}
       }
-      const quizStopQariBtn = document.getElementById('btn-quiz-stop-qari');
+      const quizStopQariBtn = document.getElementById('attn-oq-stop-qari');
       if (quizStopQariBtn) quizStopQariBtn.classList.add('hidden');
-      const quizQariBtn = document.getElementById('btn-quiz-qari');
+      const quizQariBtn = document.getElementById('attn-oq-qari');
       if (quizQariBtn) quizQariBtn.classList.remove('hidden');
       document.querySelectorAll('.consolidation-ayah.is-playing, .hifz-ayah-showcase.is-playing').forEach((el) => {
         el.classList.remove('is-playing');
@@ -1957,13 +1369,13 @@
       if (recPlayer) {
         try { recPlayer.pause(); } catch (e) {}
       }
-      const quizRecPlayer = document.getElementById('quiz-recorded-audio');
+      const quizRecPlayer = document.getElementById('attn-oq-recorded-audio');
       if (quizRecPlayer) {
         try { quizRecPlayer.pause(); } catch (e) {}
       }
-      const quizQariBtn = document.getElementById('btn-quiz-qari');
+      const quizQariBtn = document.getElementById('attn-oq-qari');
       if (quizQariBtn) quizQariBtn.classList.add('hidden');
-      const quizStopQariBtn = document.getElementById('btn-quiz-stop-qari');
+      const quizStopQariBtn = document.getElementById('attn-oq-stop-qari');
       if (quizStopQariBtn) quizStopQariBtn.classList.remove('hidden');
       this.playing = true;
       this.playingIndex = 0;
@@ -3335,16 +2747,9 @@
       if (this.state.complete) {
         bodyHtml = this.completeHtml();
       } else if (this.state.substage === 'attention_quiz') {
-        // Initialise quiz steps if not yet built (e.g. first entry)
-        if (!this.quizSteps.length) {
-          this.quizSteps = this.buildQuizSteps();
-          this.quizIndex = 0;
-          this.quizPhase = 'ready';
-          this.quizAutoRecordAttempted = false;
-          this.quizPreReciting = false;
-          this.quizPrevAnchorRecited = false;
-          this.quizTimedOut = false;
-          this.quizChain = this.quizSteps.length ? [this.quizSteps[0].anchor] : [];
+        const eng = this.ensureQuizEngine();
+        if (eng && !eng.steps.length) {
+          eng.startRound(this.verses, this.prevVerse, false, false);
         }
         bodyHtml = this.stageAttentionQuizHtml();
       } else if (this.state.substage === 'attention_ladder') {
@@ -3369,35 +2774,8 @@
       if (!this.isSpecialAttention) this.mountNotes();
       if (this.state.substage !== 'attention_quiz') {
         this.cleanupQuizRecording();
-      } else if (
-        this.quizPhase === 'ready' &&
-        !this.quizRecording &&
-        !this.quizRecordingPending &&
-        !this.quizRecordingStopping &&
-        !this.quizPreReciting &&
-        this.quizSteps.length > 0
-      ) {
-        const curStep = this.quizSteps[this.quizIndex];
-        if (curStep && curStep.isPrevPageAnchor && !this.quizPrevAnchorRecited) {
-          this.quizPrevAnchorRecited = true;
-          this.quizPreReciting = true;
-          this.paint();
-          this.playQuizPrevAnchorThenRecord(curStep.anchor);
-        } else if (!this.quizAutoRecordAttempted) {
-          this.quizAutoRecordAttempted = true;
-          setTimeout(() => {
-            if (
-              this.state &&
-              this.state.substage === 'attention_quiz' &&
-              this.quizPhase === 'ready' &&
-              !this.quizRecording &&
-              !this.quizRecordingPending &&
-              !this.quizPreReciting
-            ) {
-              this.startQuizRecording();
-            }
-          }, 0);
-        }
+      } else if (this.quizEngine) {
+        this.quizEngine.afterPaint();
       }
       this.scrollRailToActive();
       this.updateSyncDom();
@@ -3633,52 +3011,8 @@
       if (attnAuditRetryBtn) attnAuditRetryBtn.addEventListener('click', () => this.rerecord());
 
       // Special Attention oral quiz bindings
-      const quizSkipPreBtn = document.getElementById('btn-quiz-skip-prerecite');
-      if (quizSkipPreBtn) quizSkipPreBtn.addEventListener('click', () => this.skipQuizPreRecite());
-
-      const quizStartRecBtn = document.getElementById('btn-quiz-start-record');
-      if (quizStartRecBtn) quizStartRecBtn.addEventListener('click', () => this.startQuizRecording());
-
-      const quizStopRecBtn = document.getElementById('btn-quiz-stop-record');
-      if (quizStopRecBtn) quizStopRecBtn.addEventListener('click', () => this.stopQuizRecording(false));
-
-      const quizHelpBtn = document.getElementById('btn-quiz-help');
-      if (quizHelpBtn) quizHelpBtn.addEventListener('click', () => this.onQuizHelp());
-
-      const quizHelpDoneBtn = document.getElementById('btn-quiz-help-done');
-      if (quizHelpDoneBtn) quizHelpDoneBtn.addEventListener('click', () => this.onQuizHelpDone());
-
-      const quizQariBtn = document.getElementById('btn-quiz-qari');
-      if (quizQariBtn) {
-        quizQariBtn.addEventListener('click', () => {
-          const step = this.quizSteps[this.quizIndex];
-          if (step && step.expected) this.playQariRange([step.expected]);
-        });
-      }
-
-      const quizStopQariBtn = document.getElementById('btn-quiz-stop-qari');
-      if (quizStopQariBtn) quizStopQariBtn.addEventListener('click', () => this.stopAudio());
-
-      const quizCorrectBtn = document.getElementById('btn-quiz-correct');
-      if (quizCorrectBtn) quizCorrectBtn.addEventListener('click', () => this.onQuizConfirmCorrect());
-
-      const quizWrongBtn = document.getElementById('btn-quiz-wrong');
-      if (quizWrongBtn) quizWrongBtn.addEventListener('click', () => this.onQuizConfirmWrong());
-
-      document.querySelectorAll('[data-quiz-speed]').forEach((btn) => {
-        btn.addEventListener('click', () => {
-          const num = Number(btn.dataset.quizSpeed) || 1;
-          this.playbackRate = num;
-          const qp = document.getElementById('quiz-recorded-audio');
-          if (qp) qp.playbackRate = num;
-          document.querySelectorAll('[data-quiz-speed]').forEach((b) => {
-            b.classList.toggle('active', Number(b.dataset.quizSpeed) === num);
-          });
-        });
-      });
-      const quizPlayer = document.getElementById('quiz-recorded-audio');
-      if (quizPlayer && this.playbackRate && this.playbackRate !== 1) {
-        quizPlayer.playbackRate = this.playbackRate;
+      if (this.quizEngine) {
+        this.quizEngine.bindEvents(() => this.verses, () => this.prevVerse);
       }
 
       // Modals
