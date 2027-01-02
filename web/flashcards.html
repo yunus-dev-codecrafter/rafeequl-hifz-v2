@@ -1,4 +1,4 @@
-<!DOCTYPE html>
+﻿﻿﻿<!DOCTYPE html>
 <html lang="ar" dir="rtl" data-theme="light">
 <head>
   <meta charset="UTF-8">
@@ -15,11 +15,12 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="css/style.css?v=83">
-  <link rel="stylesheet" href="css/kalimaat.css?v=83">
-  <script src="js/i18n.js?v=83"></script>
+  <link rel="stylesheet" href="css/style.css?v=90">
+  <link rel="stylesheet" href="css/kalimaat.css?v=90">
+  <script src="js/i18n.js?v=90"></script>
 </head>
 <body>
+  <a class="skip-link" href="#main-content" data-i18n="skip_to_content">تخطَّ إلى المحتوى الرئيسي</a>
 
   <!-- Header -->
   <header class="app-header">
@@ -109,7 +110,7 @@
     </div>
   </header>
 
-  <main class="container">
+  <main id="main-content" class="container" tabindex="-1">
 
     <section class="fc-hero">
       <div class="fc-hero-glow" aria-hidden="true"></div>
@@ -118,7 +119,7 @@
           <div class="fc-hero-orb" aria-hidden="true">۝</div>
           <div class="fc-hero-copy">
             <span class="fc-hero-kicker" data-i18n="fc_hero_kicker">المعالجة الذكية</span>
-            <h2 data-i18n="fc_head_title">تدريب بطاقات الأخطاء السابقة</h2>
+            <h1 data-i18n="fc_head_title">تدريب بطاقات الأخطاء السابقة</h1>
             <p class="hint" data-i18n="fc_head_desc">كرر تلاوة الآيات التي سُجلت عليها أخطاء حتى تتقنها وتنتقل تلقائياً إلى الأرشيف.</p>
           </div>
         </div>
@@ -191,35 +192,35 @@
     </section>
 
     <!-- Loading State -->
-    <div id="deck-loading" style="text-align: center; padding: 3rem 1rem;">
+    <div id="deck-loading" class="fc-loading">
       <p class="hint" data-i18n="fc_loading_text">جاري تحميل رزمة البطاقات الذكية…</p>
     </div>
 
     <!-- Empty State -->
-    <div id="deck-empty" class="chips-card hidden" style="text-align: center; padding: 3rem 1.5rem;">
-      <div style="font-size: 3rem; margin-bottom: 0.5rem;">🎉</div>
+    <div id="deck-empty" class="chips-card hidden fc-empty">
+      <div class="fc-empty-icon">🎉</div>
       <h3 id="deck-empty-title" data-i18n="fc_empty_title">مبارك! لا توجد أخطاء نشطة بانتظار المعالجة</h3>
-      <p class="hint" id="deck-empty-desc" style="margin-bottom: 1.5rem;" data-i18n="fc_empty_desc">تم إتقان جميع الأخطاء المسجلة أو لم يتم تسجيل أي أخطاء جديدة اليوم.</p>
-      <div style="display:flex; justify-content:center; gap:0.75rem; flex-wrap:wrap;">
+      <p class="hint fc-empty-desc" id="deck-empty-desc" data-i18n="fc_empty_desc">تم إتقان جميع الأخطاء المسجلة أو لم يتم تسجيل أي أخطاء جديدة اليوم.</p>
+      <div class="fc-empty-actions">
         <a href="history.html" class="btn btn-success" data-i18n="fc_btn_view_history">عرض سجل الأخطاء المتقنة 📜</a>
         <a href="dashboard.html" class="btn btn-ghost" data-i18n="back_to_tasks">العودة لدفتر المهام</a>
       </div>
     </div>
 
     <!-- Session Summary -->
-    <div id="deck-summary" class="chips-card hidden" style="text-align:center; padding:2.5rem 1.5rem;"></div>
+    <div id="deck-summary" class="chips-card hidden fc-summary"></div>
 
     <!-- Interactive 3D Flashcard Stage -->
     <div id="deck-stage" class="flashcard-stage hidden">
-      <div id="flashcard" class="flashcard" role="button" tabindex="0" title="انقر لقلب البطاقة" data-i18n-title="fc_card_hint_front">
+      <div id="flashcard" class="flashcard" title="انقر لقلب البطاقة" data-i18n-title="fc_card_hint_front">
         <!-- Front Face -->
         <div class="card-face card-front">
-          <div style="display:flex; justify-content:space-between; align-items:center;">
+          <div class="fc-stage-top">
             <span id="fc-tag" class="fc-tag-pill">—</span>
-            <span id="fc-page" style="font-weight:700; color:var(--muted)">صفحة —</span>
+            <span id="fc-page" class="fc-page-indicator">صفحة —</span>
           </div>
 
-          <div style="text-align:center; padding: 1.5rem 0;">
+          <div class="fc-stage-center">
             <h2 id="fc-surah" class="fc-surah-title">سورة —</h2>
             <p id="fc-ayah" class="fc-ayah-sub">الآية —</p>
           </div>
@@ -239,7 +240,7 @@
               <div id="fc-practice-hint" class="fc-practice-hint"></div>
             </div>
 
-            <p class="hint" style="text-align:center; margin-top:0.75rem; margin-bottom:0;" data-i18n="fc_card_hint_front">
+            <p class="hint fc-card-hint" data-i18n="fc_card_hint_front">
               💡 انقر على البطاقة لقلبها وقراءة الآية والملاحظة
             </p>
           </div>
@@ -247,19 +248,19 @@
 
         <!-- Back Face -->
         <div class="card-face card-back">
-          <div style="display:flex; justify-content:space-between; align-items:center; gap:0.5rem;">
-            <span style="font-weight:700; color:var(--accent)" data-i18n="fc_ayah_text_label">نص الآية</span>
-            <span id="fc-record" style="font-size:0.78rem; color:var(--muted)"></span>
+          <div class="fc-face-head">
+            <span class="fc-face-label" data-i18n="fc_ayah_text_label">نص الآية</span>
+            <span id="fc-record" class="fc-record"></span>
           </div>
 
           <div id="fc-ayah-text" class="fc-ayah-text">—</div>
 
           <div class="fc-audio-row">
-            <button type="button" id="btn-play-ayah" class="btn btn-ghost" style="font-size:0.82rem;" data-i18n="fc_play_btn">▶ التلاوة</button>
-            <button type="button" id="btn-play-pair" class="btn btn-ghost hidden" style="font-size:0.82rem;" data-i18n="fc_play_pair">▶ الآيتان معاً</button>
+            <button type="button" id="btn-play-ayah" class="btn btn-ghost fc-play-btn" data-i18n="fc_play_btn">▶ التلاوة</button>
+            <button type="button" id="btn-play-pair" class="btn btn-ghost hidden fc-play-btn" data-i18n="fc_play_pair">▶ الآيتان معاً</button>
           </div>
 
-          <button type="button" id="btn-reveal-link" class="btn btn-ghost hidden" style="font-size:0.82rem; align-self:center;" data-i18n="fc_reveal_link">
+          <button type="button" id="btn-reveal-link" class="btn btn-ghost hidden fc-reveal-link" data-i18n="fc_reveal_link">
             👁️ أظهر الآية التالية
           </button>
 
@@ -274,7 +275,7 @@
 
           <div id="fc-notes" class="fc-notes-content">لا توجد ملاحظات</div>
 
-          <p class="hint" style="text-align:center; margin:0;" data-i18n="fc_card_hint_back">
+          <p class="hint fc-card-hint fc-card-hint--back" data-i18n="fc_card_hint_back">
             اقرأ الآية من حفظك، ثم اضغط «تلوتها صحيحة» أو «تعثرت».
           </p>
         </div>
@@ -288,10 +289,10 @@
       </div>
 
       <div class="fc-secondary-actions">
-        <button type="button" id="btn-show-hint" class="btn btn-ghost" style="font-size:0.85rem;" data-i18n="fc_btn_reveal">
+        <button type="button" id="btn-show-hint" class="btn btn-ghost fc-btn-hint" data-i18n="fc_btn_reveal">
           🔍 اقلب البطاقة لرؤية الآية
         </button>
-        <button type="button" id="btn-delete-card" class="btn-danger-outline" style="font-size:0.8rem;" title="حذف هذا الخطأ نهائياً" data-i18n="fc_btn_delete" data-i18n-title="fc_btn_delete_title">
+        <button type="button" id="btn-delete-card" class="btn-danger-outline" title="حذف هذا الخطأ نهائياً" data-i18n="fc_btn_delete" data-i18n-title="fc_btn_delete_title">
           🗑️ حذف نهائياً
         </button>
       </div>
@@ -299,9 +300,9 @@
 
   </main>
 
-  <script src="js/app.js?v=83"></script>
-  <script src="js/nav.js?v=83"></script>
-  <script src="js/flashcards.js?v=83"></script>
-  <script src="js/entry-gate.js?v=83"></script>
+  <script src="js/app.js?v=90"></script>
+  <script src="js/nav.js?v=90"></script>
+  <script src="js/flashcards.js?v=90"></script>
+  <script src="js/entry-gate.js?v=90"></script>
 </body>
 </html>

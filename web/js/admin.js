@@ -22,6 +22,9 @@
       admin_users_title: 'المستخدمون',
       admin_search_ph: 'ابحث بالاسم أو البريد…',
       admin_search: 'بحث',
+      admin_search_label: 'بحث المستخدمين',
+      admin_status_filter: 'تصفية حسب الحالة',
+      admin_role_filter: 'تصفية حسب الدور',
       admin_all_status: 'كل الحالات',
       admin_status_active: 'نشط',
       admin_status_suspended: 'موقوف',
@@ -100,7 +103,9 @@
       change_status: 'تغيير الحالة',
       change_role: 'تغيير الدور',
       reason_ph: 'سبب الإيقاف (اختياري)',
+      reason_label: 'سبب الإجراء',
       apply: 'تطبيق',
+      cancel: 'إلغاء',
       action_note: 'الإيقاف يمنع الدخول فوراً حتى لو كان المستخدم متصلاً.',
       cannot_self: 'لا يمكنك تعديل حسابك من هنا.',
       read_only: 'عرض فقط — تغيير الحالات متاح للمشرف العام.',
@@ -140,6 +145,9 @@
       admin_users_title: 'Users',
       admin_search_ph: 'Search by name or email…',
       admin_search: 'Search',
+      admin_search_label: 'Search users',
+      admin_status_filter: 'Filter by status',
+      admin_role_filter: 'Filter by role',
       admin_all_status: 'All statuses',
       admin_status_active: 'Active',
       admin_status_suspended: 'Suspended',
@@ -218,7 +226,9 @@
       change_status: 'Change status',
       change_role: 'Change role',
       reason_ph: 'Reason (optional)',
+      reason_label: 'Reason for action',
       apply: 'Apply',
+      cancel: 'Cancel',
       action_note: 'Suspension blocks access immediately, even mid-session.',
       cannot_self: 'You cannot modify your own account here.',
       read_only: 'Read-only — status changes are reserved for the super admin.',
@@ -442,17 +452,17 @@
             <span class="admin-user-email">${h(u.email)}</span>
           </button>
         </td>
-        <td>${statusPill(u.status)}</td>
-        <td>${u.current_hifz_page || '—'}</td>
-        <td>${u.active_mistakes}</td>
-        <td>${u.due_now}</td>
-        <td>${u.active_days_30}</td>
-        <td title="${h(fmtDate(u.last_seen_at))}">${h(relTime(u.last_seen_at || u.last_active_at))}</td>
+        <td data-label="${h(t('th_status'))}">${statusPill(u.status)}</td>
+        <td data-label="${h(t('th_page'))}">${u.current_hifz_page || '-'}</td>
+        <td data-label="${h(t('th_mistakes'))}">${u.active_mistakes}</td>
+        <td data-label="${h(t('th_due'))}">${u.due_now}</td>
+        <td data-label="${h(t('th_days30'))}">${u.active_days_30}</td>
+        <td data-label="${h(t('th_last_seen'))}" title="${h(fmtDate(u.last_seen_at))}">${h(relTime(u.last_seen_at || u.last_active_at))}</td>
         <td><button type="button" class="btn btn-ghost admin-open" data-id="${u.id}">${h(t('open'))}</button></td>
       </tr>`).join('');
 
     body.querySelectorAll('.admin-open, .admin-user-btn').forEach((b) => {
-      b.addEventListener('click', () => openUser(b.dataset.id));
+      b.addEventListener('click', () => openUser(b.dataset.id, b));
     });
   }
 
@@ -473,15 +483,23 @@
 
   /* ---------------- User drill-down ---------------- */
 
-  async function openUser(id) {
+  async function openUser(id, trigger) {
     const res = await api('admin/get_user.php?id=' + encodeURIComponent(id));
     st.current = res;
     renderDrawer(res);
-    el('admin-drawer-overlay').classList.remove('hidden');
+    const overlay = el('admin-drawer-overlay');
+    window.RHDialog.open(overlay, {
+      panel: el('admin-drawer'),
+      labelledby: 'ad-name',
+      trigger: trigger || document.activeElement,
+      initialFocus: el('ad-close'),
+      fallbackFocus: () => el('admin-users-body') || el('admin-apply'),
+    });
   }
 
   function closeDrawer() {
-    el('admin-drawer-overlay').classList.add('hidden');
+    const overlay = el('admin-drawer-overlay');
+    if (overlay) window.RHDialog.close(overlay);
   }
 
   function renderDrawer(data) {
@@ -572,13 +590,14 @@
 
       ${canAct ? `
         <div class="admin-action-box">
-          <div class="admin-sub">${h(t('change_status'))}</div>
+          <label class="admin-sub" for="ad-status-select">${h(t('change_status'))}</label>
           <div class="admin-inline">
             <select id="ad-status-select" class="admin-input">${statusOptions}</select>
+            <label class="sr-only" for="ad-reason">${h(t('reason_label'))}</label>
             <input id="ad-reason" class="admin-input" placeholder="${h(t('reason_ph'))}" maxlength="255">
             <button type="button" class="btn btn-primary" id="ad-status-apply">${h(t('apply'))}</button>
           </div>
-          <div class="admin-sub" style="margin-top:0.9rem;">${h(t('change_role'))}</div>
+          <label class="admin-sub" for="ad-role-select" style="margin-top:0.9rem;">${h(t('change_role'))}</label>
           <div class="admin-inline">
             <select id="ad-role-select" class="admin-input">${roleOptions}</select>
             <button type="button" class="btn btn-ghost" id="ad-role-apply">${h(t('apply'))}</button>
@@ -596,7 +615,15 @@
   async function applyStatus(id) {
     const status = el('ad-status-select').value;
     const reason = el('ad-reason').value.trim();
-    if (!window.confirm(t('confirm_status', { status: t('status_' + status.toLowerCase()) }))) return;
+    const confirmed = await window.RHDialog.confirm({
+      title: t('change_status'),
+      message: t('confirm_status', { status: t('status_' + status.toLowerCase()) }),
+      confirmLabel: t('apply'),
+      cancelLabel: t('cancel'),
+      danger: true,
+      trigger: el('ad-status-apply'),
+    });
+    if (!confirmed) return;
 
     try {
       await api('admin/set_status.php', { method: 'POST', body: { user_id: id, status, reason } });
@@ -610,7 +637,15 @@
 
   async function applyRole(id) {
     const role = el('ad-role-select').value;
-    if (!window.confirm(t('confirm_role', { role: roleLabel(role) }))) return;
+    const confirmed = await window.RHDialog.confirm({
+      title: t('change_role'),
+      message: t('confirm_role', { role: roleLabel(role) }),
+      confirmLabel: t('apply'),
+      cancelLabel: t('cancel'),
+      danger: role !== 'USER',
+      trigger: el('ad-role-apply'),
+    });
+    if (!confirmed) return;
 
     try {
       await api('admin/set_role.php', { method: 'POST', body: { user_id: id, role } });
@@ -695,9 +730,6 @@
     el('ad-close').addEventListener('click', closeDrawer);
     el('admin-drawer-overlay').addEventListener('click', (e) => {
       if (e.target === el('admin-drawer-overlay')) closeDrawer();
-    });
-    document.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape') closeDrawer();
     });
 
     if (window.I18N && I18N.onChange) {

@@ -134,7 +134,7 @@ const ReviewHub = {
           <div class="task-top">
             <div class="task-title-wrap">
               <span class="review-icon" aria-hidden="true">${item.icon}</span>
-              <h3>${title}</h3>
+              <h2>${title}</h2>
             </div>
             <span class="task-flag" style="background:#fef3c7; color:#b45309; border-color:#fcd34d;">🔒</span>
           </div>
@@ -154,7 +154,7 @@ const ReviewHub = {
           <div class="task-top">
             <div class="task-title-wrap">
               <span class="review-icon" aria-hidden="true">${item.icon}</span>
-              <h3>${title}</h3>
+              <h2>${title}</h2>
             </div>
           </div>
           <p class="task-sub">${sub}</p>
@@ -212,7 +212,7 @@ const ReviewHub = {
         <div class="task-top">
           <div class="task-title-wrap">
             <span class="review-icon" aria-hidden="true">${item.icon}</span>
-            <h3>${title}</h3>
+            <h2>${title}</h2>
           </div>
           ${flag}
         </div>

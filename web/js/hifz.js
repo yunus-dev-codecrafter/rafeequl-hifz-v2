@@ -1397,7 +1397,7 @@
       if (this.quizPreReciting) {
         phaseHtml = `
           <div class="attn-quiz-rec-box">
-            <div class="recording-pulse-badge" style="background:rgba(15,118,110,0.12); color:#0f766e; border-color:rgba(15,118,110,0.28); margin-bottom:0.65rem;">
+            <div class="recording-pulse-badge" style="background:var(--accent-soft); color:var(--accent); border-color:var(--accent-soft-border); margin-bottom:0.65rem;">
               <span>🔊</span>
               <span>${hifzEsc(isEn ? 'Listening to the last ayah of the previous page...' : 'جارٍ تلاوة آخر آية من الصفحة السابقة...')}</span>
             </div>
@@ -2216,10 +2216,16 @@
       void this.completeTask();
     },
 
-    markPageDoneDirect() {
+    async markPageDoneDirect() {
       if (!this.state) return;
-      const confirmed = typeof window.confirm === 'function'
-        ? window.confirm(hifzT('hifz_mark_page_confirm', { page: this.page }, `تسجيل صفحة ${this.page} كمحفظة؟`))
+      const doneBtn = document.getElementById('btn-mark-page-done');
+      const confirmed = window.RHDialog
+        ? await window.RHDialog.confirm({
+            title: hifzT('hifz_mark_page_done', {}, 'تعليم الصفحة كمكتملة'),
+            message: hifzT('hifz_mark_page_confirm', { page: this.page }, `تسجيل صفحة ${this.page} كمحفظة؟`),
+            trigger: doneBtn,
+            fallbackFocus: doneBtn,
+          })
         : true;
       if (!confirmed) return;
 
@@ -2674,7 +2680,7 @@
                 <span class="studio-page-pill">${hifzEsc(pillLabel)}</span>
               </div>
               <div class="consolidation-spinner" aria-hidden="true"></div>
-              <h3 class="studio-ready-title">${hifzEsc(hifzT('page_mic_requesting', {}, 'جارٍ تجهيز الميكروفون…'))}</h3>
+              <h2 class="studio-ready-title">${hifzEsc(hifzT('page_mic_requesting', {}, 'جارٍ تجهيز الميكروفون…'))}</h2>
               <p class="hint studio-ready-hint">${hifzEsc(isEn ? 'Allow microphone permission in your browser prompt to start recording.' : 'اسمح بإذن الميكروفون في نافذة المتصفح لبدء التسجيل.')}</p>
               <div class="consolidation-actions studio-ready-actions">
                 <button type="button" class="btn btn-ghost studio-reveal-btn" id="btn-reveal-direct">
@@ -2711,7 +2717,7 @@
           <div class="consolidation-recorder-box studio-ready-card">
             <div class="recorder-state recorder-state-idle" style="align-items:center; text-align:center; width:100%;">
               <div class="studio-card-top-pills"><span class="studio-page-pill">${hifzEsc(pillLabel)}</span></div>
-              <h3 class="studio-ready-title">${hifzEsc(title)}</h3>
+              <h2 class="studio-ready-title">${hifzEsc(title)}</h2>
               <p class="hint studio-ready-hint">${hifzEsc(hint)}</p>
               <div class="consolidation-actions studio-ready-actions">${startBtnHtml}${revealBtnHtml}</div>
             </div>

@@ -117,7 +117,8 @@ function esc(value) {
 }
 
 let toastTimer = null;
-function showToast(message, isError = false) {
+const TOAST_VARIANTS = ['error', 'success', 'warning', 'info'];
+function showToast(message, variant = false) {
   let el = document.getElementById('toast');
   if (!el) {
     el = document.createElement('div');
@@ -127,12 +128,257 @@ function showToast(message, isError = false) {
     document.body.appendChild(el);
   }
   el.textContent = message;
-  el.classList.toggle('error', isError);
+  // Backward compatible: `true` == error. Also accepts a variant string.
+  el.classList.remove.apply(el.classList, TOAST_VARIANTS);
+  if (variant === true) {
+    el.classList.add('error');
+  } else if (typeof variant === 'string' && TOAST_VARIANTS.indexOf(variant) !== -1) {
+    el.classList.add(variant);
+  }
   el.classList.remove('hidden');
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => el.classList.add('hidden'), 3400);
 }
 window.showToast = showToast;
+
+/* ---------------- Accessible dialog primitive ----------------
+   Shared by page modals (plan/reset/absence/edit), the admin drawer and
+   RHDialog.confirm(). Provides: aria-modal dialog wiring, background inert,
+   focus trap, Escape-to-close, focus return and body scroll locking. */
+window.RHDialog = (function () {
+  const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+  const entries = new Map();
+  let uid = 0;
+
+  function isVisible(el) {
+    if (!el || el.hidden || !el.isConnected) return false;
+    if (el.getClientRects().length === 0) return false;
+    const style = window.getComputedStyle(el);
+    return style.visibility !== 'hidden' && style.display !== 'none';
+  }
+
+  function focusables(root) {
+    return Array.from(root.querySelectorAll(FOCUSABLE)).filter(function (el) {
+      return !el.hasAttribute('disabled') && el.getAttribute('aria-hidden') !== 'true' && isVisible(el);
+    });
+  }
+
+  function topEntry() {
+    let top = null;
+    entries.forEach(function (entry) { top = entry; });
+    return top;
+  }
+
+  function setBackgroundInert(overlay, activate) {
+    if (!activate) {
+      (overlay || []).forEach(function (item) {
+        if (!item.node) return;
+        item.node.inert = item.inert;
+        if (item.ariaHidden === null) item.node.removeAttribute('aria-hidden');
+        else item.node.setAttribute('aria-hidden', item.ariaHidden);
+      });
+      return [];
+    }
+    const saved = [];
+    Array.from(document.body.children).forEach(function (node) {
+      if (node === overlay) return;
+      const tag = node.tagName;
+      if (tag === 'SCRIPT' || tag === 'STYLE' || tag === 'LINK' || tag === 'TEMPLATE') return;
+      saved.push({ node: node, inert: !!node.inert, ariaHidden: node.getAttribute('aria-hidden') });
+      node.inert = true;
+      node.setAttribute('aria-hidden', 'true');
+    });
+    return saved;
+  }
+
+  function open(overlay, options) {
+    if (!overlay || entries.has(overlay)) return false;
+    options = options || {};
+    const panel = options.panel
+      || overlay.querySelector('[role="dialog"], [role="alertdialog"]')
+      || overlay.querySelector('.modal')
+      || overlay.firstElementChild
+      || overlay;
+
+    if (panel && panel !== overlay) {
+      if (!panel.hasAttribute('role')) panel.setAttribute('role', 'dialog');
+      panel.setAttribute('aria-modal', 'true');
+      if (!panel.hasAttribute('aria-label') && !panel.hasAttribute('aria-labelledby')) {
+        const heading = panel.querySelector('h1, h2, h3, h4');
+        if (heading) {
+          if (!heading.id) heading.id = 'rh-dialog-title-' + (++uid);
+          panel.setAttribute('aria-labelledby', heading.id);
+        }
+      }
+    }
+    if (options.labelledby && panel && panel !== overlay) {
+      panel.setAttribute('aria-labelledby', options.labelledby);
+    }
+
+    let trigger = options.trigger || document.activeElement;
+    if (trigger === document.body || trigger === document.documentElement) trigger = null;
+
+    overlay.classList.remove('hidden');
+    overlay.removeAttribute('aria-hidden');
+    overlay.inert = false;
+
+    const saved = setBackgroundInert(overlay, true);
+    document.body.classList.add('rh-dialog-open');
+
+    const entry = {
+      overlay: overlay,
+      panel: panel,
+      trigger: trigger,
+      options: options,
+      saved: saved,
+      keyHandler: null,
+    };
+
+    entry.keyHandler = function (event) {
+      if (entries.get(overlay) !== entry || topEntry() !== entry) return;
+      if (event.key === 'Escape') {
+        if (options.escapeCloses === false) return;
+        event.preventDefault();
+        event.stopPropagation();
+        close(overlay, { restoreFocus: true });
+        return;
+      }
+      if (event.key !== 'Tab') return;
+      const list = focusables(panel);
+      if (!list.length) {
+        event.preventDefault();
+        return;
+      }
+      const first = list[0];
+      const last = list[list.length - 1];
+      const active = document.activeElement;
+      if (!panel.contains(active)) {
+        event.preventDefault();
+        (event.shiftKey ? last : first).focus();
+        return;
+      }
+      if (event.shiftKey && active === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && active === last) {
+        event.preventDefault();
+        first.focus();
+      }
+    };
+
+    entries.set(overlay, entry);
+    document.addEventListener('keydown', entry.keyHandler, true);
+
+    let initial = options.initialFocus || null;
+    if (typeof initial === 'string') initial = panel.querySelector(initial);
+    if (!initial || !isVisible(initial)) {
+      const list = focusables(panel);
+      initial = list[0] || panel;
+    }
+    if (initial && !/^(A|BUTTON|INPUT|SELECT|TEXTAREA)$/.test(initial.tagName) && !initial.hasAttribute('tabindex')) {
+      initial.setAttribute('tabindex', '-1');
+    }
+    if (initial && typeof initial.focus === 'function') {
+      try { initial.focus({ preventScroll: true }); } catch (e) { initial.focus(); }
+    }
+    return true;
+  }
+
+  function close(overlay, options) {
+    const entry = entries.get(overlay);
+    if (!entry) return false;
+    options = options || {};
+    entries.delete(overlay);
+    document.removeEventListener('keydown', entry.keyHandler, true);
+    setBackgroundInert(entry.saved, false);
+    overlay.classList.add('hidden');
+    if (!entries.size) document.body.classList.remove('rh-dialog-open');
+
+    if (typeof entry.options.onClose === 'function') {
+      try { entry.options.onClose(); } catch (e) { console.error(e); }
+    }
+
+    const shouldRestore = options.restoreFocus !== false && entry.options.restoreFocus !== false;
+    if (shouldRestore) {
+      let target = entry.trigger;
+      if (!target || !isVisible(target)) {
+        target = entry.options.fallbackFocus || null;
+        if (typeof target === 'string') target = document.querySelector(target);
+        if (typeof target === 'function') target = target();
+      }
+      if (target && isVisible(target) && typeof target.focus === 'function') {
+        try { target.focus({ preventScroll: true }); } catch (e2) { target.focus(); }
+      }
+    }
+    return true;
+  }
+
+  function isOpen(overlay) {
+    return entries.has(overlay);
+  }
+
+  let confirmSeq = 0;
+  function confirmDialog(opts) {
+    opts = opts || {};
+    return new Promise(function (resolve) {
+      const id = 'rh-confirm-' + (++confirmSeq);
+      const overlay = document.createElement('div');
+      overlay.className = 'modal-overlay rh-confirm-overlay';
+      overlay.id = id;
+      overlay.innerHTML =
+        '<div class="modal rh-confirm-modal" role="alertdialog" aria-modal="true" aria-labelledby="' + id + '-title" aria-describedby="' + id + '-msg">' +
+          '<div class="modal-head"><h2 id="' + id + '-title" class="rh-confirm-title"></h2></div>' +
+          '<p id="' + id + '-msg" class="rh-confirm-message"></p>' +
+          '<div class="modal-actions">' +
+            '<button type="button" class="btn btn-ghost" data-rh-confirm-cancel></button>' +
+            '<button type="button" class="btn ' + (opts.danger ? 'btn-danger-confirm' : 'btn-primary') + '" data-rh-confirm-ok></button>' +
+          '</div>' +
+        '</div>';
+      const panel = overlay.firstElementChild;
+      const titleEl = overlay.querySelector('.rh-confirm-title');
+      const msgEl = overlay.querySelector('.rh-confirm-message');
+      const cancelBtn = overlay.querySelector('[data-rh-confirm-cancel]');
+      const okBtn = overlay.querySelector('[data-rh-confirm-ok]');
+      titleEl.textContent = opts.title || (window.I18N ? I18N.t('confirm_title') : 'تأكيد الإجراء');
+      msgEl.textContent = opts.message || '';
+      cancelBtn.textContent = opts.cancelLabel || (window.I18N ? I18N.t('btn_cancel') : 'إلغاء');
+      okBtn.textContent = opts.confirmLabel || (window.I18N ? I18N.t('confirm_ok') : 'تأكيد');
+
+      let settled = false;
+      function settle(value) {
+        if (settled) return;
+        settled = true;
+        resolve(value);
+      }
+      function finish(value) {
+        settle(value);
+        close(overlay, { restoreFocus: true });
+      }
+
+      cancelBtn.addEventListener('click', function () { finish(false); });
+      okBtn.addEventListener('click', function () { finish(true); });
+      overlay.addEventListener('click', function (e) {
+        if (e.target === overlay) finish(false);
+      });
+
+      document.body.appendChild(overlay);
+      open(overlay, {
+        panel: panel,
+        initialFocus: cancelBtn,
+        trigger: opts.trigger || document.activeElement,
+        fallbackFocus: opts.fallbackFocus,
+        onClose: function () { settle(false); },
+      });
+    });
+  }
+
+  return {
+    open: open,
+    close: close,
+    isOpen: isOpen,
+    confirm: confirmDialog,
+  };
+})();
 
 /* ---------------- 2. Theme Engine (Light / Dark) ---------------- */
 
@@ -823,6 +1069,7 @@ async function loadSharedData() {
     }
     sharedState.specialAttentionCount = parseInt(tasksRes.special_attention_count || '0', 10);
     sharedState.specialAttentionDaily = tasksRes.special_attention_daily || null;
+    sharedState.gharibDaily = tasksRes.gharib_daily || null;
 
     // A forced first-login password change takes priority over everything else.
     if (sharedState.user && sharedState.user.must_change_password) {
@@ -865,6 +1112,8 @@ function initAuthPage() {
   const tabs = document.querySelectorAll('.tab');
   const registerForm = document.getElementById('register-form');
   const loginForm = document.getElementById('login-form');
+  const registerPanel = document.getElementById('register-panel');
+  const loginPanel = document.getElementById('login-panel');
   const errorBox = document.getElementById('auth-error');
   const existingFields = document.getElementById('existing-fields');
 
@@ -888,14 +1137,34 @@ function initAuthPage() {
     errorBox.classList.toggle('hidden', !message);
   }
 
-  tabs.forEach((tab) => {
-    tab.addEventListener('click', () => {
-      tabs.forEach((t) => t.classList.remove('active'));
-      tab.classList.add('active');
-      const isRegister = tab.dataset.tab === 'register';
-      registerForm.classList.toggle('hidden', !isRegister);
-      loginForm.classList.toggle('hidden', isRegister);
-      showError('');
+  function setActiveTab(tab) {
+    tabs.forEach((t) => {
+      const active = t === tab;
+      t.classList.toggle('active', active);
+      t.setAttribute('aria-selected', active ? 'true' : 'false');
+      t.setAttribute('tabindex', active ? '0' : '-1');
+    });
+    const isRegister = tab.dataset.tab === 'register';
+    if (registerPanel) registerPanel.classList.toggle('hidden', !isRegister);
+    if (loginPanel) loginPanel.classList.toggle('hidden', isRegister);
+    showError('');
+  }
+
+  tabs.forEach((tab, index) => {
+    tab.addEventListener('click', () => setActiveTab(tab));
+    tab.addEventListener('keydown', (e) => {
+      let next = null;
+      if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
+        next = tabs[(index + 1) % tabs.length];
+      } else if (e.key === 'Home') {
+        next = tabs[0];
+      } else if (e.key === 'End') {
+        next = tabs[tabs.length - 1];
+      }
+      if (!next) return;
+      e.preventDefault();
+      setActiveTab(next);
+      next.focus();
     });
   });
 
@@ -1070,27 +1339,83 @@ function initHeaderDropdown() {
   const dropdown = document.getElementById('header-dropdown-menu');
   if (!menuBtn || !dropdown) return;
 
-  function toggleMenu(e) {
-    e.stopPropagation();
-    const isClosed = dropdown.classList.contains('hidden');
-    dropdown.classList.toggle('hidden', !isClosed);
-    menuBtn.setAttribute('aria-expanded', isClosed ? 'true' : 'false');
+  function isOpen() {
+    return !dropdown.classList.contains('hidden');
+  }
+  function items() {
+    return Array.from(dropdown.querySelectorAll('button:not([disabled]), a[href]')).filter((el) => el.getClientRects().length > 0);
+  }
+  function setOpen(open) {
+    dropdown.classList.toggle('hidden', !open);
+    menuBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
+  }
+  function close(returnFocus) {
+    if (!isOpen()) return;
+    setOpen(false);
+    if (returnFocus) menuBtn.focus();
+  }
+  function openAndFocus(which) {
+    setOpen(true);
+    const list = items();
+    if (!list.length) return;
+    const target = which === 'last' ? list[list.length - 1] : list[0];
+    target.focus();
   }
 
-  menuBtn.addEventListener('click', toggleMenu);
+  menuBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    setOpen(!isOpen());
+  });
+
+  menuBtn.addEventListener('keydown', (e) => {
+    if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      openAndFocus('first');
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      openAndFocus('last');
+    } else if (e.key === 'Escape') {
+      close(false);
+    }
+  });
+
+  dropdown.addEventListener('keydown', (e) => {
+    const list = items();
+    if (!list.length) return;
+    const idx = list.indexOf(document.activeElement);
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      close(true);
+    } else if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      list[(idx + 1 + list.length) % list.length].focus();
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      list[(idx - 1 + list.length) % list.length].focus();
+    } else if (e.key === 'Home') {
+      e.preventDefault();
+      list[0].focus();
+    } else if (e.key === 'End') {
+      e.preventDefault();
+      list[list.length - 1].focus();
+    }
+  });
 
   document.addEventListener('click', (e) => {
-    if (!dropdown.contains(e.target) && e.target !== menuBtn) {
-      dropdown.classList.add('hidden');
-      menuBtn.setAttribute('aria-expanded', 'false');
+    if (isOpen() && !dropdown.contains(e.target) && e.target !== menuBtn && !menuBtn.contains(e.target)) {
+      close(false);
+    }
+  });
+
+  document.addEventListener('focusin', (e) => {
+    if (isOpen() && !dropdown.contains(e.target) && e.target !== menuBtn && !menuBtn.contains(e.target)) {
+      close(false);
     }
   });
 
   dropdown.querySelectorAll('button, a').forEach((item) => {
-    item.addEventListener('click', () => {
-      dropdown.classList.add('hidden');
-      menuBtn.setAttribute('aria-expanded', 'false');
-    });
+    item.addEventListener('click', () => close(false));
   });
 }
 
@@ -1103,11 +1428,15 @@ function initResetModal() {
 
   if (!resetModal || !confirmBtn) return;
 
-  function openReset() {
-    resetModal.classList.remove('hidden');
+  function openReset(e) {
+    RHDialog.open(resetModal, {
+      trigger: (e && e.currentTarget) || openBtn,
+      initialFocus: cancelBtn || closeBtn,
+      fallbackFocus: () => document.getElementById('btn-header-menu') || openBtn,
+    });
   }
   function closeReset() {
-    resetModal.classList.add('hidden');
+    RHDialog.close(resetModal);
   }
 
   if (openBtn) openBtn.addEventListener('click', openReset);
@@ -1187,7 +1516,7 @@ function initPlanModal() {
     }
   }
 
-  function openPlanModal() {
+  function openPlanModal(e) {
     if (sharedState.user) {
       const curDays = sharedState.user.murajaah_days || 6;
       daysInput.value = curDays;
@@ -1199,12 +1528,15 @@ function initPlanModal() {
       });
       updateCalcPreview();
     }
-    modal.classList.remove('hidden');
-    pageInput.focus();
+    RHDialog.open(modal, {
+      trigger: (e && e.currentTarget) || openBtns.find(Boolean),
+      initialFocus: pageInput || closeBtn,
+      fallbackFocus: () => document.getElementById('btn-header-menu') || openBtns.find(Boolean),
+    });
   }
 
   function closePlanModal() {
-    modal.classList.add('hidden');
+    RHDialog.close(modal);
   }
 
   openBtns.forEach((b) => {
@@ -1276,7 +1608,16 @@ function initRamadanToggle() {
         ? 'هل تريد تفعيل وضع رمضان؟ ستنتقل صفحات الربط والحفظ الحالي وتكرار الأمس نهائياً إلى المراجعة.'
         : 'هل تريد إيقاف وضع رمضان؟ سيُفتح الحفظ الجديد وتكرار الأمس والربط.');
 
-    if (!window.confirm(confirmMsg)) return;
+    const isEn = window.I18N && I18N.lang === 'en';
+    const confirmed = await window.RHDialog.confirm({
+      title: isEn ? (nextOn ? 'Enable Ramadan Mode?' : 'Turn off Ramadan Mode?') : (nextOn ? 'تفعيل وضع رمضان؟' : 'إيقاف وضع رمضان؟'),
+      message: confirmMsg,
+      confirmLabel: isEn ? (nextOn ? 'Enable' : 'Turn off') : (nextOn ? 'تفعيل' : 'إيقاف'),
+      danger: !nextOn,
+      trigger: document.activeElement,
+      fallbackFocus: () => document.getElementById('btn-header-menu') || btn || menuBtn,
+    });
+    if (!confirmed) return;
 
     if (btn) btn.disabled = true;
     if (menuBtn) menuBtn.disabled = true;
@@ -1360,7 +1701,17 @@ function initAbsenceModal() {
             listContainer.querySelectorAll('.btn-remove-absence').forEach((btn) => {
               btn.addEventListener('click', async () => {
                 const targetDate = btn.getAttribute('data-date');
-                if (!confirm(`هل تريد بالتأكيد إلغاء يوم الغياب (${targetDate})؟`)) return;
+                const isEn = window.I18N && I18N.lang === 'en';
+                const okRemove = await window.RHDialog.confirm({
+                  title: isEn ? 'Cancel absence day' : 'إلغاء يوم الغياب',
+                  message: isEn
+                    ? `Are you sure you want to cancel the absence day (${targetDate})?`
+                    : `هل تريد بالتأكيد إلغاء يوم الغياب (${targetDate})؟`,
+                  confirmLabel: isEn ? 'Cancel day' : 'إلغاء اليوم',
+                  danger: true,
+                  trigger: btn,
+                });
+                if (!okRemove) return;
                 try {
                   await API.call('tasks/manage_absences.php', {
                     method: 'POST',
@@ -1382,19 +1733,26 @@ function initAbsenceModal() {
     }
   }
 
-  function openModal() {
-    modal.classList.remove('hidden');
+  function openModal(e) {
+    RHDialog.open(modal, {
+      trigger: (e && e.currentTarget) || openBtn || statBtn,
+      initialFocus: dateInput || closeBtn,
+      fallbackFocus: openBtn || statBtn,
+    });
     refreshAbsenceList();
   }
 
   function closeModal() {
-    modal.classList.add('hidden');
+    RHDialog.close(modal);
   }
 
   if (openBtn) openBtn.addEventListener('click', openModal);
   if (statBtn) statBtn.addEventListener('click', openModal);
   if (closeBtn) closeBtn.addEventListener('click', closeModal);
   if (doneBtn) doneBtn.addEventListener('click', closeModal);
+  modal.addEventListener('click', (e) => {
+    if (e.target === modal) closeModal();
+  });
 
   if (addForm) {
     addForm.addEventListener('submit', async (e) => {
@@ -1869,17 +2227,17 @@ const AntiProcrastination = {
       <div class="apm-widget-header">
         <div class="apm-widget-title-group">
           <span class="apm-pulse-dot" aria-hidden="true"></span>
-          <h3 class="apm-widget-title">
+          <h2 class="apm-widget-title">
             <span>⚡</span>
             <span>${esc(isEn ? 'Anti-Procrastination Deadlines' : 'آلة محاربة التسويف')}</span>
-          </h3>
+          </h2>
         </div>
         <div class="apm-live-clock-badge">
           <span>🕒</span>
           <span>${esc(timeStr)}</span>
         </div>
       </div>
-      <div class="apm-slots-strip" id="apm-slots-strip">
+      <div class="apm-slots-strip" id="apm-slots-strip" role="group" tabindex="0" aria-label="${esc(isEn ? 'Deadline slots by prayer' : 'مواعيد المهام حسب الصلاة')}">
         ${slotsHtml}
       </div>
     `;
@@ -2006,7 +2364,7 @@ function renderDashboardUI() {
       <div style="margin-top:0.6rem; padding:0.5rem 0.75rem; background:rgba(255,255,255,0.7); border-radius:8px; border:1px solid rgba(0,0,0,0.06);">
         <div style="display:flex; justify-content:space-between; font-size:0.82rem; font-weight:600; margin-bottom:0.25rem;">
           <span>⚔️ محو التفريط بالالتزام (سلسلة ${cleanStreakTarget} أيام):</span>
-          <span style="color:#059669; font-weight:700;">${cleanStreakShown} / ${cleanStreakTarget} أيام متتالية</span>
+          <span style="color:#047857; font-weight:700;">${cleanStreakShown} / ${cleanStreakTarget} أيام متتالية</span>
         </div>
         <div style="background:rgba(0,0,0,0.08); border-radius:4px; height:6px; overflow:hidden;">
           <div style="background:#10b981; width:${cleanStreakPct}%; height:100%;"></div>
@@ -2209,7 +2567,7 @@ function renderDashboardUI() {
     if (isRamadanLocked) {
       rangeHtml = window.I18N ? I18N.t('ramadan_locked_badge') : '🔒 مقفل (وضع رمضان)';
       statusPill = `<span class="task-status">${isEn ? 'Locked' : 'مقفل'}</span>`;
-      carriedFlag = `<span class="task-flag" style="background:#fef3c7; color:#b45309; border-color:#fcd34d;">🔒</span>`;
+      carriedFlag = `<span class="task-flag" style="background:var(--task-amber-bg); color:var(--task-amber); border-color:var(--task-amber-border);">🔒</span>`;
       progressHtml = '';
     } else if (type === 'MISTAKES') {
       const count = activeMistakesCount;
@@ -2287,18 +2645,18 @@ function renderDashboardUI() {
       } else if (type === 'RABT') {
         const rabtLock = AntiProcrastination.getLockState('RABT');
         if (task && task.is_completed) {
-          carriedFlag = `<span class="task-flag" style="background:#dcfce7; color:#15803d; border-color:#bbf7d0;">✓</span>`;
+          carriedFlag = `<span class="task-flag" style="background:var(--task-green-bg); color:var(--task-green); border-color:var(--task-green-border);">✓</span>`;
         } else if (rabtLock.isLocked) {
-          carriedFlag = `<span class="task-flag" style="background:#fee2e2; color:#b91c1c; border-color:#fecdd3;">🔒 ${esc(rabtLock.lockLabel)}</span>`;
+          carriedFlag = `<span class="task-flag" style="background:var(--task-red-bg); color:var(--task-red); border-color:var(--task-red-border);">🔒 ${esc(rabtLock.lockLabel)}</span>`;
         } else if (rabtLock.isGrace) {
-          carriedFlag = `<span class="task-flag" style="background:#fef3c7; color:#92400e; border-color:#fcd34d;">⚠️ ${rabtLock.minsRemaining}${isEn ? 'm' : 'د'}</span>`;
+          carriedFlag = `<span class="task-flag" style="background:var(--task-amber-bg); color:var(--task-amber); border-color:var(--task-amber-border);">⚠️ ${rabtLock.minsRemaining}${isEn ? 'm' : 'د'}</span>`;
         } else {
           const cd = AntiProcrastination.formatCountdown(rabtLock.minsRemaining);
-          carriedFlag = `<span class="task-flag" style="background:rgba(15,118,110,0.1); color:var(--accent); border-color:rgba(15,118,110,0.25);">⏰ ${cd}</span>`;
+          carriedFlag = `<span class="task-flag" style="background:var(--accent-soft); color:var(--accent); border-color:var(--accent-soft-border);">⏰ ${cd}</span>`;
         }
       } else if (type === 'MURAJAAH') {
         if (task && task.is_completed) {
-          carriedFlag = `<span class="task-flag" style="background:#dcfce7; color:#15803d; border-color:#bbf7d0;">✓</span>`;
+          carriedFlag = `<span class="task-flag" style="background:var(--task-green-bg); color:var(--task-green); border-color:var(--task-green-border);">✓</span>`;
         } else {
           let activeSlotBadge = '';
           for (const slotKey of ['fajr', 'dhuhr', 'asr']) {
@@ -2306,22 +2664,22 @@ function renderDashboardUI() {
             if (!lock.isLocked) {
               const cd = AntiProcrastination.formatCountdown(lock.minsRemaining);
               activeSlotBadge = lock.isGrace
-                ? `<span class="task-flag" style="background:#fef3c7; color:#92400e; border-color:#fcd34d;">⚠️ ${lock.name}: ${lock.minsRemaining}${isEn ? 'm' : 'د'}</span>`
-                : `<span class="task-flag" style="background:rgba(147, 51, 234, 0.1); color:#7e22ce; border-color:rgba(147, 51, 234, 0.25);">⏰ ${lock.name}</span>`;
+                ? `<span class="task-flag" style="background:var(--task-amber-bg); color:var(--task-amber); border-color:var(--task-amber-border);">⚠️ ${lock.name}: ${lock.minsRemaining}${isEn ? 'm' : 'د'}</span>`
+                : `<span class="task-flag" style="background:var(--task-purple-bg); color:var(--task-purple); border-color:var(--task-purple-border);">⏰ ${lock.name}</span>`;
               break;
             }
           }
           if (!activeSlotBadge) {
-            carriedFlag = `<span class="task-flag" style="background:#fee2e2; color:#b91c1c; border-color:#fecdd3;">🔒 ${isEn ? 'Closed' : 'مقفلة'}</span>`;
+            carriedFlag = `<span class="task-flag" style="background:var(--task-red-bg); color:var(--task-red); border-color:var(--task-red-border);">🔒 ${isEn ? 'Closed' : 'مقفلة'}</span>`;
           } else {
             carriedFlag = activeSlotBadge;
           }
         }
       } else if (type === 'HIFZ_JADID' || type === 'TIKRAR_AMS') {
         if (task && task.is_completed) {
-          carriedFlag = `<span class="task-flag" style="background:#dcfce7; color:#15803d; border-color:#bbf7d0;">✓</span>`;
+          carriedFlag = `<span class="task-flag" style="background:var(--task-green-bg); color:var(--task-green); border-color:var(--task-green-border);">✓</span>`;
         } else {
-          carriedFlag = `<span class="task-flag" style="background:rgba(16, 185, 129, 0.1); color:#059669; border-color:rgba(16, 185, 129, 0.25);">🟢 ${isEn ? '6 AM' : 'حتى ٦ص'}</span>`;
+          carriedFlag = `<span class="task-flag" style="background:var(--task-green-bg); color:var(--task-green); border-color:var(--task-green-border);">🟢 ${isEn ? '6 AM' : 'حتى ٦ص'}</span>`;
         }
       }
     } else {
@@ -2334,7 +2692,7 @@ function renderDashboardUI() {
         <div class="task-top">
           <div class="task-title-wrap">
             <span class="task-dot"></span>
-            <h3>${cardTitle}</h3>
+            <h2>${cardTitle}</h2>
           </div>
           ${carriedFlag}
         </div>
@@ -2365,8 +2723,8 @@ function renderDashboardUI() {
     : (isEn ? `${saCompletedToday}/${saRequired} today (${attentionCount} due)` : `${saCompletedToday}/${saRequired} اليوم (${attentionCount} معلقة)`);
   const attentionArrow = isEn ? 'Open Special Care →' : 'فتح العناية الخاصة ←';
   const attentionFlag = saDoneToday
-    ? '<span class="task-flag" style="background:#dcfce7; color:#15803d; border-color:#bbf7d0;">✓</span>'
-    : `<span class="task-flag" style="background:#fef3c7; color:#92400e; border-color:#fcd34d;">⚠️ ${attentionCount}</span>`;
+    ? '<span class="task-flag" style="background:var(--task-green-bg); color:var(--task-green); border-color:var(--task-green-border);">✓</span>'
+    : `<span class="task-flag" style="background:var(--task-amber-bg); color:var(--task-amber); border-color:var(--task-amber-border);">⚠️ ${attentionCount}</span>`;
   const attentionPct = saDoneToday ? 100 : (saRequired > 0 ? Math.min(99, Math.round((saCompletedToday / saRequired) * 100)) : 0);
 
   const attentionCardHtml = `
@@ -2374,7 +2732,7 @@ function renderDashboardUI() {
       <div class="task-top">
         <div class="task-title-wrap">
           <span class="task-dot dot-amber"></span>
-          <h3>${esc(attentionTitle)}</h3>
+          <h2>${esc(attentionTitle)}</h2>
         </div>
         ${attentionFlag}
       </div>
@@ -2391,7 +2749,47 @@ function renderDashboardUI() {
     </a>
   `;
 
-  grid.innerHTML = cardsHtml + attentionCardHtml;
+  const gh = sharedState.gharibDaily || null;
+  const ghActive = Boolean(gh && gh.active);
+  const ghDone = ghActive ? Boolean(gh.is_completed) : false;
+  const ghCompleted = gh ? Number(gh.completed_count || 0) : 0;
+  const ghTotal = gh ? Number(gh.total_words || 0) : 0;
+  const ghDay = gh ? Number(gh.cycle_day || 1) : 1;
+  const ghMastered = gh ? Number(gh.total_mastered || 0) : 0;
+  const ghPct = ghActive && ghTotal > 0 ? Math.min(100, Math.round((ghCompleted / ghTotal) * 100)) : 0;
+  const gharibCardHtml = `
+    <a href="gharib.html" data-category="daily" class="task-card is-bento task-teal ${ghDone ? 'is-completed' : ''}">
+      <div class="task-top">
+        <div class="task-title-wrap">
+          <span class="task-dot dot-green"></span>
+          <h2>${esc(isEn ? 'Gharib Ibn Qutaybah' : 'غريب القرآن لابن قتيبة')}</h2>
+        </div>
+        ${ghDone
+          ? '<span class="task-flag" style="background:var(--task-green-bg); color:var(--task-green); border-color:var(--task-green-border);">✓</span>'
+          : (ghActive
+            ? `<span class="task-flag" style="background:#ccfbf1; color:#0f766e; border-color:#99f6e4;">📖 ${ghCompleted}/${ghTotal}</span>`
+            : '')}
+      </div>
+      <p class="task-sub">${esc(ghActive
+        ? (isEn
+          ? `Day ${ghDay}/30 · Review & recite ${ghTotal} mastered word${ghTotal === 1 ? '' : 's'}`
+          : `يوم ${ghDay}/٣٠ · راجع وردد ${ghTotal} كلمة متقنة`)
+        : (isEn
+          ? 'Sequential study from Al-Fatiha to An-Nas (25x entry, 500x mastery)'
+          : 'دراسة متسلسلة من الفاتحة إلى الناس (٢٥ عند الدخول، ٥٠٠ للإتقان)'))}</p>
+      <div class="task-range">
+        <span>${esc(ghActive ? (isEn ? `${ghMastered} mastered total` : `${ghMastered} متقنة`) : (isEn ? 'Sequential book' : 'بالترتيب'))}</span>
+        <span class="task-status ${ghDone ? 'done' : ''}">${ghActive ? (ghDone ? (isEn ? 'Done' : 'مكتمل') : `${ghCompleted}/${ghTotal}`) : (isEn ? 'Start' : 'ابدأ')}</span>
+      </div>
+      <div class="progress-wrap">
+        <div class="progress-header"><span>${isEn ? `30-Day Circle (Day ${ghDay}/30)` : `دورة ٣٠ يوماً (يوم ${ghDay}/٣٠)`}</span><span>${ghPct}%</span></div>
+        <div class="progress-bar"><div class="progress-fill fill-green" style="width:${ghPct}%"></div></div>
+      </div>
+      <span class="task-arrow">${esc(isEn ? 'Open Gharib al-Quran →' : 'فتح غريب القرآن ←')}</span>
+    </a>
+  `;
+
+  grid.innerHTML = cardsHtml + attentionCardHtml + gharibCardHtml;
 
   // Update Segmented Filter Counts & Apply Active Filter
   const allCards = Array.from(grid.querySelectorAll('.task-card[data-category]'));
@@ -2575,7 +2973,7 @@ function renderPrayerPlan(taskType, task, activePage) {
     <section class="prayer-plan" aria-label="${esc(aria)}">
       <div class="prayer-plan-head">
         <div>
-          <h3>${esc(title)}</h3>
+          <h2>${esc(title)}</h2>
           <p class="hint">${esc(hint)}</p>
         </div>
         <span class="prayer-plan-badge">${esc(badge)}</span>
@@ -2646,7 +3044,7 @@ function renderMurajaahHeader({ taskType = 'MURAJAAH', taskTitle, completedCount
     <div class="murajaah-head">
       <div class="murajaah-head-main">
         <div class="murajaah-head-title">
-          <h2>${esc(taskTitle)}</h2>
+          <h1>${esc(taskTitle)}</h1>
           <span class="murajaah-head-status ${isAllDone ? 'is-done' : ''}">${esc(status)}</span>
           ${deadlineBadge}
         </div>
@@ -2735,6 +3133,7 @@ function getRamadanBreakState(task) {
     return {
       active: false,
       inBreak: false,
+      disabled: false,
       remainingSec: 0,
       breaksUsed: 0,
       totalBreaks: 6,
@@ -2743,17 +3142,19 @@ function getRamadanBreakState(task) {
     };
   }
   const rb = task.ramadan_break || null;
-  const breakUntilMs = rb && rb.break_until ? Date.parse(rb.break_until) : 0;
+  const disabled = Boolean(rb && (rb.breaks_disabled || rb.breaks_disabled === 1));
+  const breakUntilMs = !disabled && rb && rb.break_until ? Date.parse(rb.break_until) : 0;
   const remainingSec = breakUntilMs > Date.now()
     ? Math.max(0, Math.ceil((breakUntilMs - Date.now()) / 1000))
     : 0;
   return {
     active: true,
-    inBreak: remainingSec > 0,
+    inBreak: !disabled && remainingSec > 0,
+    disabled,
     remainingSec,
     breaksUsed: rb ? Number(rb.breaks_used || 0) : 0,
     totalBreaks: rb ? Number(rb.total_breaks || 6) : 6,
-    nextBreakAt: rb && rb.next_break_at_completed != null ? Number(rb.next_break_at_completed) : null,
+    nextBreakAt: rb && !disabled && rb.next_break_at_completed != null ? Number(rb.next_break_at_completed) : null,
     breakUntilMs,
   };
 }
@@ -2769,6 +3170,15 @@ function renderRamadanBreakBanner(task, breakState) {
   if (!breakState || !breakState.active) return '';
   const isEn = window.I18N && window.I18N.lang === 'en';
   const doneCount = Number(task.completed_count || 0);
+  if (breakState.disabled) {
+    return `
+      <div class="ramadan-break-banner is-info is-stopped" id="ramadan-break-banner" role="status">
+        <span aria-hidden="true">🌙</span>
+        <span>${esc(isEn
+          ? 'Breaks are stopped for today. Breaks will resume automatically with tomorrow\'s Muraja\'ah.'
+          : 'تم إيقاف الاستراحات لهذا اليوم. ستستأنف الاستراحات تلقائياً مع مراجعة الغد.')}</span>
+      </div>`;
+  }
   if (breakState.inBreak) {
     const timerStr = formatBreakTimer(breakState.remainingSec);
     return `
@@ -2779,6 +3189,10 @@ function renderRamadanBreakBanner(task, breakState) {
           <span>${esc(isEn
             ? 'Remaining pages are paused until this 45-minute break ends. The timer continues even if you close or refresh the app.'
             : 'الصفحات المتبقية مقفلة مؤقتاً حتى انتهاء الاستراحة (٤٥ دقيقة). المؤقت مستمر حتى لو أغلقت التطبيق أو حدّثته.')}</span>
+          <div class="ramadan-break-actions">
+            <button type="button" class="btn btn-ghost ramadan-break-btn" data-ramadan-break-action="skip">${esc(isEn ? 'End this break' : 'إنهاء الاستراحة الحالية')}</button>
+            <button type="button" class="btn btn-ghost ramadan-break-btn" data-ramadan-break-action="today">${esc(isEn ? 'Stop breaks for today' : 'إيقاف استراحات اليوم')}</button>
+          </div>
         </div>
         <div class="ramadan-break-timer" id="ramadan-break-timer">${esc(timerStr)}</div>
       </div>`;
@@ -2791,11 +3205,48 @@ function renderRamadanBreakBanner(task, breakState) {
     : (isEn
       ? `Breaks: ${breakState.breaksUsed}/${breakState.totalBreaks} · Ends strictly at 4:00 PM`
       : `الاستراحات: ${breakState.breaksUsed}/${breakState.totalBreaks} · تنتهي المراجعة 4:00 م تماماً`);
+  const canStopToday = breakState.nextBreakAt !== null;
   return `
     <div class="ramadan-break-banner is-info" id="ramadan-break-banner">
       <span aria-hidden="true">🌙</span>
       <span>${esc(infoText)}</span>
+      ${canStopToday ? `<button type="button" class="btn btn-ghost ramadan-break-btn" data-ramadan-break-action="today">${esc(isEn ? 'Stop breaks for today' : 'إيقاف استراحات اليوم')}</button>` : ''}
     </div>`;
+}
+
+async function handleRamadanBreakAction(action, btn) {
+  const isEn = window.I18N && window.I18N.lang === 'en';
+  const mode = action === 'skip' ? 'skip' : 'today';
+  document.querySelectorAll('[data-ramadan-break-action]').forEach((b) => { b.disabled = true; });
+  try {
+    await API.call('tasks/stop_ramadan_break.php', {
+      method: 'POST',
+      body: { mode },
+      redirectOn401: true,
+    });
+    showToast(isEn
+      ? (mode === 'today'
+        ? 'Breaks stopped for today. They resume automatically tomorrow.'
+        : 'Break ended. You can continue now.')
+      : (mode === 'today'
+        ? 'تم إيقاف الاستراحات لهذا اليوم وستستأنف غداً تلقائياً.'
+        : 'تم إنهاء الاستراحة ويمكنك متابعة المراجعة الآن.'));
+    await loadSharedData();
+    renderTaskPage('MURAJAAH');
+  } catch (err) {
+    document.querySelectorAll('[data-ramadan-break-action]').forEach((b) => { b.disabled = false; });
+    showToast(err.message || (isEn ? 'Could not stop the break.' : 'تعذر إيقاف الاستراحة.'), true);
+  }
+}
+
+function bindRamadanBreakControls() {
+  document.querySelectorAll('[data-ramadan-break-action]').forEach((btn) => {
+    if (btn.dataset.ramadanBound === '1') return;
+    btn.dataset.ramadanBound = '1';
+    btn.addEventListener('click', () => {
+      handleRamadanBreakAction(btn.dataset.ramadanBreakAction, btn);
+    });
+  });
 }
 
 function startRamadanBreakTicker(task) {
@@ -3306,6 +3757,9 @@ function renderTaskPage(taskType) {
 
   renderChipsList(taskType, task, activePage, activeSession);
   renderActivePageStage(taskType, task, activePage);
+  if (isRamadanMurajaah) {
+    bindRamadanBreakControls();
+  }
   if (window.PageNotes) {
     PageNotes.prefetchRange(start, end);
     PageNotes.decorateChips();
@@ -3820,7 +4274,7 @@ const StudioRecorderUI = {
         <div class="recorder-state recorder-state-idle" style="align-items: center; text-align: center; width:100%;">
           ${topPillsHtml ? `<div class="studio-card-top-pills">${topPillsHtml}</div>` : ''}
           <div class="studio-idle-mic-orb" aria-hidden="true">🎙️</div>
-          ${title ? `<h3 class="studio-ready-title">${esc(title)}</h3>` : ''}
+          ${title ? `<h2 class="studio-ready-title">${esc(title)}</h2>` : ''}
           ${hint ? `<p class="hint studio-ready-hint">${esc(hint)}</p>` : ''}
           <div class="consolidation-actions studio-ready-actions">
             ${startBtnHtml}
@@ -4958,7 +5412,11 @@ function renderActivePageStage(taskType, task, activePage) {
           ? 'Rest and refresh! Remaining pages are locked until the 45-minute break finishes.'
           : 'ارتَح قليلاً ثم واصل المراجعة! الصفحات المتبقية مقفلة حتى انتهاء مدة الاستراحة (٤٥ دقيقة).')}</p>
         <div class="ramadan-break-stage-timer" id="ramadan-stage-break-timer">${esc(tStr)}</div>
-        <p class="hint">${esc(isEnBrk ? 'This timer keeps running even if you refresh or close the app.' : 'المؤقت يستمر في العمل حتى لو أغلقت التطبيق أو قمت بتحديث الصفحة.')}</p>
+        <div class="ramadan-break-stage-actions">
+          <button type="button" class="btn btn-ghost ramadan-break-btn" data-ramadan-break-action="skip">${esc(isEnBrk ? 'End this break' : 'إنهاء الاستراحة الحالية')}</button>
+          <button type="button" class="btn btn-ghost ramadan-break-btn" data-ramadan-break-action="today">${esc(isEnBrk ? 'Stop breaks for today' : 'إيقاف استراحات اليوم')}</button>
+        </div>
+        <p class="hint">${esc(isEnBrk ? 'The timer keeps running even if you refresh or close the app, unless you end the break.' : 'المؤقت يستمر حتى لو أغلقت التطبيق أو حدّثته، ما لم تنهِ الاستراحة بنفسك.')}</p>
       </div>`;
     return;
   }
@@ -7187,6 +7645,50 @@ function initFocusMode() {
   if (on) applyFocusMode(true);
 }
 
+/* ---------------- 8b. Password reveal controls ---------------- */
+
+function initPasswordToggles() {
+  const toggles = Array.from(document.querySelectorAll('[data-password-toggle]'));
+  if (!toggles.length) return;
+
+  function labelFor(shown) {
+    if (window.I18N) return I18N.t(shown ? 'toggle_hide_password' : 'toggle_show_password');
+    return shown ? 'إخفاء كلمة المرور' : 'إظهار كلمة المرور';
+  }
+
+  function syncToggle(btn) {
+    const input = document.getElementById(btn.getAttribute('data-password-toggle'));
+    if (!input) return;
+    const shown = input.type === 'text';
+    const label = labelFor(shown);
+    btn.setAttribute('aria-pressed', shown ? 'true' : 'false');
+    btn.setAttribute('aria-label', label);
+    btn.setAttribute('title', label);
+  }
+
+  toggles.forEach((btn) => {
+    const input = document.getElementById(btn.getAttribute('data-password-toggle'));
+    if (!input) return;
+    btn.addEventListener('click', () => {
+      const caret = input.selectionStart;
+      input.type = input.type === 'password' ? 'text' : 'password';
+      syncToggle(btn);
+      try {
+        input.focus({ preventScroll: true });
+        if (caret !== null) input.setSelectionRange(caret, caret);
+      } catch (e) {
+        input.focus();
+      }
+    });
+    syncToggle(btn);
+  });
+
+  if (window.I18N && !window._pwToggleLangBound) {
+    window._pwToggleLangBound = true;
+    I18N.onChange(() => toggles.forEach(syncToggle));
+  }
+}
+
 /* ---------------- 9. DOM Ready Initialization ---------------- */
 
 document.addEventListener('DOMContentLoaded', () => {
@@ -7196,6 +7698,7 @@ document.addEventListener('DOMContentLoaded', () => {
   initKeyboardShortcuts();
   initFocusMode();
   initPWAEngine();
+  initPasswordToggles();
 
   // Route by current page element
   if (document.getElementById('register-form')) {

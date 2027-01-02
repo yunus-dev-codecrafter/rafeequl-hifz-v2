@@ -109,7 +109,7 @@
 
 .prayer-cycle-bar {
   height: 6px;
-  background: var(--panel, rgba(0, 0, 0, 0.05));
+  background: var(--surface-subtle);
   border-radius: 999px;
   overflow: hidden;
 }
@@ -161,7 +161,7 @@
   display: grid;
   grid-template-columns: repeat(3, 1fr);
   gap: 0.45rem;
-  background: var(--panel, rgba(0, 0, 0, 0.03));
+  background: var(--surface-subtle);
   padding: 0.3rem;
   border-radius: 12px;
   border: 1px solid var(--line);
@@ -211,7 +211,8 @@
 
 .prayer-segment-tab .tab-sub {
   font-size: 0.7rem;
-  opacity: 0.85;
+  color: inherit;
+  opacity: 1;
   white-space: nowrap;
 }
 
@@ -237,7 +238,7 @@
   flex-wrap: wrap;
   gap: 0.55rem;
   padding: 0.85rem 1rem;
-  background: var(--panel, rgba(0, 0, 0, 0.02));
+  background: var(--surface-subtle);
   border-bottom: 1px solid var(--line);
 }
 
@@ -400,7 +401,7 @@
 
 .prayer-skeleton-line {
   height: 16px;
-  background: linear-gradient(90deg, var(--line) 25%, var(--panel) 50%, var(--line) 75%);
+  background: linear-gradient(90deg, var(--line) 25%, var(--surface-subtle) 50%, var(--line) 75%);
   background-size: 200% 100%;
   animation: skeleton-loading 1.4s infinite ease-in-out;
   border-radius: 6px;
@@ -419,7 +420,7 @@
   padding: 0.6rem 0.85rem;
   margin-top: 1rem;
   border-radius: 8px;
-  background: var(--panel, rgba(0, 0, 0, 0.02));
+  background: var(--surface-subtle);
   border: 1px dashed var(--line);
   font-size: 0.76rem;
   color: var(--muted);

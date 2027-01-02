@@ -24,7 +24,7 @@
     attention: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"></circle><circle cx="12" cy="12" r="6"></circle><circle cx="12" cy="12" r="2"></circle></svg>',
   };
 
-  const MORE_PAGES = ['mushaf.html', 'kalimaat.html', 'prayer.html', 'tikrar.html', 'rabt.html', 'murajaah.html', 'history.html', 'attention.html'];
+  const MORE_PAGES = ['mushaf.html', 'kalimaat.html', 'gharib.html', 'prayer.html', 'tikrar.html', 'rabt.html', 'murajaah.html', 'history.html', 'attention.html'];
 
   function currentPage() {
     const parts = location.pathname.split('/');
@@ -77,7 +77,7 @@
       <div class="nav-sheet" id="nav-sheet" role="dialog" aria-modal="true" aria-labelledby="nav-sheet-title">
         <div class="nav-sheet-handle" aria-hidden="true"></div>
         <div class="nav-sheet-head">
-          <h3 id="nav-sheet-title" data-i18n="nav_more_title">${t('nav_more_title', 'المزيد')}</h3>
+          <h2 id="nav-sheet-title" data-i18n="nav_more_title">${t('nav_more_title', 'المزيد')}</h2>
           <button type="button" class="nav-sheet-close" id="nav-sheet-close" aria-label="${t('nav_close', 'إغلاق')}">✕</button>
         </div>
         <div class="nav-sheet-grid">
@@ -86,6 +86,7 @@
           <a href="tikrar.html" class="nav-sheet-item ${page === 'tikrar.html' ? 'is-active' : ''}">${ICONS.tikrar}<span><span data-i18n="nav_tikrar">${t('nav_tikrar', 'تكرار الأمس')}</span><small data-i18n="nav_tikrar_sub">${t('nav_tikrar_sub', 'تثبيت حفظ الأمس')}</small></span></a>
           <a href="rabt.html" class="nav-sheet-item ${page === 'rabt.html' ? 'is-active' : ''}">${ICONS.rabt}<span><span data-i18n="nav_rabt">${t('nav_rabt', 'الربط')}</span><small data-i18n="nav_rabt_sub">${t('nav_rabt_sub', 'ربط الصفحات المحفوظة')}</small></span></a>
           <a href="kalimaat.html" class="nav-sheet-item ${page === 'kalimaat.html' ? 'is-active' : ''}">${ICONS.kalimaat}<span><span data-i18n="nav_kalimaat">${t('nav_kalimaat', 'معاني الكلمات')}</span><small data-i18n="nav_kalimaat_sub">${t('nav_kalimaat_sub', 'كلمة حتى ٥٠٠ تكرار')}</small></span></a>
+          <a href="gharib.html" class="nav-sheet-item ${page === 'gharib.html' ? 'is-active' : ''}">${ICONS.kalimaat}<span><span>غريب القرآن لابن قتيبة</span><small>بالترتيب + ورد ٣٠ يوماً</small></span></a>
           <a href="murajaah.html" class="nav-sheet-item ${page === 'murajaah.html' ? 'is-active' : ''}">${ICONS.murajaah}<span><span data-i18n="nav_murajaah">${t('nav_murajaah', 'المراجعة')}</span><small data-i18n="nav_murajaah_sub">${t('nav_murajaah_sub', 'الختمة الدورية')}</small></span></a>
           <a href="attention.html" class="nav-sheet-item ${page === 'attention.html' ? 'is-active' : ''}">${ICONS.attention}<span><span data-i18n="nav_attention">${t('nav_attention', 'العناية الخاصة')}</span><small data-i18n="nav_attention_sub">${t('nav_attention_sub', 'صفحات التعثر للإتقان')}</small></span></a>
           <div class="nav-sheet-sep" aria-hidden="true"></div>
@@ -104,13 +105,16 @@
     const closeBtn = document.getElementById('nav-sheet-close');
     const sheet = document.getElementById('nav-sheet');
 
-    function openSheet() {
+    let lastTrigger = null;
+
+    function openSheet(trigger) {
+      lastTrigger = trigger || moreBtn || null;
       overlay.inert = false;
       overlay.removeAttribute('aria-hidden');
       overlay.classList.add('is-open');
       sheet.classList.add('is-open');
       document.body.classList.add('nav-sheet-open');
-      if (moreBtn) moreBtn.setAttribute('aria-expanded', 'true');
+      if (lastTrigger) lastTrigger.setAttribute('aria-expanded', 'true');
       if (closeBtn) closeBtn.focus();
     }
 
@@ -120,16 +124,17 @@
       document.body.classList.remove('nav-sheet-open');
       overlay.inert = true;
       overlay.setAttribute('aria-hidden', 'true');
-      if (moreBtn) {
-        moreBtn.setAttribute('aria-expanded', 'false');
-        moreBtn.focus();
+      const target = lastTrigger || moreBtn;
+      if (target) {
+        target.setAttribute('aria-expanded', 'false');
+        target.focus();
       }
     }
 
     if (moreBtn) {
       moreBtn.addEventListener('click', (event) => {
         event.preventDefault();
-        openSheet();
+        openSheet(moreBtn);
       });
     }
     if (closeBtn) closeBtn.addEventListener('click', closeSheet);
@@ -137,14 +142,55 @@
       if (event.target === overlay) closeSheet();
     });
     document.addEventListener('keydown', (event) => {
-      if (event.key === 'Escape' && overlay.classList.contains('is-open')) {
+      if (!overlay.classList.contains('is-open')) return;
+      if (event.key === 'Escape') {
         closeSheet();
+        return;
+      }
+      // Trap Tab focus within the sheet while it is open (WCAG 2.4.3 / 2.1.2).
+      if (event.key !== 'Tab') return;
+      const focusable = sheet.querySelectorAll('a[href], button:not([disabled]), [tabindex]:not([tabindex="-1"])');
+      if (!focusable.length) return;
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
       }
     });
+
+    buildDesktopNav(openSheet);
 
     // Labels carry data-i18n attributes, so I18N.apply() translates them
     // automatically on every language switch — no listener needed here.
     updateRamadanLocks();
+  }
+
+  function buildDesktopNav(openSheet) {
+    const header = document.querySelector('.app-header, .mushaf-topbar');
+    if (!header || header.querySelector('.desktop-nav')) return;
+    const page = currentPage();
+    const nav = document.createElement('nav');
+    nav.className = 'desktop-nav';
+    nav.setAttribute('aria-label', t('nav_primary', 'التنقل الرئيسي'));
+    nav.innerHTML = `
+      <a href="dashboard.html" class="desktop-nav-link ${page === 'dashboard.html' ? 'active' : ''}">${ICONS.home}<span data-i18n="nav_home">${t('nav_home', 'الرئيسية')}</span></a>
+      <a href="hifz.html" class="desktop-nav-link ${page === 'hifz.html' ? 'active' : ''}">${ICONS.hifz}<span data-i18n="nav_hifz">${t('nav_hifz', 'حفظ جديد')}</span></a>
+      <a href="review.html" class="desktop-nav-link ${page === 'review.html' ? 'active' : ''}">${ICONS.review}<span data-i18n="nav_review">${t('nav_review', 'المراجعة')}</span></a>
+      <a href="flashcards.html" class="desktop-nav-link ${page === 'flashcards.html' ? 'active' : ''}">${ICONS.cards}<span data-i18n="nav_flashcards">${t('nav_flashcards', 'البطاقات')}</span></a>
+      <button type="button" class="desktop-nav-link" id="desktop-nav-more" aria-haspopup="dialog" aria-expanded="false">${ICONS.more}<span data-i18n="nav_more">${t('nav_more', 'المزيد')}</span></button>
+    `;
+    header.appendChild(nav);
+    const deskMore = nav.querySelector('#desktop-nav-more');
+    if (deskMore) {
+      deskMore.addEventListener('click', (event) => {
+        event.preventDefault();
+        openSheet(deskMore);
+      });
+    }
   }
 
   function updateRamadanLocks() {
@@ -153,7 +199,7 @@
       isRamadan = localStorage.getItem('rh_ramadan_mode') === '1';
     } catch (e) {}
     const lockedHrefs = ['hifz.html', 'tikrar.html', 'rabt.html'];
-    document.querySelectorAll('.mobile-nav-link, .nav-sheet-item').forEach((el) => {
+    document.querySelectorAll('.mobile-nav-link, .nav-sheet-item, .desktop-nav-link').forEach((el) => {
       const href = el.getAttribute('href') || '';
       if (lockedHrefs.indexOf(href) !== -1) {
         el.classList.toggle('is-ramadan-locked', isRamadan);

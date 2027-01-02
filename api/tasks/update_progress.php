@@ -293,6 +293,8 @@ try {
     $alreadyProcessed = false;
     $affectedTask     = null;
     $strongPageInfo   = null;
+    $ramadanBreakTotal = null;
+    $ramadanBreakDone  = null;
 
     if ($taskType === 'HIFZ_JADID') {
         if ($completedPage > $current + 1) {
@@ -591,20 +593,49 @@ try {
                             'error_en'  => $lock['message_en'],
                         ]);
                     }
-                    if ($ramadanMode && !empty($row['ramadan_break_until'])) {
+                    if ($ramadanMode && !rh_ramadan_breaks_disabled($row) && !empty($row['ramadan_break_until'])) {
                         $breakTs = strtotime((string) $row['ramadan_break_until']);
                         if ($breakTs !== false && $breakTs > time()) {
-                            $remSec = $breakTs - time();
-                            $remMin = (int) ceil($remSec / 60);
-                            $pdo->rollBack();
-                            json_out(403, [
-                                'success'                 => false,
-                                'code'                    => 'RAMADAN_BREAK_ACTIVE',
-                                'break_until'             => date('c', $breakTs),
-                                'break_remaining_seconds' => $remSec,
-                                'error'                   => "أنت الآن في فترة استراحة (متبقي {$remMin} دقيقة). لا يمكنك متابعة الصفحات حتى تنتهي الاستراحة.",
-                                'error_en'                => "You are currently on a break ({$remMin}m remaining). Remaining pages unlock when the break ends.",
+                            $attInRange = rh_attention_range_pages($attentionLockedSet, $start, $end);
+                            $tNeededPre = max(0, ($end - $start + 1) - count($attInRange));
+                            $tDonePre = 0;
+                            foreach ($currentList as $cp) {
+                                if (empty($attentionLockedSet[$cp]) && $cp >= $start && $cp <= $end) {
+                                    $tDonePre++;
+                                }
+                            }
+                            $thPre = rh_ramadan_break_thresholds($tNeededPre, RH_RAMADAN_MAX_BREAKS);
+                            $reachedPre = 0;
+                            foreach ($thPre as $th) {
+                                if ($tDonePre >= $th) {
+                                    $reachedPre++;
+                                }
+                            }
+                            $usedPre = (int) ($row['ramadan_breaks_used'] ?? 0);
+                            if ($usedPre <= $reachedPre) {
+                                $remSec = $breakTs - time();
+                                $remMin = (int) ceil($remSec / 60);
+                                $pdo->rollBack();
+                                json_out(403, [
+                                    'success'                 => false,
+                                    'code'                    => 'RAMADAN_BREAK_ACTIVE',
+                                    'break_until'             => date('c', $breakTs),
+                                    'break_remaining_seconds' => $remSec,
+                                    'error'                   => "أنت الآن في فترة استراحة (متبقي {$remMin} دقيقة). لا يمكنك متابعة الصفحات حتى تنتهي الاستراحة.",
+                                    'error_en'                => "You are currently on a break ({$remMin}m remaining). Remaining pages unlock when the break ends.",
+                                ]);
+                            }
+                            // Clear stale break triggered under old thresholds
+                            $pdo->prepare(
+                                'UPDATE `daily_task_logs`
+                                 SET `ramadan_break_until` = NULL, `ramadan_breaks_used` = :used
+                                 WHERE `id` = :id'
+                            )->execute([
+                                ':used' => $reachedPre,
+                                ':id'   => $row['id'],
                             ]);
+                            $row['ramadan_break_until'] = null;
+                            $row['ramadan_breaks_used'] = $reachedPre;
                         }
                     }
                 }
@@ -650,13 +681,30 @@ try {
                 $row['last_rollover_date'] = $today;
             }
 
-            // Ramadan Mode: trigger a 45-minute break at each of the 6 page thresholds
-            if ($ramadanMode && $taskType === 'MURAJAAH' && !$alreadyProcessed && !$isTaskDone) {
+            if ($ramadanMode && $taskType === 'MURAJAAH') {
+                $ramadanBreakTotal = $totalNeeded;
+                $ramadanBreakDone  = $totalDone;
+            }
+
+            // Ramadan Mode: trigger a 45-minute break after each division
+            if ($ramadanMode && $taskType === 'MURAJAAH' && !rh_ramadan_breaks_disabled($row) && !$alreadyProcessed && !$isTaskDone) {
                 $thresholds = rh_ramadan_break_thresholds($totalNeeded, RH_RAMADAN_MAX_BREAKS);
                 $breaksUsed = (int) ($row['ramadan_breaks_used'] ?? 0);
-                if (isset($thresholds[$breaksUsed]) && $totalDone >= $thresholds[$breaksUsed]) {
-                    $newBreakUntil = date('Y-m-d H:i:s', time() + RH_RAMADAN_BREAK_SECONDS);
+                // Reached division count is the source of truth (also heals shifts in range/attention pages).
+                $reachedBreaks = 0;
+                foreach ($thresholds as $th) {
+                    if ($totalDone >= $th) {
+                        $reachedBreaks++;
+                    }
+                }
+                // Advance breaksUsed only when the current division threshold is reached
+                $nextThreshold = $thresholds[$breaksUsed] ?? null;
+                if ($nextThreshold !== null && $totalDone >= $nextThreshold) {
                     $newBreaksUsed = $breaksUsed + 1;
+                    while (isset($thresholds[$newBreaksUsed]) && $totalDone >= $thresholds[$newBreaksUsed]) {
+                        $newBreaksUsed++;
+                    }
+                    $newBreakUntil = date('Y-m-d H:i:s', time() + RH_RAMADAN_BREAK_SECONDS);
                     $pdo->prepare(
                         'UPDATE `daily_task_logs`
                          SET `ramadan_break_until` = :bu, `ramadan_breaks_used` = :used
@@ -668,6 +716,18 @@ try {
                     ]);
                     $row['ramadan_break_until'] = $newBreakUntil;
                     $row['ramadan_breaks_used'] = $newBreaksUsed;
+                } elseif (!empty($row['ramadan_break_until']) || $breaksUsed !== $reachedBreaks) {
+                    // No new break is due: clear an expired break timestamp and keep the counter aligned.
+                    $pdo->prepare(
+                        'UPDATE `daily_task_logs`
+                         SET `ramadan_break_until` = NULL, `ramadan_breaks_used` = :used
+                         WHERE `id` = :id'
+                    )->execute([
+                        ':used' => $reachedBreaks,
+                        ':id'   => $row['id'],
+                    ]);
+                    $row['ramadan_break_until'] = null;
+                    $row['ramadan_breaks_used'] = $reachedBreaks;
                 }
             }
 
@@ -712,10 +772,12 @@ try {
 
     $formattedTask = $affectedTask !== null ? formatLogRow($affectedTask) : null;
     if ($formattedTask !== null && $ramadanMode && $taskType === 'MURAJAAH') {
+        $breakTotal = $ramadanBreakTotal ?? (int) ($formattedTask['total_pages'] ?? 0);
+        $breakDone  = $ramadanBreakDone ?? (int) ($formattedTask['completed_count'] ?? 0);
         $formattedTask['ramadan_break'] = rh_ramadan_build_break_payload(
             $affectedTask,
-            (int) ($formattedTask['total_pages'] ?? 0),
-            (int) ($formattedTask['completed_count'] ?? 0)
+            $breakTotal,
+            $breakDone
         );
     }
 

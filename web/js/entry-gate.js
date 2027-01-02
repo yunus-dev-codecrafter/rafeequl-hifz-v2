@@ -34,15 +34,17 @@
     steps: null,
     kalimaatTest: null,
     kalimaat: null,
+    gharib: null,
     mistake: null,
     overlay: null,
     busy: false,
   };
 
-  const STEP_ORDER = ['kalimaat_test', 'kalimaat', 'mistake'];
+  const STEP_ORDER = ['kalimaat_test', 'kalimaat', 'gharib', 'mistake'];
   const STEP_LABELS = {
     kalimaat_test: ['entry_gate_step_kalimaat_test', 'اختبار الكلمات'],
     kalimaat: ['entry_gate_step_kalimaat', 'معاني الكلمات'],
+    gharib: ['entry_gate_step_gharib', 'غريب القرآن لابن قتيبة'],
     mistake: ['entry_gate_step_mistake', 'بطاقة الخطأ'],
   };
 
@@ -169,6 +171,7 @@
       el.classList.toggle('is-active', active);
       const done = (step === 'kalimaat_test' && state.kalimaatTest && state.kalimaatTest.done)
         || (step === 'kalimaat' && state.kalimaat && state.kalimaat.done)
+        || (step === 'gharib' && state.gharib && state.gharib.done)
         || (step === 'mistake' && state.mistake && state.mistake.done);
       el.classList.toggle('is-done', !!done);
     });
@@ -563,6 +566,130 @@
       body
     ));
     const next = document.getElementById('entry-gate-next');
+    if (next) next.addEventListener('click', startGharib);
+  }
+
+  /* ------------------------------------------------------------------------
+     Step 2b: Gharib al-Quran by Ibn Qutaybah (25x with audio)
+     ------------------------------------------------------------------------ */
+
+  function startGharib() {
+    const payload = state.data && state.data.gharib;
+    if (!payload || !payload.available || !payload.locked) {
+      startMistake();
+      return;
+    }
+
+    const word = payload.locked;
+    const remaining = Math.max(0, (Number(word.target) || 500) - (Number(word.repeat_count) || 0));
+    const entryMin = Number(payload.entry_min) || 25;
+    const target = Math.max(1, Math.min(entryMin, remaining || entryMin));
+
+    state.step = 'gharib';
+    state.gharib = {
+      done: 0,
+      target,
+      word,
+      startCount: Number(word.repeat_count) || 0,
+    };
+    renderGharib();
+  }
+
+  function renderGharib() {
+    const g = state.gharib;
+    if (!g) return;
+    const word = g.word;
+    const body = `
+      ${progressHtml(g.done, g.target, 'هذا الدخول (٢٥ تكرار)')}
+      ${wordCardHtml(word, true)}
+      <div class="entry-gate-lifetime">
+        <span>إجمالي التكرار في غريب ابن قتيبة</span>
+        <strong>${Number(word.repeat_count) || 0} / ${Number(word.target) || 500}</strong>
+      </div>
+      <div class="entry-gate-actions">
+        <button type="button" class="btn btn-primary entry-gate-main-btn" id="entry-gate-gharib-repeat">
+          <span>${esc(t('entry_gate_repeat_btn', 'تم التكرار'))}</span>
+          <span aria-hidden="true">+1</span>
+        </button>
+      </div>
+      <p class="entry-gate-hint" id="entry-gate-status">
+        اقرأ الكلمة وتفسير ابن قتيبة وكرّرها ٢٥ مرة قبل دخول التطبيق.
+      </p>`;
+
+    render(shell(
+      t('entry_gate_kicker', 'بوابة الدخول'),
+      'غريب القرآن لابن قتيبة',
+      'من الفاتحة إلى الناس · دراسة متسلسلة',
+      body
+    ));
+
+    const btn = document.getElementById('entry-gate-gharib-repeat');
+    if (btn) btn.addEventListener('click', repeatGharib);
+  }
+
+  async function repeatGharib() {
+    if (state.busy || !state.gharib) return;
+    const g = state.gharib;
+    state.busy = true;
+    const btn = document.getElementById('entry-gate-gharib-repeat');
+    if (btn) btn.disabled = true;
+    const status = document.getElementById('entry-gate-status');
+    if (status) status.textContent = t('entry_gate_saving', 'جارٍ الحفظ...');
+
+    try {
+      const { ok, data } = await api('../api/gharib/repeat.php', {
+        method: 'POST',
+        body: { word_key: g.word.key, amount: 1 },
+      });
+
+      if (ok && data && data.success) {
+        g.done += 1;
+        g.word = data.word || g.word;
+        if (g.done >= g.target || data.completed || (data.word && data.word.status !== 'LOCKED')) {
+          showGharibDone();
+          return;
+        }
+        renderGharib();
+      } else if (data && data.code === 'NOT_LOCKED') {
+        g.done = g.target;
+        showGharibDone();
+      } else {
+        if (status) status.textContent = (data && (data.exception || data.error)) || t('entry_gate_error', 'تعذر الحفظ. أعد المحاولة.');
+        if (btn) btn.disabled = false;
+      }
+    } catch (e) {
+      if (status) status.textContent = t('entry_gate_network_error', 'تعذر الاتصال بالخادم. أعد المحاولة.');
+      if (btn) btn.disabled = false;
+    } finally {
+      state.busy = false;
+    }
+  }
+
+  function showGharibDone() {
+    const g = state.gharib;
+    if (!g) return;
+    g.done = true;
+    const body = `
+      <div class="entry-gate-success" role="status">
+        <span class="entry-gate-success-icon" aria-hidden="true">✓</span>
+        <div>
+          <strong>أتممت تكرار كلمة غريب القرآن لابن قتيبة</strong>
+          <p>وصلت إلى ٢٥ تكراراً لهذا الدخول. يمكنك متابعة التكرار والورد اليومي من قسم غريب القرآن.</p>
+        </div>
+      </div>
+      ${wordCardHtml(g.word, false)}
+      <div class="entry-gate-actions">
+        <button type="button" class="btn btn-primary entry-gate-main-btn" id="entry-gate-next">
+          ${esc(t('entry_gate_next', 'التالي'))} ←
+        </button>
+      </div>`;
+    render(shell(
+      t('entry_gate_kicker', 'بوابة الدخول'),
+      'غريب القرآن لابن قتيبة',
+      'أحسنت',
+      body
+    ));
+    const next = document.getElementById('entry-gate-next');
     if (next) next.addEventListener('click', startMistake);
   }
 
@@ -843,7 +970,9 @@
       <div class="entry-gate-summary">
         ${visibleSteps().map((key) => {
           const label = STEP_LABELS[key];
-          const doneFlag = key === 'kalimaat_test' ? state.kalimaatTest : (key === 'kalimaat' ? state.kalimaat : state.mistake);
+          const doneFlag = key === 'kalimaat_test'
+            ? state.kalimaatTest
+            : (key === 'kalimaat' ? state.kalimaat : (key === 'gharib' ? state.gharib : state.mistake));
           return `<div><span>${esc(t(label[0], label[1]))}</span><strong>${doneFlag ? '✓' : '—'}</strong></div>`;
         }).join('')}
       </div>
@@ -906,11 +1035,13 @@
 
       state.data = data;
       const kalimaat = data.kalimaat || {};
+      const gharib = data.gharib || {};
       const mistake = data.mistake || {};
       const hasTest = !!(kalimaat.available && kalimaat.test_available);
       const hasKalimaat = !!(kalimaat.available && kalimaat.locked);
+      const hasGharib = !!(gharib.available && gharib.locked);
       const hasMistake = !!(mistake.available && mistake.card);
-      if (!hasTest && !hasKalimaat && !hasMistake) {
+      if (!hasTest && !hasKalimaat && !hasGharib && !hasMistake) {
         markDone();
         return;
       }
@@ -918,12 +1049,14 @@
       state.steps = {
         kalimaat_test: hasTest,
         kalimaat: hasKalimaat,
+        gharib: hasGharib,
         mistake: hasMistake,
       };
 
       showOverlay();
       if (hasTest) startKalimaatTest();
       else if (hasKalimaat) startKalimaat();
+      else if (hasGharib) startGharib();
       else startMistake();
     } catch (e) {
       markDone();

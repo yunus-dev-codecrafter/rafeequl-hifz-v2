@@ -1,4 +1,4 @@
-<!DOCTYPE html>
+﻿﻿<!DOCTYPE html>
 <html lang="ar" dir="rtl">
 <head>
   <meta charset="UTF-8">
@@ -11,10 +11,11 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="css/style.css?v=83">
-  <script src="js/i18n.js?v=83"></script>
+  <link rel="stylesheet" href="css/style.css?v=90">
+  <script src="js/i18n.js?v=90"></script>
 </head>
 <body class="admin-body">
+  <a class="skip-link" href="#main-content" data-i18n="skip_to_content">تخطَّ إلى المحتوى الرئيسي</a>
 
   <header class="app-header">
     <div class="header-inner">
@@ -71,7 +72,7 @@
     </div>
   </header>
 
-  <main class="admin-main">
+  <main id="main-content" class="admin-main" tabindex="-1">
     <section class="rh-hero admin-head">
       <div class="rh-hero-main">
         <span class="rh-hero-eyebrow" data-admin-label="admin_badge">🛡️ الإدارة</span>
@@ -89,13 +90,16 @@
       <div class="admin-section-head">
         <h2 data-admin-label="admin_users_title">المستخدمون</h2>
         <div class="admin-filters">
+          <label class="sr-only" for="admin-search" data-admin-label="admin_search_label">بحث المستخدمين</label>
           <input type="search" id="admin-search" class="admin-input" data-admin-ph="admin_search_ph" placeholder="ابحث بالاسم أو البريد…">
+          <label class="sr-only" for="admin-status-filter" data-admin-label="admin_status_filter">تصفية حسب الحالة</label>
           <select id="admin-status-filter" class="admin-input">
             <option value="" data-admin-label="admin_all_status">كل الحالات</option>
             <option value="ACTIVE" data-admin-label="admin_status_active">نشط</option>
             <option value="SUSPENDED" data-admin-label="admin_status_suspended">موقوف</option>
             <option value="DISABLED" data-admin-label="admin_status_disabled">معطّل</option>
           </select>
+          <label class="sr-only" for="admin-role-filter" data-admin-label="admin_role_filter">تصفية حسب الدور</label>
           <select id="admin-role-filter" class="admin-input">
             <option value="USER" data-admin-label="admin_role_learner">المتعلمون</option>
             <option value="*" data-admin-label="admin_role_all">الجميع</option>
@@ -151,7 +155,8 @@
     </aside>
   </div>
 
-  <script src="js/app.js?v=83"></script>
-  <script src="js/admin.js?v=83"></script>
+  <script src="js/app.js?v=90"></script>
+  <script src="js/admin.js?v=90"></script>
+  <script src="js/nav.js?v=90"></script>
 </body>
 </html>

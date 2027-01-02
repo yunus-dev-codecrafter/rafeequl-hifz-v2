@@ -70,6 +70,9 @@ if (!function_exists('rh_task_log_select')) {
             $has('hifz_progress') ? '`hifz_progress`' : 'NULL AS `hifz_progress`',
             $has('rollover_count') ? 'COALESCE(`rollover_count`, 0) AS `rollover_count`' : '0 AS `rollover_count`',
             $has('last_rollover_date') ? '`last_rollover_date`' : 'NULL AS `last_rollover_date`',
+            $has('ramadan_break_until') ? '`ramadan_break_until`' : 'NULL AS `ramadan_break_until`',
+            $has('ramadan_breaks_used') ? 'COALESCE(`ramadan_breaks_used`, 0) AS `ramadan_breaks_used`' : '0 AS `ramadan_breaks_used`',
+            $has('ramadan_breaks_disabled_date') ? '`ramadan_breaks_disabled_date`' : 'NULL AS `ramadan_breaks_disabled_date`',
         ];
 
         return implode(', ', $parts);

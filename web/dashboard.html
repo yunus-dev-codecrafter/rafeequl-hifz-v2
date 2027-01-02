@@ -1,4 +1,4 @@
-<!DOCTYPE html>
+﻿<!DOCTYPE html>
 <html lang="ar" dir="rtl" data-theme="light">
 <head>
   <meta charset="UTF-8">
@@ -15,11 +15,12 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="css/style.css?v=83">
-  <link rel="stylesheet" href="css/kalimaat.css?v=83">
-  <script src="js/i18n.js?v=83"></script>
+  <link rel="stylesheet" href="css/style.css?v=90">
+  <link rel="stylesheet" href="css/kalimaat.css?v=90">
+  <script src="js/i18n.js?v=90"></script>
 </head>
 <body>
+  <a class="skip-link" href="#main-content" data-i18n="skip_to_content">تخطَّ إلى المحتوى الرئيسي</a>
 
   <!-- App Header -->
   <header class="app-header">
@@ -85,14 +86,14 @@
 
         <!-- Streamlined Settings & Controls Menu Dropdown -->
         <div class="header-menu-container">
-          <button type="button" id="btn-header-menu" class="header-action-btn" title="الإعدادات والخيارات" aria-label="الإعدادات والخيارات" aria-expanded="false" data-i18n-title="settings_btn_title">
+          <button type="button" id="btn-header-menu" class="header-action-btn" title="الإعدادات والخيارات" aria-label="الإعدادات والخيارات" aria-expanded="false" aria-controls="header-dropdown-menu" data-i18n-title="settings_btn_title">
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
               <circle cx="12" cy="12" r="3"></circle>
               <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
             </svg>
           </button>
 
-          <div id="header-dropdown-menu" class="header-dropdown-menu hidden" role="menu">
+          <div id="header-dropdown-menu" class="header-dropdown-menu hidden">
             <button type="button" class="header-dropdown-item" id="btn-open-plan">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                 <circle cx="12" cy="12" r="10"></circle>
@@ -153,16 +154,16 @@
     </div>
   </header>
 
-  <main class="container">
+  <main id="main-content" class="container" tabindex="-1">
 
     <!-- Critical Penalty (Tafreet) Warnings -->
-    <div id="tafreet-alert-container" class="hidden" style="margin-bottom: 1.25rem;"></div>
+    <div id="tafreet-alert-container" class="hidden"></div>
 
     <!-- Planned Absence Active Banner -->
-    <div id="absence-active-banner" class="hidden" style="margin-bottom: 1.25rem;"></div>
+    <div id="absence-active-banner" class="hidden"></div>
 
     <!-- Ramadan Mode Active Banner -->
-    <div id="ramadan-active-banner" class="hidden" style="margin-bottom: 1.25rem;"></div>
+    <div id="ramadan-active-banner" class="hidden"></div>
 
     <!-- PWA Install Banner (Mobile & Desktop) -->
     <section id="pwa-install-banner" class="pwa-install-banner hidden" aria-label="تثبيت التطبيق">
@@ -301,7 +302,7 @@
 
     <!-- Compact Bento Grid of Daily Task Cards -->
     <section id="tasks-grid" class="tasks-grid bento-tasks-grid" aria-label="مهام اليوم">
-      <div class="loading" style="grid-column: 1 / -1; text-align: center; padding: 2rem;" data-i18n="tasks_loading">جاري إعداد مهام اليوم…</div>
+      <div class="loading dash-section-loader" data-i18n="tasks_loading">جاري إعداد مهام اليوم…</div>
     </section>
 
     <!-- Compact Bottom Companion Duo Row (Kalimaat + Prayer Recitation side by side) -->
@@ -344,13 +345,13 @@
 
   <!-- Revision Plan Modal -->
   <div id="plan-modal" class="modal-overlay hidden">
-    <div class="modal" role="dialog" aria-modal="true">
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="plan-modal-title">
       <div class="modal-head">
-        <div style="display:flex; align-items:center; gap:0.5rem;">
-          <span style="font-size:1.2rem;">⚙️</span>
-          <h3 data-i18n="plan_modal_title">تعديل خطة المراجعة والحفظ</h3>
+        <div class="modal-head-title">
+          <span class="modal-head-icon" aria-hidden="true">⚙️</span>
+          <h3 id="plan-modal-title" data-i18n="plan_modal_title">تعديل خطة المراجعة والحفظ</h3>
         </div>
-        <button type="button" id="plan-modal-close" class="btn btn-ghost" style="padding:0.25rem 0.5rem; font-size:1.1rem;" aria-label="إغلاق">✕</button>
+        <button type="button" id="plan-modal-close" class="btn btn-ghost modal-close-icon-btn" aria-label="إغلاق">✕</button>
       </div>
 
       <form id="plan-form" novalidate>
@@ -429,24 +430,24 @@
 
   <!-- Reset Confirmation Modal -->
   <div id="reset-modal" class="modal-overlay hidden">
-    <div class="modal" role="dialog" aria-modal="true">
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="reset-modal-title">
       <div class="modal-head">
-        <div style="display:flex; align-items:center; gap:0.5rem; color:var(--danger);">
-          <span style="font-size:1.3rem;">⚠️</span>
-          <h3 data-i18n="reset_modal_title">تصفير الحساب والبدء من الصفر</h3>
+        <div class="modal-head-title is-danger">
+          <span class="modal-head-icon is-lg" aria-hidden="true">⚠️</span>
+          <h3 id="reset-modal-title" data-i18n="reset_modal_title">تصفير الحساب والبدء من الصفر</h3>
         </div>
-        <button type="button" id="reset-modal-close" class="btn btn-ghost" style="padding:0.25rem 0.5rem; font-size:1.1rem;" aria-label="إغلاق">✕</button>
+        <button type="button" id="reset-modal-close" class="btn btn-ghost modal-close-icon-btn" aria-label="إغلاق">✕</button>
       </div>
 
-      <div style="font-size:0.95rem; line-height:1.7; color:var(--ink-secondary); margin-bottom:1.5rem;">
+      <div class="reset-warning">
         <p><strong data-i18n="reset_warning_1">تنبيه هام لا يمكن التراجع عنه:</strong></p>
         <p data-i18n="reset_warning_2">تصفير الحساب يعني مسح جميع المهام وسجلات التلاوة اليومية، وحذف كافة الأخطاء والبطاقات المسجلة، وإعادة صفحة الحفظ الحالية والهدف إلى نقطة البداية (الصفر).</p>
-        <p style="color:var(--danger); font-weight:700;" data-i18n="reset_warning_3">هل أنت متأكد تماماً من رغبتك في البدء من جديد؟</p>
+        <p class="danger-strong" data-i18n="reset_warning_3">هل أنت متأكد تماماً من رغبتك في البدء من جديد؟</p>
       </div>
 
       <div class="modal-actions">
         <button type="button" id="reset-modal-cancel" class="btn btn-ghost" data-i18n="btn_cancel_reset">إلغاء وتراجع</button>
-        <button type="button" id="btn-confirm-reset" class="btn btn-danger-outline" style="background:var(--danger); color:#fff; border-color:var(--danger);" data-i18n="btn_confirm_reset">
+        <button type="button" id="btn-confirm-reset" class="btn btn-danger" data-i18n="btn_confirm_reset">
           نعم، صفّر كل شيء وابدأ من جديد
         </button>
       </div>
@@ -455,58 +456,58 @@
 
   <!-- Planned Absence Management Modal -->
   <div id="absence-modal" class="modal-overlay hidden">
-    <div class="modal" role="dialog" aria-modal="true">
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="absence-modal-title">
       <div class="modal-head">
-        <div style="display:flex; align-items:center; gap:0.5rem; color:var(--accent);">
-          <span style="font-size:1.3rem;">🌴</span>
-          <h3 data-i18n="absence_modal_title">جدولة أيام الغياب المخطط</h3>
+        <div class="modal-head-title is-accent">
+          <span class="modal-head-icon is-lg" aria-hidden="true">🌴</span>
+          <h3 id="absence-modal-title" data-i18n="absence_modal_title">جدولة أيام الغياب المخطط</h3>
         </div>
-        <button type="button" id="absence-modal-close" class="btn btn-ghost" style="padding:0.25rem 0.5rem; font-size:1.1rem;" aria-label="إغلاق">✕</button>
+        <button type="button" id="absence-modal-close" class="btn btn-ghost modal-close-icon-btn" aria-label="إغلاق">✕</button>
       </div>
 
-      <div style="font-size:0.92rem; line-height:1.6; color:var(--ink-secondary); margin-bottom:1.25rem;">
+      <div class="absence-desc">
         <p data-i18n="absence_modal_desc">يمكنك جدولة أيام انشغالك مقدماً لحفظ رصيدك (الحد الأقصى ٣٠ يوماً). خلال أيام الغياب يُوقف الحفظ الجديد ولا تُحسب أيام تفريط، مع وجوب استمرار المراجعة والربط.</p>
-        <div style="background:var(--accent-soft); border:1px solid var(--accent-soft-border); padding:0.6rem 0.85rem; border-radius:8px; font-weight:600; color:var(--accent); margin-top:0.5rem;" id="absence-quota-display">
+        <div class="absence-quota" id="absence-quota-display">
           رصيد الغياب المتبقي: 30 من 30 يوماً
         </div>
       </div>
 
       <!-- Tafreet Recovery Progress Card -->
-      <div id="tafreet-recovery-box" style="background:linear-gradient(135deg, rgba(16,185,129,0.06), rgba(16,185,129,0.02)); border:1px solid rgba(16,185,129,0.25); border-radius:10px; padding:0.85rem 1rem; margin-bottom:1.25rem;">
-        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:0.4rem;">
-          <span style="font-weight:700; font-size:0.92rem; display:flex; align-items:center; gap:0.4rem; color:var(--success);">
+      <div id="tafreet-recovery-box" class="recovery-box">
+        <div class="recovery-head">
+          <span class="recovery-title">
             <span>🛡️</span> <span data-i18n="recovery_title">محو التفريط بالالتزام (سلسلة ٧ أيام)</span>
           </span>
-          <span id="recovery-streak-badge" style="background:var(--success-soft); color:var(--success); padding:0.2rem 0.55rem; border-radius:20px; font-size:0.8rem; font-weight:700;">0 / 7 أيام</span>
+          <span id="recovery-streak-badge" class="recovery-badge">0 / 7 أيام</span>
         </div>
-        <p style="font-size:0.83rem; color:var(--ink-secondary); margin:0 0 0.5rem 0;" data-i18n="recovery_desc">
+        <p class="recovery-desc" data-i18n="recovery_desc">
           كل ٧ أيام متتالية تنجز فيها وردك اليومي كاملاً دون أي تفريط، يُمحى يوم تفريط مسجل من رصيدك تلقائياً وتنقذ حسابك من الحذف!
         </p>
-        <div style="background:rgba(0,0,0,0.08); border-radius:6px; height:8px; overflow:hidden; margin-bottom:0.45rem;">
-          <div id="recovery-progress-fill" style="background:var(--success); width:0%; height:100%; transition:width 0.4s ease;"></div>
+        <div class="recovery-progress-track">
+          <div id="recovery-progress-fill" class="recovery-progress-fill"></div>
         </div>
-        <div style="display:flex; justify-content:space-between; font-size:0.78rem; color:var(--ink-secondary);" id="recovery-stats-text">
+        <div class="recovery-stats" id="recovery-stats-text">
           <span id="recovery-remaining-text">المتبقي لمحو يوم تفريط: ٧ أيام متتالية</span>
           <span id="recovery-redeemed-text">أيام ممحوة: ٠</span>
         </div>
       </div>
 
-      <form id="absence-add-form" style="display:flex; gap:0.5rem; margin-bottom:1.25rem; align-items:flex-end;">
-        <div class="field" style="flex:1; margin:0;">
-          <label for="absence-date-input" data-i18n="absence_date_label" style="font-size:0.85rem;">اختر تاريخ الغياب:</label>
-          <input type="date" id="absence-date-input" required style="padding:0.45rem 0.65rem;">
+      <form id="absence-add-form" class="absence-add-form">
+        <div class="field">
+          <label for="absence-date-input" data-i18n="absence_date_label">اختر تاريخ الغياب:</label>
+          <input type="date" id="absence-date-input" required>
         </div>
-        <button type="submit" class="btn btn-primary" style="padding:0.5rem 1rem; white-space:nowrap;" data-i18n="btn_add_absence">إضافة</button>
+        <button type="submit" class="btn btn-primary" data-i18n="btn_add_absence">إضافة</button>
       </form>
 
-      <div style="max-height: 220px; overflow-y: auto;">
-        <h4 style="margin: 0 0 0.5rem 0; font-size: 0.9rem;">أيام الغياب المجدولة:</h4>
-        <div id="absence-dates-list" style="display:flex; flex-direction:column; gap:0.4rem;">
-          <div style="color:var(--muted); font-size:0.85rem;" data-i18n="absence_no_dates">لا توجد أيام غياب مجدولة حالياً.</div>
+      <div class="absence-dates-scroll">
+        <h4 class="absence-dates-title">أيام الغياب المجدولة:</h4>
+        <div id="absence-dates-list" class="absence-dates-list">
+          <div class="absence-dates-empty" data-i18n="absence_no_dates">لا توجد أيام غياب مجدولة حالياً.</div>
         </div>
       </div>
 
-      <div class="modal-actions" style="margin-top:1.5rem;">
+      <div class="modal-actions modal-actions--spaced">
         <button type="button" id="absence-modal-done" class="btn btn-ghost">إغلاق</button>
       </div>
     </div>
@@ -514,9 +515,9 @@
 
 
 
-  <script src="js/app.js?v=83"></script>
-  <script src="js/nav.js?v=83"></script>
-  <script src="js/entry-gate.js?v=83"></script>
-  <script src="js/kalimaat.js?v=83"></script>
+  <script src="js/app.js?v=90"></script>
+  <script src="js/nav.js?v=90"></script>
+  <script src="js/entry-gate.js?v=90"></script>
+  <script src="js/kalimaat.js?v=90"></script>
 </body>
 </html>

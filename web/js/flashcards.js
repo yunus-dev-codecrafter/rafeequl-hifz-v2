@@ -587,7 +587,14 @@ async function fcDelete() {
   const card = fcCard();
   if (!card || FC.busy) return;
   const confirmMsg = fcT('fc_delete_confirm');
-  if (!confirm(confirmMsg)) return;
+  const confirmed = await window.RHDialog.confirm({
+    title: fcT('fc_btn_delete'),
+    message: confirmMsg,
+    danger: true,
+    trigger: fcEl('btn-delete-card'),
+    fallbackFocus: () => fcEl('btn-show-hint') || fcEl('flashcard'),
+  });
+  if (!confirmed) return;
 
   FC.busy = true;
   fcSetPracticeButtons(false);
@@ -765,9 +772,12 @@ function fcRefreshFilterLabels() {
 function initFlashcardsPage() {
   const cardEl = fcEl('flashcard');
 
-  cardEl.addEventListener('click', () => fcFlip());
-  cardEl.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); fcFlip(); }
+  // The card itself is a non-interactive container (no role="button"), so
+  // nested controls are valid. Pointer/touch still flips it; keyboard users
+  // flip via the explicit #btn-show-hint control or the Space shortcut below.
+  cardEl.addEventListener('click', (e) => {
+    if (e.target && e.target.closest && e.target.closest('button, a, input, select, textarea')) return;
+    fcFlip();
   });
 
   // Swipe to flip
@@ -846,15 +856,20 @@ function initFlashcardsPage() {
 
   // Keyboard: + / 1 = correct, - / 2 = stumble, n = next, space = flip
   document.addEventListener('keydown', (e) => {
-    const tag = (document.activeElement && document.activeElement.tagName) || '';
-    if (['INPUT', 'TEXTAREA', 'SELECT'].includes(tag)) return;
+    const active = document.activeElement;
+    const tag = (active && active.tagName) || '';
+    if (['INPUT', 'TEXTAREA', 'SELECT'].includes(tag) || (active && active.isContentEditable)) return;
     if (FC.busy) return;
     const stage = fcEl('deck-stage');
     if (!stage || stage.classList.contains('hidden')) return;
-    if (e.key === '1' || e.key === '+') { e.preventDefault(); fcPractice('CORRECT'); }
+    const isNativeControl = tag === 'BUTTON' || tag === 'A' || (active && active.getAttribute && active.getAttribute('role') === 'button');
+    if (e.key === ' ') {
+      if (isNativeControl) return;
+      e.preventDefault();
+      fcFlip();
+    } else if (e.key === '1' || e.key === '+') { e.preventDefault(); fcPractice('CORRECT'); }
     else if (e.key === '2' || e.key === '-') { e.preventDefault(); fcPractice('SLIP'); }
     else if (e.key === 'n' || e.key === 'N') { e.preventDefault(); fcNextCard(); }
-    else if (e.key === ' ') { e.preventDefault(); fcFlip(); }
   });
 
   if (window.I18N) {

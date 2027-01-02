@@ -440,11 +440,21 @@ PageNotes.wireBoard = function (page) {
 
   const clearBtn = document.getElementById('pn-clear');
   if (clearBtn) {
-    clearBtn.addEventListener('click', () => {
+    clearBtn.addEventListener('click', async () => {
       const textarea = document.getElementById('pn-note');
       if (!textarea) return;
-      if (textarea.value.trim() && !window.confirm(pnStatic('pn_clear_confirm', 'مسح ملاحظة هذه الصفحة؟'))) {
-        return;
+      if (textarea.value.trim()) {
+        const msg = pnStatic('pn_clear_confirm', 'مسح ملاحظة هذه الصفحة؟');
+        const ok = window.RHDialog
+          ? await window.RHDialog.confirm({
+              title: pnStatic('pn_clear', 'مسح'),
+              message: msg,
+              danger: true,
+              trigger: clearBtn,
+              fallbackFocus: clearBtn,
+            })
+          : window.confirm(msg);
+        if (!ok) return;
       }
       textarea.value = '';
       this.onNoteInput(page, true);

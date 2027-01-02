@@ -15,9 +15,9 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="css/style.css?v=83">
-  <link rel="stylesheet" href="css/kalimaat.css?v=83">
-  <script src="js/i18n.js?v=83"></script>
+  <link rel="stylesheet" href="css/style.css?v=90">
+  <link rel="stylesheet" href="css/kalimaat.css?v=90">
+  <script src="js/i18n.js?v=90"></script>
   <style>
     .history-filters {
       display: flex;
@@ -95,6 +95,7 @@
   </style>
 </head>
 <body data-page="history">
+  <a class="skip-link" href="#main-content" data-i18n="skip_to_content">تخطَّ إلى المحتوى الرئيسي</a>
 
   <!-- Header -->
   <header class="app-header">
@@ -104,7 +105,7 @@
           <span>←</span>
           <span data-i18n="back_to_tasks">العودة للمهام</span>
         </a>
-        <span class="greeting" data-i18n="history_head_title">📜 سجل الأخطاء وتاريخ الإتقان</span>
+        <h1 class="greeting" data-i18n="history_head_title">📜 سجل الأخطاء وتاريخ الإتقان</h1>
       </div>
 
       <div class="header-actions">
@@ -174,12 +175,13 @@
     </div>
   </header>
 
-  <main class="container">
+  <main id="main-content" class="container" tabindex="-1">
+    <h1 class="history-mobile-title" data-i18n="history_head_title">📜 سجل الأخطاء وتاريخ الإتقان</h1>
 
     <!-- KPI Mastery Banner -->
     <section class="stats-banner" aria-label="ملخص الإتقان">
       <div class="stat-item">
-        <div class="stat-icon" style="color:var(--success); background:var(--success-soft);">
+        <div class="stat-icon tone-success">
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
             <polyline points="20 6 9 17 4 12"></polyline>
           </svg>
@@ -191,7 +193,7 @@
       </div>
 
       <div class="stat-item">
-        <div class="stat-icon" style="color:var(--danger); background:var(--danger-soft);">
+        <div class="stat-icon tone-danger">
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <polygon points="12 2 2 7 12 12 22 7 12 2"></polygon>
             <polyline points="2 17 12 22 22 17"></polyline>
@@ -205,7 +207,7 @@
       </div>
 
       <div class="stat-item">
-        <div class="stat-icon" style="color:var(--accent); background:var(--accent-soft);">
+        <div class="stat-icon tone-accent">
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <polyline points="23 6 13.5 15.5 8.5 10.5 1 18"></polyline>
             <polyline points="17 6 23 6 23 12"></polyline>
@@ -218,7 +220,7 @@
       </div>
 
       <div class="stat-item">
-        <div class="stat-icon" style="color:var(--warning); background:var(--warning-soft);">
+        <div class="stat-icon tone-warning">
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
             <path d="M12 2c1.5 3 4 4.5 4 8a4 4 0 0 1-8 0c0-1.5.5-2.5 1-3.5C9.5 8 12 6 12 2z"></path>
             <path d="M8.5 13.5C7 15 6 16.8 6 18.5A6 6 0 0 0 18 18.5c0-2.2-1.2-4.2-3-5.5"></path>
@@ -235,29 +237,29 @@
     <section class="chips-card">
       <div class="chips-title">
         <span data-i18n="history_btn_analytics">تحليلات الأخطاء المتكررة</span>
-        <button type="button" id="btn-toggle-analytics" class="btn btn-ghost" style="padding:0.25rem 0.65rem; font-size:0.8rem;" data-i18n="history_btn_toggle_analytics">
+        <button type="button" id="btn-toggle-analytics" class="btn btn-ghost history-analytics-toggle" aria-expanded="true" aria-controls="analytics-section" data-i18n="history_btn_toggle_analytics">
           إخفاء / إظهار التحليلات
         </button>
       </div>
 
       <div id="analytics-section" class="analytics-grid">
-        <div style="background:var(--line-subtle); padding:1rem; border-radius:var(--radius-md);">
-          <strong style="display:block; margin-bottom:0.75rem; font-size:0.92rem; color:var(--ink);" data-i18n="history_top_ayahs">أكثر الآيات تكراراً في السجل:</strong>
+        <div class="analytics-panel">
+          <strong class="analytics-panel-title" data-i18n="history_top_ayahs">أكثر الآيات تكراراً في السجل:</strong>
           <div id="top-ayahs-list"><p class="hint">لا توجد بيانات كافية</p></div>
         </div>
 
-        <div style="background:var(--line-subtle); padding:1rem; border-radius:var(--radius-md);">
-          <strong style="display:block; margin-bottom:0.75rem; font-size:0.92rem; color:var(--ink);" data-i18n="history_top_surahs">أكثر السور تكراراً في السجل:</strong>
+        <div class="analytics-panel">
+          <strong class="analytics-panel-title" data-i18n="history_top_surahs">أكثر السور تكراراً في السجل:</strong>
           <div id="top-surahs-list"><p class="hint">لا توجد بيانات كافية</p></div>
         </div>
 
-        <div style="background:var(--line-subtle); padding:1rem; border-radius:var(--radius-md);">
-          <strong style="display:block; margin-bottom:0.75rem; font-size:0.92rem; color:var(--ink);" data-i18n="history_analytics_types">توزيع أنواع الأخطاء</strong>
+        <div class="analytics-panel">
+          <strong class="analytics-panel-title" data-i18n="history_analytics_types">توزيع أنواع الأخطاء</strong>
           <div id="type-dist-list"><p class="hint">لا توجد بيانات كافية</p></div>
         </div>
 
-        <div style="background:var(--line-subtle); padding:1rem; border-radius:var(--radius-md);">
-          <strong style="display:block; margin-bottom:0.75rem; font-size:0.92rem; color:var(--ink);" data-i18n="history_analytics_juz">نقاط الضعف حسب الجزء</strong>
+        <div class="analytics-panel">
+          <strong class="analytics-panel-title" data-i18n="history_analytics_juz">نقاط الضعف حسب الجزء</strong>
           <div id="juz-heatmap" class="juz-heatmap"></div>
         </div>
       </div>
@@ -285,9 +287,9 @@
 
   <!-- Edit Mistake Modal -->
   <div id="history-edit-modal" class="modal-overlay hidden">
-    <div class="modal" role="dialog" aria-modal="true">
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="edit-modal-title">
       <div class="modal-head">
-        <h3 data-i18n="modal_edit_title">تعديل سجل الخطأ</h3>
+        <h3 id="edit-modal-title" data-i18n="modal_edit_title">تعديل سجل الخطأ</h3>
         <span id="edit-modal-ref" class="task-page-badge red">—</span>
       </div>
 
@@ -306,10 +308,10 @@
       </div>
 
       <div class="field hidden" id="edit-confused-wrap">
-        <label data-i18n="mistake_confused_label">الالتباس مع آية أخرى (للمتشابهات)</label>
-        <div style="display:flex; gap:0.5rem; flex-wrap:wrap;">
-          <select id="edit-confused-surah" style="flex:1; min-width:140px;"></select>
-          <select id="edit-confused-ayah" style="flex:1; min-width:110px;"></select>
+        <label id="edit-confused-label" for="edit-confused-surah" data-i18n="mistake_confused_label">الالتباس مع آية أخرى (للمتشابهات)</label>
+        <div class="confused-selects">
+          <select id="edit-confused-surah" class="confused-select surah" aria-labelledby="edit-confused-label"></select>
+          <select id="edit-confused-ayah" class="confused-select ayah" aria-labelledby="edit-confused-label"></select>
         </div>
       </div>
 
@@ -325,8 +327,8 @@
     </div>
   </div>
 
-  <script src="js/app.js?v=83"></script>
-  <script src="js/nav.js?v=83"></script>
+  <script src="js/app.js?v=90"></script>
+  <script src="js/nav.js?v=90"></script>
   <script>
     'use strict';
 
@@ -373,7 +375,7 @@
 
         renderFeed();
       } catch (err) {
-        feedEl.innerHTML = '<p class="hint" style="color:var(--danger)">' + esc(err.message) + '</p>';
+        feedEl.innerHTML = '<p class="hint hint-danger">' + esc(err.message) + '</p>';
       }
     }
 
@@ -395,7 +397,7 @@
             return `
               <div class="weak-item">
                 <span>${esc(surahName)} — ${esc(ayahLabel)}</span>
-                <strong style="color:var(--danger);">${esc(countLabel)}</strong>
+                <strong class="weak-count-danger">${esc(countLabel)}</strong>
               </div>
             `;
           }).join('');
@@ -413,7 +415,7 @@
             return `
               <div class="weak-item">
                 <span>${esc(surahName)}</span>
-                <strong style="color:var(--accent);">${esc(countLabel)}</strong>
+                <strong class="weak-count-accent">${esc(countLabel)}</strong>
               </div>
             `;
           }).join('');
@@ -429,9 +431,9 @@
           typesWrap.innerHTML = types.map(t => {
             const label = window.I18N ? I18N.getMistakeLabel(t.mistake_type, t.label) : t.label;
             const pct = Math.round((t.count / maxT) * 100);
-            return `<div class="weak-item" style="flex-direction:column; align-items:stretch; gap:0.35rem;">
-              <div style="display:flex; justify-content:space-between;"><span>${esc(label)}</span><strong style="color:var(--danger);">${esc(String(t.count))}</strong></div>
-              <div class="progress-bar" style="height:6px;"><div class="progress-fill fill-blue" style="width:${pct}%"></div></div>
+            return `<div class="weak-item weak-item--stack">
+              <div class="weak-item-head"><span>${esc(label)}</span><strong class="weak-count-danger">${esc(String(t.count))}</strong></div>
+              <div class="progress-bar progress-bar--thin"><div class="progress-fill fill-blue" style="width:${pct}%"></div></div>
             </div>`;
           }).join('');
         }
@@ -445,9 +447,12 @@
           const maxJ = Math.max.apply(null, juz.map(j => j.count).concat([1]));
           juzWrap.innerHTML = juz.map(j => {
             const intensity = j.count / maxJ;
-            const bg = j.count === 0 ? 'var(--line-subtle)' : 'rgba(225, 29, 72, ' + (0.12 + intensity * 0.75).toFixed(2) + ')';
+            const strongCell = j.count > 0 && intensity > 0.45;
+            const bg = j.count === 0
+              ? 'var(--line-subtle)'
+              : (strongCell ? '#9f1239' : 'rgba(190, 18, 60, ' + (0.10 + intensity * 0.35).toFixed(2) + ')');
             const title = (window.I18N ? I18N.t('juz_label', { num: j.juz_number }) : ('الجزء ' + j.juz_number)) + ': ' + j.count;
-            const color = intensity > 0.5 ? '#fff' : 'var(--ink-secondary)';
+            const color = strongCell ? '#ffffff' : (j.count === 0 ? 'var(--ink-secondary)' : '#1f2937');
             return `<span class="juz-cell" style="background:${bg}; color:${color};" title="${esc(title)}">${j.juz_number}</span>`;
           }).join('');
         }
@@ -479,9 +484,9 @@
       if (!filtered.length) {
         const emptyMsg = window.I18N ? I18N.t('history_empty_feed') : 'لا توجد سجلات تطابق الفلتر الحالي.';
         feedEl.innerHTML = `
-          <div class="chips-card" style="text-align:center; padding:2.5rem 1rem;">
-            <div style="font-size:2.5rem; margin-bottom:0.5rem;">🍃</div>
-            <h3>${esc(emptyMsg)}</h3>
+          <div class="chips-card history-empty">
+            <div class="history-empty-icon">🍃</div>
+            <h2>${esc(emptyMsg)}</h2>
           </div>`;
         return;
       }
@@ -519,49 +524,49 @@
 
         return `
           <article class="history-card-item ${isArchived ? 'is-archived' : 'is-active'}">
-            <div style="flex:1;">
-              <div style="display:flex; align-items:center; gap:0.6rem; flex-wrap:wrap; margin-bottom:0.4rem;">
-                <h3 style="font-size:1.15rem;">${esc(surahDisplay)} — ${esc(ayahDisplay)}</h3>
-                <span class="fc-tag-pill" style="font-size:0.75rem; padding:0.2rem 0.6rem;">${esc(mistakeLabel)}</span>
-                <span style="font-size:0.8rem; font-weight:700; color:var(--muted);">${esc(pageLabel)}</span>
+            <div class="history-card-body">
+              <div class="history-card-head">
+                <h2 class="history-card-title">${esc(surahDisplay)} - ${esc(ayahDisplay)}</h2>
+                <span class="fc-tag-pill history-tag-pill">${esc(mistakeLabel)}</span>
+                <span class="history-page-label">${esc(pageLabel)}</span>
               </div>
 
               ${item.notes ? `
-                <p style="margin:0.4rem 0; font-size:0.92rem; color:var(--ink-secondary); background:var(--line-subtle); padding:0.5rem 0.75rem; border-radius:var(--radius-sm);">
+                <p class="history-note">
                   📝 ${esc(item.notes)}
                 </p>
               ` : ''}
 
-              <div style="display:flex; gap:1rem; font-size:0.8rem; color:var(--muted); margin-top:0.4rem; flex-wrap:wrap;">
+              <div class="history-meta">
                 <span>${esc(loggedDate)}</span>
                 <span>${masteryLabel}</span>
                 <span>${esc(severityLabel)}</span>
-                ${occurrenceLabel ? `<span style="color:var(--warning); font-weight:700;">🔁 ${esc(occurrenceLabel)}</span>` : ''}
-                ${confusedLabel ? `<span style="color:var(--danger);">↔ ${esc(confusedLabel)}</span>` : ''}
+                ${occurrenceLabel ? `<span class="history-meta-occurrence">🔁 ${esc(occurrenceLabel)}</span>` : ''}
+                ${confusedLabel ? `<span class="history-meta-confused">↔ ${esc(confusedLabel)}</span>` : ''}
               </div>
             </div>
 
-            <div style="display:flex; flex-direction:column; align-items:flex-end; gap:0.5rem;">
-              <button type="button" class="btn btn-ghost btn-edit-mistake" data-id="${item.id}" style="font-size:0.78rem; padding:0.35rem 0.65rem;">
+            <div class="history-card-side">
+              <button type="button" class="btn btn-ghost btn-edit-mistake history-card-action" data-id="${item.id}">
                 ${esc(editText)}
               </button>
               ${isArchived ? `
                 <span class="task-status done">${esc(badgeArchived)}</span>
-                <div style="display:flex; gap:0.4rem; align-items:center;">
-                  <button type="button" class="btn btn-ghost btn-reactivate" data-id="${item.id}" style="font-size:0.78rem; padding:0.35rem 0.65rem;" title="${esc(reactivateText)}">
+                <div class="history-card-actions">
+                  <button type="button" class="btn btn-ghost btn-reactivate history-card-action" data-id="${item.id}" title="${esc(reactivateText)}">
                     ${esc(reactivateText)}
                   </button>
-                  <button type="button" class="btn-danger-outline btn-delete-mistake" data-id="${item.id}" style="font-size:0.78rem; padding:0.35rem 0.55rem;" title="${esc(deleteText)}">
+                  <button type="button" class="btn-danger-outline btn-delete-mistake history-card-action" data-id="${item.id}" title="${esc(deleteText)}">
                     ${esc(deleteText)}
                   </button>
                 </div>
               ` : `
-                <span class="task-status" style="color:var(--danger); background:var(--danger-soft);">${esc(badgeActive)}</span>
-                <div style="display:flex; gap:0.4rem; align-items:center;">
-                  <a href="flashcards.html" class="btn btn-primary" style="font-size:0.78rem; padding:0.35rem 0.65rem;">
+                <span class="task-status status-active">${esc(badgeActive)}</span>
+                <div class="history-card-actions">
+                  <a href="flashcards.html" class="btn btn-primary history-card-action">
                     ${esc(practiceText)}
                   </a>
-                  <button type="button" class="btn-danger-outline btn-delete-mistake" data-id="${item.id}" style="font-size:0.78rem; padding:0.35rem 0.55rem;" title="${esc(deleteText)}">
+                  <button type="button" class="btn-danger-outline btn-delete-mistake history-card-action" data-id="${item.id}" title="${esc(deleteText)}">
                     ${esc(deleteText)}
                   </button>
                 </div>
@@ -597,7 +602,15 @@
         btn.addEventListener('click', async () => {
           const mId = parseInt(btn.dataset.id, 10);
           const confirmMsg = window.I18N ? I18N.t('history_delete_confirm') : 'هل أنت متأكد من حذف هذا السجل نهائياً؟ لن يظهر مجدداً في السجل أو البطاقات.';
-          if (!confirm(confirmMsg)) return;
+          const isEn = window.I18N && I18N.lang === 'en';
+          const confirmed = await window.RHDialog.confirm({
+            title: isEn ? 'Delete entry' : 'حذف السجل',
+            message: confirmMsg,
+            confirmLabel: isEn ? 'Delete' : 'حذف',
+            danger: true,
+            trigger: btn,
+          });
+          if (!confirmed) return;
           btn.disabled = true;
           try {
             await API.call('mistakes/clear_mistake.php', {
@@ -617,12 +630,13 @@
 
       // Wire edit buttons
       document.querySelectorAll('.btn-edit-mistake').forEach(btn => {
-        btn.addEventListener('click', () => openEditModal(parseInt(btn.dataset.id, 10)));
+        btn.addEventListener('click', () => openEditModal(parseInt(btn.dataset.id, 10), btn));
       });
     }
 
     /* ---------------- Edit mistake modal ---------------- */
     let editTargetId = null;
+    let lastEditTrigger = null;
     const EDIT_TYPES = ['AYAH_MISTAKE', 'TRANSITION_FAILURE', 'MUTASHABIHAT'];
 
     function syncEditPairUI(type) {
@@ -684,10 +698,11 @@
       if (current) sel.value = current;
     }
 
-    function openEditModal(id) {
+    function openEditModal(id, trigger) {
       const item = (historyRecords || []).find(r => r.id === id);
       if (!item) return;
       editTargetId = id;
+      lastEditTrigger = trigger || document.activeElement;
 
       const ref = document.getElementById('edit-modal-ref');
       if (ref) {
@@ -714,12 +729,17 @@
       if (note) note.value = item.notes || '';
 
       const modal = document.getElementById('history-edit-modal');
-      if (modal) modal.classList.remove('hidden');
+      if (modal) {
+        window.RHDialog.open(modal, {
+          trigger: lastEditTrigger,
+          initialFocus: document.querySelector('#edit-severity .tag-btn.active') || document.getElementById('edit-note') || document.getElementById('edit-modal-cancel'),
+        });
+      }
     }
 
     function closeEditModal() {
       const modal = document.getElementById('history-edit-modal');
-      if (modal) modal.classList.add('hidden');
+      if (modal) window.RHDialog.close(modal);
     }
 
     async function saveEditModal() {
@@ -807,11 +827,12 @@
       const analyticsSec = document.getElementById('analytics-section');
       if (toggleAnalyticsBtn && analyticsSec) {
         toggleAnalyticsBtn.addEventListener('click', () => {
-          analyticsSec.classList.toggle('hidden');
+          const nowOpen = analyticsSec.classList.toggle('hidden') === false;
+          toggleAnalyticsBtn.setAttribute('aria-expanded', nowOpen ? 'true' : 'false');
         });
       }
     });
   </script>
-  <script src="js/entry-gate.js?v=83"></script>
+  <script src="js/entry-gate.js?v=90"></script>
 </body>
 </html>

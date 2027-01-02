@@ -12,6 +12,7 @@ declare(strict_types=1);
 require __DIR__ . '/../../config/database.php';
 require_once __DIR__ . '/../../config/auth.php';
 require_once __DIR__ . '/_catalog.php';
+require_once __DIR__ . '/../gharib/_catalog.php';
 
 if (!function_exists('rh_today')) {
     function rh_today(?int $timestamp = null): string
@@ -120,11 +121,34 @@ try {
         'card' => kal_mistake_payload($mistakeRow),
     ];
 
+    $gharibPayload = [
+        'available' => false,
+        'locked'    => null,
+        'target'    => GHARIB_TARGET,
+        'entry_min' => GHARIB_ENTRY_MIN,
+    ];
+    try {
+        gh_ensure_schema($pdo);
+        $ghLocked = gh_ensure_locked($pdo, $userId);
+        if (!$mustChange && $ghLocked) {
+            $gharibPayload = [
+                'available' => true,
+                'locked'    => gh_word_payload([], $ghLocked),
+                'target'    => GHARIB_TARGET,
+                'entry_min' => GHARIB_ENTRY_MIN,
+                'stats'     => gh_user_stats($pdo, $userId),
+            ];
+        }
+    } catch (Throwable $e) {
+        error_log('[Gharib get_entry hook] ' . $e->getMessage());
+    }
+
     kal_json_out(200, [
         'success' => true,
         'must_change_password' => $mustChange,
         'zone' => $zone,
         'kalimaat' => $kalimaat,
+        'gharib' => $gharibPayload,
         'mistake' => $mistake,
         'consolidation' => $consolidation,
         'time' => date('c'),

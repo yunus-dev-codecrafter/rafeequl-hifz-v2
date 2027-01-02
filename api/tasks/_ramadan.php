@@ -99,6 +99,15 @@ if (!function_exists('rh_ramadan_ensure_break_schema')) {
             if (!is_array($col2)) {
                 $pdo->exec("ALTER TABLE `daily_task_logs` ADD COLUMN `ramadan_breaks_used` INT UNSIGNED NOT NULL DEFAULT 0");
             }
+            $col3 = $pdo->query("SHOW COLUMNS FROM `daily_task_logs` LIKE 'ramadan_break_v2'")->fetch();
+            if (!is_array($col3)) {
+                $pdo->exec("ALTER TABLE `daily_task_logs` ADD COLUMN `ramadan_break_v2` TINYINT(1) NOT NULL DEFAULT 1");
+                $pdo->exec("UPDATE `daily_task_logs` SET `ramadan_break_until` = NULL, `ramadan_breaks_used` = 0 WHERE `ramadan_break_until` IS NOT NULL OR `ramadan_breaks_used` > 0");
+            }
+            $col4 = $pdo->query("SHOW COLUMNS FROM `daily_task_logs` LIKE 'ramadan_breaks_disabled_date'")->fetch();
+            if (!is_array($col4)) {
+                $pdo->exec("ALTER TABLE `daily_task_logs` ADD COLUMN `ramadan_breaks_disabled_date` DATE NULL DEFAULT NULL");
+            }
         } catch (Throwable $t) {
             // Non-fatal
         }
@@ -114,10 +123,17 @@ if (!function_exists('rh_ramadan_break_thresholds')) {
      */
     function rh_ramadan_break_thresholds(int $totalNeeded, int $maxBreaks = RH_RAMADAN_MAX_BREAKS): array
     {
-        if ($totalNeeded <= 1 || $maxBreaks <= 0) {
+        // Divide the day's Muraja'ah into 6 divisions (5 breaks between divisions).
+        // If fewer than 12 non-attention pages remain, cap divisions so each block
+        // has at least 3 pages and never stops after every 1 page.
+        if ($totalNeeded < 6 || $maxBreaks <= 0) {
             return [];
         }
-        $numBreaks = min($maxBreaks, $totalNeeded - 1);
+        $divisions = $totalNeeded >= 12 ? 6 : (int) floor($totalNeeded / 3);
+        $numBreaks = min($maxBreaks, max(0, $divisions - 1));
+        if ($numBreaks <= 0) {
+            return [];
+        }
         $blocks = $numBreaks + 1;
         $base = (int) floor($totalNeeded / $blocks);
         $rem = $totalNeeded % $blocks;
@@ -132,21 +148,55 @@ if (!function_exists('rh_ramadan_break_thresholds')) {
     }
 }
 
+if (!function_exists('rh_ramadan_breaks_disabled')) {
+    function rh_ramadan_breaks_disabled(?array $taskRow): bool
+    {
+        if (!$taskRow || empty($taskRow['ramadan_breaks_disabled_date'])) {
+            return false;
+        }
+        if (function_exists('rh_today')) {
+            $today = rh_today();
+        } else {
+            $offset = (int) (defined('RH_DAY_CUTOFF_HOUR') ? RH_DAY_CUTOFF_HOUR : 6) * 3600;
+            $today = date('Y-m-d', time() - $offset);
+        }
+        return (string) $taskRow['ramadan_breaks_disabled_date'] === $today;
+    }
+}
+
 if (!function_exists('rh_ramadan_build_break_payload')) {
     function rh_ramadan_build_break_payload(?array $taskRow, int $totalNeeded, int $totalDone): array
     {
         $thresholds = rh_ramadan_break_thresholds($totalNeeded, RH_RAMADAN_MAX_BREAKS);
         $breaksUsed = $taskRow ? (int) ($taskRow['ramadan_breaks_used'] ?? 0) : 0;
+        $breaksDisabled = rh_ramadan_breaks_disabled($taskRow);
         $untilRaw = ($taskRow && !empty($taskRow['ramadan_break_until'])) ? (string) $taskRow['ramadan_break_until'] : null;
         $untilTs = $untilRaw ? strtotime($untilRaw) : false;
         $now = time();
-        $inBreak = ($untilTs !== false && $untilTs > $now);
+        $inBreak = !$breaksDisabled && ($untilTs !== false && $untilTs > $now);
+
+        // Self-heal stale breaks from the old 1-page-per-break threshold
+        $reachedCount = 0;
+        foreach ($thresholds as $th) {
+            if ($totalDone >= $th) {
+                $reachedCount++;
+            }
+        }
+        if ($breaksUsed > $reachedCount) {
+            $inBreak = false;
+            $breaksUsed = $reachedCount;
+        }
+        if ($breaksDisabled) {
+            $inBreak = false;
+        }
 
         $nextBreakAt = null;
-        foreach ($thresholds as $idx => $th) {
-            if ($idx >= $breaksUsed && $totalDone < $th) {
-                $nextBreakAt = $th;
-                break;
+        if (!$breaksDisabled) {
+            foreach ($thresholds as $idx => $th) {
+                if ($idx >= $breaksUsed && $totalDone < $th) {
+                    $nextBreakAt = $th;
+                    break;
+                }
             }
         }
 
@@ -155,6 +205,7 @@ if (!function_exists('rh_ramadan_build_break_payload')) {
             'break_until'               => $inBreak ? date('c', $untilTs) : null,
             'break_remaining_seconds'   => $inBreak ? max(0, $untilTs - $now) : 0,
             'breaks_used'               => $breaksUsed,
+            'breaks_disabled'           => $breaksDisabled,
             'total_breaks'              => count($thresholds),
             'break_duration_minutes'    => (int) (RH_RAMADAN_BREAK_SECONDS / 60),
             'thresholds'                => $thresholds,

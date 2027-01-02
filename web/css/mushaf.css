@@ -69,6 +69,10 @@ body.mushaf-body {
   margin-top: 0.35rem;
 }
 
+.mushaf-topbar .desktop-nav {
+  max-width: 900px;
+}
+
 .mushaf-title {
   font-size: 1.05rem;
   font-weight: 800;
@@ -208,6 +212,7 @@ body.mushaf-body {
 
 .mushaf-page-jump input {
   width: 3.6rem;
+  min-height: 38px;
   border: 0;
   background: transparent;
   color: var(--ink);
@@ -445,6 +450,8 @@ body.mushaf-body {
 }
 
 .mushaf-ayah {
+  display: inline-block;
+  vertical-align: baseline;
   cursor: pointer;
   border-radius: 5px;
   padding: 0.02em 0.03em;

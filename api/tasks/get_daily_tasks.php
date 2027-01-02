@@ -13,6 +13,7 @@ require_once __DIR__ . '/_hifz.php';
 require_once __DIR__ . '/_tafreet.php';
 require_once __DIR__ . '/_attention.php';
 require_once __DIR__ . '/_ramadan.php';
+require_once __DIR__ . '/../gharib/_catalog.php';
 require_once __DIR__ . '/_strong.php';
 
 const TASK_TITLES = [
@@ -827,7 +828,7 @@ try {
             $breakRow = null;
             if (!empty($taskItem['id'])) {
                 try {
-                    $bStmt = $pdo->prepare('SELECT `ramadan_break_until`, `ramadan_breaks_used` FROM `daily_task_logs` WHERE `id` = :id LIMIT 1');
+                    $bStmt = $pdo->prepare('SELECT `task_date`, `ramadan_break_until`, `ramadan_breaks_used`, `ramadan_breaks_disabled_date` FROM `daily_task_logs` WHERE `id` = :id LIMIT 1');
                     $bStmt->execute([':id' => (int) $taskItem['id']]);
                     $breakRow = $bStmt->fetch(PDO::FETCH_ASSOC) ?: null;
                 } catch (Throwable $t) {}
@@ -885,6 +886,32 @@ try {
     $specialAttentionDaily = rh_attention_daily_summary($pdo, $userId, $attnSummaryDate, $ramadanMode ? 2 : 1);
     $specialAttentionCount = (int) $specialAttentionDaily['pending_count'];
 
+    $gharibDaily = [
+        'active'          => false,
+        'task_date'       => $realToday,
+        'cycle_day'       => 1,
+        'cycle_days'      => 30,
+        'total_mastered'  => 0,
+        'total_words'     => 0,
+        'completed_count' => 0,
+        'is_completed'    => true,
+    ];
+    try {
+        $gFull = gh_daily_review_state($pdo, $userId, $realToday);
+        $gharibDaily = [
+            'active'          => (bool) $gFull['active'],
+            'task_date'       => (string) $gFull['task_date'],
+            'cycle_day'       => (int) $gFull['cycle_day'],
+            'cycle_days'      => (int) $gFull['cycle_days'],
+            'total_mastered'  => (int) $gFull['total_mastered'],
+            'total_words'     => (int) $gFull['total_words'],
+            'completed_count' => (int) $gFull['completed_count'],
+            'is_completed'    => (bool) $gFull['is_completed'],
+        ];
+    } catch (Throwable $t) {
+        error_log('[get_daily_tasks gharib_daily] ' . $t->getMessage());
+    }
+
     json_out(200, [
         'success' => true,
         'date'    => $today,
@@ -894,6 +921,7 @@ try {
         'strong_pages' => !empty($strongPagesMap) ? $strongPagesMap : new stdClass(),
         'special_attention_count' => $specialAttentionCount,
         'special_attention_daily' => $specialAttentionDaily,
+        'gharib_daily' => $gharibDaily,
         'cycle'   => [
             'current_day'        => $currentCycleDay,
             'total_days'         => $murDays,

@@ -1279,7 +1279,7 @@
               </div>
             </div>
             <div class="consolidation-actions" style="justify-content:center; margin-top:1rem;">
-              <button type="button" class="btn btn-primary btn-record-main" id="btn-proceed-recite" style="background:#d97706; border-color:#d97706;">
+              <button type="button" class="btn btn-primary btn-record-main" id="btn-proceed-recite" style="background:#b45309; border-color:#b45309;">
                 🎙️ ${escHtml(isEn ? 'Proceed to Voice Recitation ←' : 'الانتقال إلى التسميع الصوتي ←')}
               </button>
             </div>
@@ -1315,7 +1315,7 @@
               `}
 
               <div class="consolidation-actions" style="justify-content:center; gap:0.7rem; flex-wrap:wrap;">
-                <button type="button" class="btn btn-primary btn-record-main" id="btn-proceed-recite" style="background:#d97706; border-color:#d97706;">
+                <button type="button" class="btn btn-primary btn-record-main" id="btn-proceed-recite" style="background:#b45309; border-color:#b45309;">
                   🎙️ ${escHtml(isEn ? 'Next: Voice Recitation ←' : 'الانتقال إلى التسميع والتسجيل الصوتي ←')}
                 </button>
                 <button type="button" class="btn btn-ghost" id="btn-retry-ordering">
@@ -1361,7 +1361,7 @@
       if (this.orderingPreReciting) {
         phaseHtml = `
           <div class="attn-quiz-rec-box">
-            <div class="recording-pulse-badge" style="background:rgba(15,118,110,0.12); color:#0f766e; border-color:rgba(15,118,110,0.28); margin-bottom:0.65rem;">
+            <div class="recording-pulse-badge" style="background:var(--accent-soft); color:var(--accent); border-color:var(--accent-soft-border); margin-bottom:0.65rem;">
               <span>🔊</span>
               <span>${escHtml(isEn ? 'Listening to the last ayah of the previous page...' : 'جارٍ تلاوة آخر آية من الصفحة السابقة...')}</span>
             </div>
@@ -1529,7 +1529,7 @@
               <span class="tikrar-drill-pill">
                 🔗 ${escHtml(isEn ? 'What comes AFTER this ayah?' : 'ما الآية التي بعدها؟')}
               </span>
-              <span class="tikrar-drill-pill" style="background:rgba(15, 118, 110, 0.09); color:#0f766e; border-color:rgba(15, 118, 110, 0.22);">
+              <span class="tikrar-drill-pill" style="background:var(--accent-soft); color:var(--accent); border-color:var(--accent-soft-border);">
                 ${escHtml(anchor.surahName)} · ${escHtml(typeof formatWaqfArabicLabel === 'function' && anchor.isWaqfSegment ? formatWaqfArabicLabel(anchor, null, false) : (isEn ? `v.${anchor.ayah}` : `آية ${anchor.ayah}`))}
               </span>
             </div>
@@ -1682,7 +1682,7 @@
       let primaryBtn = '';
       if (isAudit) {
         primaryBtn = `
-          <button type="button" id="btn-confirm-tikrar" class="btn btn-success hifz-main-action" style="background:#059669;">
+          <button type="button" id="btn-confirm-tikrar" class="btn btn-success hifz-main-action" style="background:#047857;">
             ✓ ${escHtml(t('tikrar_btn_confirm_done', {}, 'أتممت التسميع والتدقيق — تثبيت الصفحة'))}
           </button>`;
       }
@@ -1942,8 +1942,15 @@
       // Direct complete fallback
       const directCompleteBtn = document.getElementById('btn-direct-complete');
       if (directCompleteBtn) {
-        directCompleteBtn.addEventListener('click', () => {
-          const ok = window.confirm(t('tikrar_direct_complete_confirm', {}, 'هل تريد إتمام تثبيت صفحة الأمس مباشرة؟'));
+        directCompleteBtn.addEventListener('click', async () => {
+          const msg = t('tikrar_direct_complete_confirm', {}, 'هل تريد إتمام تثبيت صفحة الأمس مباشرة؟');
+          const ok = window.RHDialog
+            ? await window.RHDialog.confirm({
+                message: msg,
+                trigger: directCompleteBtn,
+                fallbackFocus: directCompleteBtn,
+              })
+            : window.confirm(msg);
           if (ok) this.confirmConsolidation();
         });
       }

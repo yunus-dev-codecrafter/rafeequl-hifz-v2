@@ -75,7 +75,7 @@
       pendingCont.innerHTML = `
         <div class="attention-empty-card">
           <div class="attention-empty-circle" style="background:#fee2e2; color:#b91c1c;">⚠️</div>
-          <h3 class="attention-empty-title">${esc(t('attention_load_error', {}, 'تعذر تحميل صفحات العناية الخاصة.'))}</h3>
+          <h2 class="attention-empty-title">${esc(t('attention_load_error', {}, 'تعذر تحميل صفحات العناية الخاصة.'))}</h2>
           <button type="button" class="btn btn-primary" onclick="window.loadAttentionPages()">${esc(t('retry', {}, 'إعادة المحاولة'))}</button>
         </div>`;
     }
@@ -89,9 +89,9 @@
       container.innerHTML = `
         <div class="attention-empty-card">
           <div class="attention-empty-circle">✨</div>
-          <h3 class="attention-empty-title">
+          <h2 class="attention-empty-title">
             ${esc(t('attention_empty_title', {}, 'لا توجد صفحات في العناية الخاصة حالياً'))}
-          </h3>
+          </h2>
           <p class="attention-empty-desc">
             ${esc(t('attention_empty_desc', {}, 'ممتاز! جميع صفحاتك تسير بإتقان. إذا تعثرت في صفحة مستقبلاً بعد محاولتي تسجيل فستجدها هنا لإتقانها بنظام الحفظ الجديد دون ضغط الوقت ودون احتساب تفريط.'))}
           </p>
@@ -129,7 +129,7 @@
             <div class="attention-surah-title">${esc(verseSummary || (isEnglish() ? `Page ${pageNum}` : `صفحة ${pageNum}`))}</div>
             <div class="attention-meta-row">
               <span>${esc(t('attention_escalated_date', {}, 'تاريخ التحويل:'))} ${esc(createdDate)}</span>
-              <span style="color:#d97706; font-weight:700;">${esc(stageBadge)}</span>
+              <span style="color:var(--task-amber); font-weight:700;">${esc(stageBadge)}</span>
             </div>
             ${mistakeCount > 0 ? `
               <div class="attention-card-mistakes">
@@ -158,10 +158,10 @@
     if (!pages || !pages.length) {
       container.innerHTML = `
         <div class="attention-empty-card">
-          <div class="attention-empty-circle" style="background:rgba(16, 185, 129, 0.1); color:#059669;">✓</div>
-          <h3 class="attention-empty-title" style="font-size:1.15rem;">
+          <div class="attention-empty-circle" style="background:var(--task-green-bg); color:var(--task-green);">✓</div>
+          <h2 class="attention-empty-title" style="font-size:1.15rem;">
             ${esc(t('attention_no_completed', {}, 'لم تُتقن أي صفحة هنا بعد.'))}
-          </h3>
+          </h2>
           <p class="attention-empty-desc">
             ${esc(isEnglish() ? 'Mastered attention pages will be recorded here.' : 'عند إتمامك لأي صفحة تم نقلها إلى العناية الخاصة ستجد سجل إتقانها موثقاً هنا.')}
           </p>

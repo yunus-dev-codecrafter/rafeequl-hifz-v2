@@ -1,4 +1,4 @@
-<!DOCTYPE html>
+﻿﻿﻿<!DOCTYPE html>
 <html lang="ar" dir="rtl" data-theme="light">
 <head>
   <meta charset="UTF-8">
@@ -16,11 +16,12 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Amiri+Quran&family=Cairo:wght@400;600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="css/style.css?v=83">
-  <link rel="stylesheet" href="css/mushaf.css?v=83">
-  <script src="js/i18n.js?v=83"></script>
+  <link rel="stylesheet" href="css/style.css?v=90">
+  <link rel="stylesheet" href="css/mushaf.css?v=90">
+  <script src="js/i18n.js?v=90"></script>
 </head>
 <body class="mushaf-body">
+  <a class="skip-link" href="#main-content" data-i18n="skip_to_content">تخطَّ إلى المحتوى الرئيسي</a>
 
   <header class="mushaf-topbar">
     <div class="mushaf-topbar-row">
@@ -96,7 +97,7 @@
     </div>
   </header>
 
-  <main class="mushaf-main">
+  <main id="main-content" class="mushaf-main" tabindex="-1">
     <div id="mushaf-status" class="mushaf-status" role="status">
       <span class="mushaf-spinner" aria-hidden="true"></span>
       <span data-i18n="mushaf_loading">جاري تحميل الصفحة…</span>
@@ -148,8 +149,8 @@
       </div>
 
       <div class="field">
-        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:0.35rem;">
-          <label for="mistake-ayah" style="margin-bottom:0;" data-i18n="mistake_select_ayah">رقم الآية</label>
+        <div class="mistake-ayah-row">
+          <label for="mistake-ayah" data-i18n="mistake_select_ayah">رقم الآية</label>
           <button type="button" id="btn-toggle-all-ayahs" class="btn-toggle-all-ayahs hidden"></button>
         </div>
         <select id="mistake-ayah">
@@ -170,7 +171,7 @@
           <button type="button" class="tag-btn" data-type="TRANSITION_FAILURE" data-i18n="tag_transition">نسيان الآية التالية</button>
           <button type="button" class="tag-btn" data-type="MUTASHABIHAT" data-i18n="tag_mutashabihat">آيات متشابهة</button>
         </div>
-        <p class="hint" id="mistake-type-hint" style="margin-top:0.45rem;"></p>
+        <p class="hint mistake-hint-tight" id="mistake-type-hint"></p>
       </div>
 
       <div class="field">
@@ -189,14 +190,14 @@
             <span class="ayah-chips-label" data-i18n="mistake_suggest_label">آيات تشبهها (انقر للاختيار):</span>
           </div>
           <div id="mistake-suggest-chips" class="ayah-chips-group mistake-suggest-chips"></div>
-          <p class="hint" id="mistake-suggest-hint" style="margin:0.35rem 0;"></p>
+          <p class="hint mistake-suggest-hint" id="mistake-suggest-hint"></p>
         </div>
-        <div style="display:flex; gap:0.5rem; flex-wrap:wrap;">
-          <select id="mistake-confused-surah" style="flex:1; min-width:140px;"></select>
-          <select id="mistake-confused-ayah" style="flex:1; min-width:110px;"></select>
+        <div class="confused-selects">
+          <select id="mistake-confused-surah" class="confused-select surah"></select>
+          <select id="mistake-confused-ayah" class="confused-select ayah"></select>
         </div>
         <div id="mistake-pair-preview" class="mistake-pair-preview hidden"></div>
-        <p class="hint" style="margin-top:0.35rem;" data-i18n="mistake_confused_hint">اختياري، ومفيد جداً لأخطاء المتشابهات</p>
+        <p class="hint mistake-confused-hint" data-i18n="mistake_confused_hint">اختياري، ومفيد جداً لأخطاء المتشابهات</p>
       </div>
 
       <div class="field">
@@ -211,8 +212,9 @@
     </div>
   </div>
 
-  <script src="js/mutashabihat.js?v=83"></script>
-  <script src="js/app.js?v=83"></script>
-  <script src="js/mushaf.js?v=83"></script>
+  <script src="js/mutashabihat.js?v=90"></script>
+  <script src="js/app.js?v=90"></script>
+  <script src="js/mushaf.js?v=90"></script>
+  <script src="js/nav.js?v=90"></script>
 </body>
 </html>
