@@ -8,6 +8,16 @@ declare(strict_types=1);
 /**
  * Ensure database schema and required columns are up to date.
  */
+if (!function_exists('json_out')) {
+    function json_out(int $code, array $payload): void
+    {
+        http_response_code($code);
+        header('Content-Type: application/json; charset=utf-8');
+        echo json_encode($payload, JSON_UNESCAPED_UNICODE);
+        exit;
+    }
+}
+
 function rh_prayer_ensure_schema(PDO $pdo): void
 {
     static $ensured = false;
@@ -184,4 +194,212 @@ function rh_prayer_get_cycle_stats(PDO $pdo, int $userId, int $cycleNumber): arr
         'percent'                => $percent,
         'cycle_completed'        => ($masteredCount >= $totalVerses && $totalVerses > 0),
     ];
+}
+
+/* ==========================================================================
+   Prayer V2 Helpers (Attention 20-Rak'ah, Khatmah Nafl, Running Late)
+   ========================================================================== */
+
+if (!function_exists('rh_prayer_v2_ensure_schema')) {
+    function rh_prayer_v2_ensure_schema(PDO $pdo): void
+    {
+        static $v2Ensured = false;
+        if ($v2Ensured) {
+            return;
+        }
+        $v2Ensured = true;
+
+        $pdo->exec(
+            "CREATE TABLE IF NOT EXISTS `prayer_attention_state` (
+                `user_id` INT NOT NULL,
+                `page_number` INT NULL,
+                `quiz_passed` TINYINT(1) NOT NULL DEFAULT 0,
+                `rakah_count` INT NOT NULL DEFAULT 0,
+                `audit_passed` TINYINT(1) NOT NULL DEFAULT 0,
+                `started_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                `updated_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                PRIMARY KEY (`user_id`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
+        );
+
+        $pdo->exec(
+            "CREATE TABLE IF NOT EXISTS `prayer_khatmah_state` (
+                `user_id` INT NOT NULL,
+                `current_page` INT NOT NULL DEFAULT 2,
+                `khatmah_count` INT NOT NULL DEFAULT 0,
+                `updated_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                PRIMARY KEY (`user_id`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
+        );
+
+        $pdo->exec(
+            "CREATE TABLE IF NOT EXISTS `prayer_late_pages` (
+                `id` INT NOT NULL AUTO_INCREMENT,
+                `user_id` INT NOT NULL,
+                `page_number` INT NOT NULL,
+                `source_task` ENUM('RABT', 'MURAJAAH') NOT NULL,
+                `task_id` INT NULL,
+                `task_date` DATE NOT NULL,
+                `cycle_key` VARCHAR(64) NOT NULL DEFAULT '',
+                `status` ENUM('PENDING', 'COMPLETED', 'TAFREET_EXPIRED') NOT NULL DEFAULT 'PENDING',
+                `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                `completed_at` DATETIME NULL,
+                PRIMARY KEY (`id`),
+                KEY `idx_plp_user_status` (`user_id`, `status`),
+                KEY `idx_plp_user_date` (`user_id`, `task_date`),
+                KEY `idx_plp_user_cycle` (`user_id`, `cycle_key`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
+        );
+    }
+}
+
+if (!function_exists('rh_prayer_load_page_verses')) {
+    /**
+     * Load all verses on a given Madinah Mushaf page (1..604).
+     * @return array<array{page:int, surah:int, ayah:int, surah_name_ar:string, surah_name_en:string, text:string, key:string}>
+     */
+    function rh_prayer_load_page_verses(int $page): array
+    {
+        if ($page < 1 || $page > 604) {
+            return [];
+        }
+        static $pageMap = null;
+        if ($pageMap === null) {
+            $pageMapFile = __DIR__ . '/../../web/js/madinah_page_verses.json';
+            $pageMap = is_file($pageMapFile) ? json_decode((string) @file_get_contents($pageMapFile), true) : [];
+            if (!is_array($pageMap)) $pageMap = [];
+        }
+        $sections = $pageMap[$page - 1] ?? [];
+        if (!is_array($sections) || empty($sections)) {
+            return [];
+        }
+
+        $labels = rh_prayer_load_labels();
+        $surahsMeta = $labels['surahs'] ?? [];
+        $out = [];
+
+        foreach ($sections as $sec) {
+            $s = (int) ($sec[0] ?? 0);
+            $sa = (int) ($sec[1] ?? 0);
+            $ea = (int) ($sec[2] ?? 0);
+            if ($s < 1 || $sa < 1 || $ea < $sa) continue;
+            $meta = $surahsMeta[(string) $s] ?? ($surahsMeta[$s] ?? []);
+            $nameAr = (string) ($meta['ar'] ?? $meta['name_ar'] ?? ("سورة {$s}"));
+            $nameEn = (string) ($meta['en'] ?? $meta['name_en'] ?? ("Surah {$s}"));
+            $verses = rh_prayer_load_verses($s, $sa, $ea);
+            foreach ($verses as $v) {
+                $out[] = [
+                    'page'          => $page,
+                    'surah'         => (int) $v['surah'],
+                    'ayah'          => (int) $v['ayah'],
+                    'surah_name_ar' => $nameAr,
+                    'surah_name_en' => $nameEn,
+                    'text'          => (string) $v['text'],
+                    'key'           => $v['surah'] . ':' . $v['ayah'],
+                ];
+            }
+        }
+        return $out;
+    }
+}
+
+if (!function_exists('rh_prayer_current_cycle_key')) {
+    /**
+     * Compute a stable identifier for the user's current Muraja'ah cycle round.
+     */
+    function rh_prayer_current_cycle_key(PDO $pdo, int $userId, string $today): string
+    {
+        try {
+            $stmt = $pdo->prepare(
+                "SELECT `start_page`, `task_date`
+                 FROM `daily_task_logs`
+                 WHERE `user_id` = :u AND `task_type` = 'MURAJAAH' AND `is_completed` = 1
+                 ORDER BY `task_date` DESC, `id` DESC
+                 LIMIT 30"
+            );
+            $stmt->execute([':u' => $userId]);
+            $rows = $stmt->fetchAll();
+            $earliest = null;
+            foreach ($rows as $r) {
+                $earliest = (string) $r['task_date'];
+                if ((int) $r['start_page'] === 1) {
+                    break;
+                }
+            }
+            return $earliest ? ('cycle_' . $earliest) : ('cycle_' . $today);
+        } catch (Throwable $t) {
+            return 'cycle_' . $today;
+        }
+    }
+}
+
+if (!function_exists('rh_prayer_late_locked_set')) {
+    /**
+     * Page numbers currently moved to Running Late Prayer (PENDING).
+     * While PENDING for a given task_date, they are excluded from Rabt/Muraja'ah's
+     * remaining required pages for that day.
+     *
+     * @return array<int,bool>
+     */
+    function rh_prayer_late_locked_set(PDO $pdo, int $userId, ?string $taskDate = null): array
+    {
+        rh_prayer_v2_ensure_schema($pdo);
+        try {
+            $sql = "SELECT `page_number` FROM `prayer_late_pages` WHERE `user_id` = :u AND `status` = 'PENDING'";
+            $params = [':u' => $userId];
+            if ($taskDate !== null && $taskDate !== '') {
+                $sql .= " AND `task_date` = :d";
+                $params[':d'] = $taskDate;
+            }
+            $stmt = $pdo->prepare($sql);
+            $stmt->execute($params);
+            $set = [];
+            foreach ($stmt->fetchAll(PDO::FETCH_COLUMN) as $p) {
+                $set[(int) $p] = true;
+            }
+            return $set;
+        } catch (Throwable $t) {
+            return [];
+        }
+    }
+}
+
+if (!function_exists('rh_prayer_expire_late_pages_on_cycle_end')) {
+    /**
+     * Called when a Muraja'ah cycle ends or rolls over.
+     * Any PENDING late pages from that finished cycle are marked TAFREET_EXPIRED
+     * and add a يوم تفريط penalty to the user.
+     */
+    function rh_prayer_expire_late_pages_on_cycle_end(PDO $pdo, int $userId): int
+    {
+        rh_prayer_v2_ensure_schema($pdo);
+        try {
+            $stmt = $pdo->prepare(
+                "SELECT COUNT(*) FROM `prayer_late_pages`
+                 WHERE `user_id` = :u AND `status` = 'PENDING'"
+            );
+            $stmt->execute([':u' => $userId]);
+            $pendingCount = (int) $stmt->fetchColumn();
+            if ($pendingCount <= 0) {
+                return 0;
+            }
+
+            $pdo->prepare(
+                "UPDATE `prayer_late_pages`
+                 SET `status` = 'TAFREET_EXPIRED'
+                 WHERE `user_id` = :u AND `status` = 'PENDING'"
+            )->execute([':u' => $userId]);
+
+            $pdo->prepare(
+                "UPDATE `users`
+                 SET `tafreet_count` = `tafreet_count` + 1,
+                     `clean_streak_days` = 0
+                 WHERE `id` = :u"
+            )->execute([':u' => $userId]);
+
+            return $pendingCount;
+        } catch (Throwable $t) {
+            return 0;
+        }
+    }
 }

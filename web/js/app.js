@@ -3490,12 +3490,20 @@ function renderTaskPage(taskType) {
   const completedList = task.completed_pages || [];
   const attentionPages = Array.isArray(task.attention_pages) ? task.attention_pages.map(Number) : [];
   const attentionSet = new Set(attentionPages);
+  const latePrayerPages = Array.isArray(task.late_prayer_pages) ? task.late_prayer_pages.map(Number) : [];
+  const latePrayerSet = new Set(latePrayerPages);
   const rangeTotal = Math.max(0, end - start + 1);
-  // Required pages = range minus pages currently locked in Special Attention.
+  // Required pages = range minus pages locked in Special Attention or moved to Running Late Prayer.
+  const excludedCount = (() => {
+    const s = new Set([...attentionSet, ...latePrayerSet]);
+    let cnt = 0;
+    s.forEach((p) => { if (p >= start && p <= end) cnt++; });
+    return cnt;
+  })();
   const totalPages = Number.isFinite(Number(task.total_pages))
     ? Math.max(0, Number(task.total_pages))
-    : Math.max(0, rangeTotal - attentionSet.size);
-  const completedCount = completedList.filter((p) => !attentionSet.has(Number(p))).length;
+    : Math.max(0, rangeTotal - excludedCount);
+  const completedCount = completedList.filter((p) => !attentionSet.has(Number(p)) && !latePrayerSet.has(Number(p))).length;
   const percent = totalPages > 0
     ? Math.min(100, Math.round((completedCount / totalPages) * 100))
     : 100;
@@ -3506,13 +3514,13 @@ function renderTaskPage(taskType) {
   const isValidStored = !isNaN(storedSelection) && storedSelection >= start && storedSelection <= end;
   const allowCompletedView = sessionStorage.getItem('view_completed_' + taskType) === '1';
 
-  if (isValidStored && (attentionSet.has(storedSelection) || !completedList.includes(storedSelection) || allowCompletedView || totalPages <= 0)) {
+  if (isValidStored && (attentionSet.has(storedSelection) || latePrayerSet.has(storedSelection) || !completedList.includes(storedSelection) || allowCompletedView || totalPages <= 0)) {
     activePage = storedSelection;
   } else {
     let firstUncompleted = null;
     let firstAttention = null;
     for (let p = start; p <= end; p++) {
-      if (attentionSet.has(p)) {
+      if (attentionSet.has(p) || latePrayerSet.has(p)) {
         if (firstAttention === null) firstAttention = p;
         continue;
       }
@@ -3530,12 +3538,11 @@ function renderTaskPage(taskType) {
   if (typeof AntiProcrastination !== 'undefined') {
     const isLockedP = (p) => AntiProcrastination.checkPageLock(taskType, p, task).isLocked;
 
-    // Check if ALL normal pages in this task are locked. Attention pages are
-    // not time-bound (they are handled in attention.html), so they are skipped.
+    // Check if ALL normal pages in this task are locked. Attention/late-prayer pages are skipped.
     let allLocked = true;
     let hasNormalPage = false;
     for (let p = start; p <= end; p++) {
-      if (attentionSet.has(p)) continue;
+      if (attentionSet.has(p) || latePrayerSet.has(p)) continue;
       hasNormalPage = true;
       if (!isLockedP(p)) {
         allLocked = false;
@@ -3779,28 +3786,32 @@ function getStrongPageMeta(page) {
 function renderChipsList(taskType, task, activePage, activeSession) {
   const completedList = task.completed_pages || [];
   const attentionSet = new Set(((task && task.attention_pages) || []).map(Number));
+  const latePrayerSet = new Set(((task && task.late_prayer_pages) || []).map(Number));
   const isRamadanMurajaah = taskType === 'MURAJAAH' && Boolean(sharedState && sharedState.ramadanMode);
   const ramadanBreakState = isRamadanMurajaah ? getRamadanBreakState(task) : null;
 
   const buildChip = (p) => {
     const isAttention = attentionSet.has(p);
-    const isDone = !isAttention && completedList.includes(p);
+    const isLatePrayer = !isAttention && latePrayerSet.has(p);
+    const isDone = !isAttention && !isLatePrayer && completedList.includes(p);
     const isActive = p === activePage;
     const mistakeCount = sharedState.badges[p] || 0;
-    const strongMeta = !isAttention ? getStrongPageMeta(p) : { consecutive_passes: 0, is_starred: false };
-    const lock = (typeof AntiProcrastination !== 'undefined' && !isAttention)
+    const strongMeta = (!isAttention && !isLatePrayer) ? getStrongPageMeta(p) : { consecutive_passes: 0, is_starred: false };
+    const lock = (typeof AntiProcrastination !== 'undefined' && !isAttention && !isLatePrayer)
       ? AntiProcrastination.checkPageLock(taskType, p, task)
       : { isLocked: false };
-    const isBreakLocked = !isAttention && !isDone && Boolean(ramadanBreakState && ramadanBreakState.inBreak);
+    const isBreakLocked = !isAttention && !isLatePrayer && !isDone && Boolean(ramadanBreakState && ramadanBreakState.inBreak);
     const chipLocked = lock.isLocked || isBreakLocked;
 
     const lockClass = chipLocked ? 'is-locked' : '';
-    const attentionClass = isAttention ? 'is-attention' : '';
+    const attentionClass = (isAttention || isLatePrayer) ? 'is-attention' : '';
     const starredClass = strongMeta.is_starred ? 'is-starred' : '';
     const isEnChip = window.I18N && window.I18N.lang === 'en';
     const lockTitle = isAttention
       ? ` title="📌 صفحة في العناية الخاصة — لا تُسمّع هنا حتى تُتقن"`
-      : (isBreakLocked
+      : (isLatePrayer
+        ? ` title="${isEnChip ? '🕌 Moved to Running Late Prayer — complete before Muraja\'ah cycle ends' : '🕌 نُقلت لصلاة المتأخرين — تُكمل قبل نهاية دورة المراجعة'}"`
+        : (isBreakLocked
         ? ` title="${esc(isEnChip ? '☕ Locked during 45-minute break' : '☕ مقفلة أثناء الاستراحة (٤٥ دقيقة)')}"`
         : (lock.isLocked
           ? ` title="🔒 فات موعد هذا الورد (${lock.name}) لليوم"`
@@ -3808,14 +3819,16 @@ function renderChipsList(taskType, task, activePage, activeSession) {
             ? ` title="${isEnChip ? '⭐ Strong Hifz — recording optional' : '⭐ صفحة متقنة — التسجيل اختياري'}"`
             : (strongMeta.consecutive_passes > 0
               ? ` title="${isEnChip ? `First-try pass streak: ${strongMeta.consecutive_passes}/3` : `سلسلة النجاح من أول تسجيل: ${strongMeta.consecutive_passes}/3`}"`
-              : ''))));
+              : '')))));
     const lockBadge = isAttention
       ? '<span class="attention-chip-badge" aria-hidden="true">📌</span>'
-      : (isBreakLocked
+      : (isLatePrayer
+        ? '<span class="attention-chip-badge" aria-hidden="true">🕌</span>'
+        : (isBreakLocked
         ? '<span style="font-size:0.65rem; margin-left:2px;">☕</span>'
         : (lock.isLocked
           ? '<span style="font-size:0.65rem; margin-left:2px;">🔒</span>'
-          : (strongMeta.is_starred ? '<span class="strong-chip-star" aria-hidden="true">⭐</span>' : '')));
+          : (strongMeta.is_starred ? '<span class="strong-chip-star" aria-hidden="true">⭐</span>' : ''))));
 
     return `
       <button type="button" class="page-chip ${isActive ? 'active' : ''} ${isDone ? 'is-done' : ''} ${lockClass} ${attentionClass} ${starredClass}" data-page="${p}" data-locked="${lock.isLocked ? '1' : '0'}" data-break-locked="${isBreakLocked ? '1' : '0'}" data-attention="${isAttention ? '1' : '0'}"${lockTitle}>
@@ -4164,6 +4177,31 @@ function renderTikrarStage(task) {
     sendAttnBtn.addEventListener('click', async () => {
       sendAttnBtn.disabled = true;
       await PageAuditor.performEscalation(taskType, activePage, { instant: true });
+    });
+  }
+
+  const putPrayerBtn = document.getElementById('btn-put-to-prayer');
+  if (putPrayerBtn) {
+    putPrayerBtn.addEventListener('click', async () => {
+      const isEnPut = window.I18N && window.I18N.lang === 'en';
+      putPrayerBtn.disabled = true;
+      try {
+        await API.call('prayer/put_to_prayer.php', {
+          method: 'POST',
+          body: {
+            task_id: task.id,
+            page: activePage,
+            client_time: typeof AntiProcrastination !== 'undefined' ? AntiProcrastination.getLocalIsoString() : new Date().toISOString(),
+          },
+          redirectOn401: true,
+        });
+        showToast(isEnPut ? `🕌 Page ${activePage} moved to Running Late Prayer.` : `🕌 تم نقل صفحة ${activePage} إلى صلاة المتأخرين.`);
+        await loadSharedData();
+        renderTaskPage(taskType);
+      } catch (err) {
+        showToast(err.message || (isEnPut ? 'Unable to move page to prayer.' : 'تعذر نقل الصفحة إلى الصلاة.'), true);
+        putPrayerBtn.disabled = false;
+      }
     });
   }
 
@@ -5387,8 +5425,26 @@ function renderActivePageStage(taskType, task, activePage) {
 
   const completedList = task.completed_pages || [];
   const attentionSet = new Set(((task && task.attention_pages) || []).map(Number));
+  const latePrayerSet = new Set(((task && task.late_prayer_pages) || []).map(Number));
   if (attentionSet.has(Number(activePage))) {
     renderAttentionLockedStage(taskType, task, activePage, attentionSet, completedList);
+    return;
+  }
+  if (latePrayerSet.has(Number(activePage))) {
+    const isEnLate = window.I18N && window.I18N.lang === 'en';
+    stage.innerHTML = `
+      <div class="attention-locked-stage" style="text-align:center; padding:1.6rem 1.1rem;">
+        <div style="font-size:2.4rem; margin-bottom:0.5rem;">🕌</div>
+        <h3 style="margin:0 0 0.4rem;">${esc(isEnLate ? `Page ${activePage} moved to Running Late Prayer` : `صفحة ${activePage} منقولة إلى صلاة المتأخرين`)}</h3>
+        <p class="hint" style="max-width:480px; margin:0 auto 1rem;">
+          ${esc(isEnLate
+            ? 'You moved this page to Prayer before its deadline. Audit 2 pages off-head and pray 2 rak\'ahs with it before your current Muraja\'ah cycle ends to avoid Tafreet.'
+            : 'نقلت هذه الصفحة إلى الصلاة قبل انتهاء وقتها. سمّع صفحتين غيباً وصلِّ بهما ركعتين قبل انتهاء دورة المراجعة الحالية لتفادي يوم التفريط.')}
+        </p>
+        <a href="prayer.html?tab=late" class="btn btn-primary">
+          🕌 ${esc(isEnLate ? 'Open Running Late Prayer' : 'فتح صلاة المتأخرين ←')}
+        </a>
+      </div>`;
     return;
   }
   const isPageDone = completedList.includes(activePage);
@@ -5476,6 +5532,9 @@ function renderActivePageStage(taskType, task, activePage) {
   const mushafLabel = window.I18N ? I18N.t('murajaah_mushaf_label') : 'تصفح المصحف';
   const mistakeLabel = window.I18N ? I18N.t('murajaah_mistake_label') : 'سجل خطأ';
   const canSendAttention = isRabtOrMurajaah && !attentionSet.has(Number(activePage));
+  const canPutToPrayer = isRabtOrMurajaah && !isPageDone && !apmLockState.isLocked && !attentionSet.has(Number(activePage)) && !latePrayerSet.has(Number(activePage));
+  const putPrayerText = isEnStage ? '🕌 Put to Prayer' : '🕌 للصلاة';
+  const putPrayerTitle = isEnStage ? 'Move this remaining page to Running Late Prayer (before slot locks)' : 'نقل هذه الصفحة لصلاة المتأخرين قبل إغلاق الورد';
   const sendAttnText = window.I18N ? I18N.t('btn_send_attention') : '📌 نقل للعناية';
   const sendAttnShort = window.I18N ? I18N.t('btn_send_attention_short') : 'للعناية';
   const sendAttnTitle = window.I18N ? I18N.t('btn_send_attention_title') : 'نقل الصفحة مباشرة إلى العناية الخاصة دون تسجيل';
@@ -5541,6 +5600,7 @@ function renderActivePageStage(taskType, task, activePage) {
       </button>
 
       ${canSendAttention ? `<button type="button" id="btn-send-attention" class="btn btn-ghost" title="${sendAttnTitle}">${sendAttnText}</button>` : ''}
+      ${canPutToPrayer ? `<button type="button" id="btn-put-to-prayer" class="btn btn-ghost" title="${esc(putPrayerTitle)}">${esc(putPrayerText)}</button>` : ''}
 
       <button type="button" id="btn-open-mistake" class="btn btn-danger">
         ${mistakeBtnText}
@@ -5571,6 +5631,9 @@ function renderActivePageStage(taskType, task, activePage) {
         </button>
         ${canSendAttention ? `<button type="button" id="btn-send-attention" class="btn btn-ghost stage-icon-btn" title="${sendAttnTitle}" aria-label="${sendAttnTitle}">
           <span class="stage-btn-icon" aria-hidden="true">📌</span><span class="stage-btn-label"> ${sendAttnShort}</span>
+        </button>` : ''}
+        ${canPutToPrayer ? `<button type="button" id="btn-put-to-prayer" class="btn btn-ghost stage-icon-btn" title="${esc(putPrayerTitle)}" aria-label="${esc(putPrayerTitle)}">
+          <span class="stage-btn-icon" aria-hidden="true">🕌</span><span class="stage-btn-label"> ${esc(isEnStage ? 'Prayer' : 'للصلاة')}</span>
         </button>` : ''}
         <button type="button" id="btn-open-mistake" class="btn btn-danger stage-icon-btn" title="${mistakeBtnText}" aria-label="${mistakeBtnText}">
           <span class="stage-btn-icon" aria-hidden="true">🔴</span><span class="stage-btn-label"> ${mistakeLabel}</span>
@@ -5808,6 +5871,31 @@ function renderActivePageStage(taskType, task, activePage) {
     sendAttnBtn.addEventListener('click', async () => {
       sendAttnBtn.disabled = true;
       await PageAuditor.performEscalation(taskType, activePage, { instant: true });
+    });
+  }
+
+  const putPrayerBtn = document.getElementById('btn-put-to-prayer');
+  if (putPrayerBtn) {
+    putPrayerBtn.addEventListener('click', async () => {
+      const isEnPut = window.I18N && window.I18N.lang === 'en';
+      putPrayerBtn.disabled = true;
+      try {
+        await API.call('prayer/put_to_prayer.php', {
+          method: 'POST',
+          body: {
+            task_id: task.id,
+            page: activePage,
+            client_time: typeof AntiProcrastination !== 'undefined' ? AntiProcrastination.getLocalIsoString() : new Date().toISOString(),
+          },
+          redirectOn401: true,
+        });
+        showToast(isEnPut ? `🕌 Page ${activePage} moved to Running Late Prayer.` : `🕌 تم نقل صفحة ${activePage} إلى صلاة المتأخرين.`);
+        await loadSharedData();
+        renderTaskPage(taskType);
+      } catch (err) {
+        showToast(err.message || (isEnPut ? 'Unable to move page to prayer.' : 'تعذر نقل الصفحة إلى الصلاة.'), true);
+        putPrayerBtn.disabled = false;
+      }
     });
   }
 

@@ -15,6 +15,7 @@ require_once __DIR__ . '/_hifz.php';
 require_once __DIR__ . '/_anti_procrastination.php';
 require_once __DIR__ . '/_tafreet.php';
 require_once __DIR__ . '/_attention.php';
+require_once __DIR__ . '/../prayer/_prayer_helpers.php';
 require_once __DIR__ . '/_ramadan.php';
 require_once __DIR__ . '/_strong.php';
 
@@ -649,14 +650,15 @@ try {
 
             $currentList = array_values(array_unique($currentList));
 
-            // Pages locked in Special Attention are excluded from the day's
-            // required work: they stay visible as "hospitalised" pages but
-            // cannot cause Tafreet while they are being mastered.
-            $attentionInRange = rh_attention_range_pages($attentionLockedSet, $start, $end);
-            $totalNeeded = max(0, ($end - $start + 1) - count($attentionInRange));
+            // Pages locked in Special Attention or moved to Running Late Prayer are
+            // excluded from the day's required work.
+            $lateLockedSet = rh_prayer_late_locked_set($pdo, $userId, (string) ($row['task_date'] ?? $today));
+            $combinedExcluded = $attentionLockedSet + $lateLockedSet;
+            $excludedInRange = rh_attention_range_pages($combinedExcluded, $start, $end);
+            $totalNeeded = max(0, ($end - $start + 1) - count($excludedInRange));
             $totalDone = 0;
             foreach ($currentList as $cp) {
-                if (!empty($attentionLockedSet[$cp])) {
+                if (!empty($combinedExcluded[$cp])) {
                     continue;
                 }
                 if ($cp >= $start && $cp <= $end) {

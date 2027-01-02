@@ -12,6 +12,7 @@ require_once __DIR__ . '/_rollover.php';
 require_once __DIR__ . '/_hifz.php';
 require_once __DIR__ . '/_tafreet.php';
 require_once __DIR__ . '/_attention.php';
+require_once __DIR__ . '/../prayer/_prayer_helpers.php';
 require_once __DIR__ . '/_ramadan.php';
 require_once __DIR__ . '/../gharib/_catalog.php';
 require_once __DIR__ . '/_strong.php';
@@ -556,6 +557,11 @@ try {
                 $rabtBase = $newRabtBase;
             }
         }
+        // Any Running Late Prayer pages still unprayed at the end of the Muraja'ah cycle trigger Tafreet
+        $expiredLate = rh_prayer_expire_late_pages_on_cycle_end($pdo, $userId);
+        if ($expiredLate > 0) {
+            $tafreetCnt += 1;
+        }
     }
 
     $rabtWindow = min(20, $rabtBase + $rabtExtra);
@@ -774,7 +780,8 @@ try {
     // pages (so leaving it in attention never causes Tafreet).
     // ---------------------------------------------------------------------
     $attentionLockedSet = rh_attention_locked_set($pdo, $userId);
-    if (!empty($attentionLockedSet)) {
+    $lateLockedSetAll   = rh_prayer_late_locked_set($pdo, $userId, $activeDate);
+    if (!empty($attentionLockedSet) || !empty($lateLockedSetAll)) {
         foreach ($tasks as $idx => $taskItem) {
             $type = (string) ($taskItem['task_type'] ?? '');
             if ($type !== 'RABT' && $type !== 'MURAJAAH') {
@@ -787,19 +794,23 @@ try {
             }
 
             $lockedInRange = rh_attention_range_pages($attentionLockedSet, $rangeStart, $rangeEnd);
-            if (empty($lockedInRange)) {
+            $lateInRange   = rh_attention_range_pages($lateLockedSetAll, $rangeStart, $rangeEnd);
+            if (empty($lockedInRange) && empty($lateInRange)) {
                 continue;
             }
+
+            $combinedExcluded = $attentionLockedSet + $lateLockedSetAll;
+            $excludedInRange  = rh_attention_range_pages($combinedExcluded, $rangeStart, $rangeEnd);
 
             $completedList = array_map('intval', $taskItem['completed_pages'] ?? []);
             $effectiveDone = 0;
             foreach ($completedList as $cp) {
-                if ($cp >= $rangeStart && $cp <= $rangeEnd && empty($attentionLockedSet[$cp])) {
+                if ($cp >= $rangeStart && $cp <= $rangeEnd && empty($combinedExcluded[$cp])) {
                     $effectiveDone++;
                 }
             }
 
-            $requiredPages = max(0, ($rangeEnd - $rangeStart + 1) - count($lockedInRange));
+            $requiredPages = max(0, ($rangeEnd - $rangeStart + 1) - count($excludedInRange));
             $isNowDone = ($requiredPages <= 0 || $effectiveDone >= $requiredPages);
 
             if (!empty($taskItem['id']) && (int) ($taskItem['is_completed'] ?? 0) !== ($isNowDone ? 1 : 0)) {
@@ -810,6 +821,7 @@ try {
             }
 
             $tasks[$idx]['attention_pages']   = $lockedInRange;
+            $tasks[$idx]['late_prayer_pages'] = $lateInRange;
             $tasks[$idx]['total_pages']       = $requiredPages;
             $tasks[$idx]['completed_count']   = $effectiveDone;
             $tasks[$idx]['is_completed']      = $isNowDone;

@@ -637,3 +637,120 @@
     margin-top: 0.25rem;
   }
 }
+
+/* --------------------------------------------------------------------------
+   Prayer V2 Modes (Attention 20-Rak'ah, Khatmah, Running Late)
+   -------------------------------------------------------------------------- */
+.prayer-hero-compact {
+  padding: 0.75rem 1rem !important;
+  margin-bottom: 0.55rem !important;
+}
+
+.prayer-select-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 0.65rem;
+  margin-top: 0.65rem;
+}
+
+.prayer-select-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem;
+  padding: 0.75rem 0.9rem;
+  border-radius: 12px;
+  border: 1px solid var(--line, #e2e8f0);
+  background: var(--card, #ffffff);
+}
+
+.prayer-select-card > div {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+}
+
+.prayer-status-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-bottom: 0.45rem;
+}
+
+.prayer-rakah-ready {
+  text-align: center;
+  padding: 1rem 0.75rem;
+  border-radius: 14px;
+  border: 1.5px solid rgba(16, 185, 129, 0.35);
+  background: rgba(236, 253, 245, 0.65);
+  margin-top: 0.5rem;
+}
+
+.prayer-glance-box {
+  padding: 0.75rem 0.9rem;
+  border-radius: 12px;
+  border: 1px solid var(--line, #e2e8f0);
+  background: var(--surface-subtle, #f8fafc);
+  max-height: 36vh;
+  overflow-y: auto;
+  margin-bottom: 0.55rem;
+}
+
+.prayer-glance-page-hdr {
+  font-size: 0.78rem;
+  font-weight: 800;
+  color: var(--accent, #0f766e);
+  margin: 0.35rem 0 0.2rem;
+}
+
+.prayer-glance-verses {
+  font-family: 'Amiri Quran', 'Amiri', serif;
+  font-size: 1.2rem;
+  line-height: 2;
+  margin: 0 0 0.5rem;
+  color: var(--ink, #0f172a);
+}
+
+.prayer-glance-verses .ayah-num {
+  color: var(--accent, #0f766e);
+  font-size: 0.92rem;
+}
+
+[data-theme="dark"] .prayer-rakah-ready {
+  background: rgba(16, 185, 129, 0.1);
+}
+
+[data-theme="dark"] .prayer-glance-box {
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.prayer-late-hints-box {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  padding: 0.55rem 0.7rem;
+  margin-bottom: 0.5rem;
+  border-radius: 10px;
+  border: 1px solid var(--line, #e2e8f0);
+  background: var(--surface-subtle, #f8fafc);
+}
+
+.prayer-late-hint-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+
+.prayer-late-hint-text {
+  font-family: 'Amiri Quran', 'Amiri', serif;
+  font-size: 1.05rem;
+  color: var(--ink, #0f172a);
+}
+
+[data-theme="dark"] .prayer-late-hints-box {
+  background: rgba(255, 255, 255, 0.04);
+}
